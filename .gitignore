@@ -1,0 +1,13 @@
+node_modules/
+src-tauri/target/
+.DS_Store
+*.log
+__pycache__/
+*.pyc
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.*
+dist/
+release/

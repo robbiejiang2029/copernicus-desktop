@@ -1,0 +1,2022 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Copernicus</title>
+<style>
+/* ── Design tokens ─────────────────────────────────────────── */
+:root {
+  /* neutral ramp */
+  --bg:       #f4f4f5;
+  --surface:  #ffffff;
+  --surface2: #fafafa;
+  --border:   #e4e4e7;
+  --border2:  #d4d4d8;
+  --text:     #18181b;
+  --text2:    #3f3f46;
+  --muted:    #71717a;
+  --faint:    #a1a1aa;
+  /* accent: deep indigo */
+  --accent:   #312e81;
+  --accent2:  #4338ca;
+  --accent-bg:#eef2ff;
+  --accent-grad: linear-gradient(135deg,#312e81 0%,#4f46e5 100%);
+  /* semantic */
+  --danger: #dc2626; --danger-bg: #fef2f2;
+  --warn:   #d97706; --warn-bg:   #fffbeb;
+  --ok:     #059669; --ok-bg:     #ecfdf5;
+  --info:   #2563eb; --info-bg:   #eff6ff;
+  /* geometry */
+  --radius: 12px; --radius-sm: 8px; --radius-xs: 5px;
+  --shadow-1: 0 1px 2px rgba(24,24,27,.05);
+  --shadow-2: 0 4px 16px rgba(24,24,27,.08);
+  --shadow-3: 0 12px 40px rgba(24,24,27,.14);
+  color-scheme: light;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: -apple-system, "PingFang SC", "Segoe UI", sans-serif;
+  background: var(--bg); color: var(--text);
+  font-size: 13px; line-height: 1.55;
+  overflow: hidden; height: 100vh;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ── Shared layout primitives ──────────────────────────────── */
+.row   { display: flex; align-items: center; gap: 8px; }
+.col   { display: flex; flex-direction: column; gap: 6px; }
+.flex1 { flex: 1; }
+.scroll { overflow-y: auto; scroll-behavior: smooth; }
+.scroll::-webkit-scrollbar { width: 5px; }
+.scroll::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 3px; }
+.scroll::-webkit-scrollbar-thumb:hover { background: var(--faint); }
+.card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 12px 14px;
+  box-shadow: var(--shadow-1);
+}
+.tag {
+  font-size: 10px; font-weight: 600; padding: 2px 8px;
+  border-radius: 99px; letter-spacing: .3px; white-space: nowrap;
+}
+.tag-idle    { background: #f4f4f5; color: #71717a; }
+.tag-running { background: var(--ok-bg);   color: var(--ok); }
+.tag-waiting { background: var(--warn-bg); color: var(--warn); }
+.tag-error   { background: var(--danger-bg); color: var(--danger); }
+.tag-l0 { background: #ecfdf5; color:#047857; }
+.tag-l1 { background: #d1fae5; color:#047857; }
+.tag-l2 { background: #fef9e7; color:#b45309; }
+.tag-l3 { background: #fee2e2; color:#b91c1c; }
+.btn {
+  padding: 7px 16px; border: none; border-radius: var(--radius-sm);
+  cursor: pointer; font-size: 12px; font-weight: 600;
+  transition: all .15s ease; font-family: inherit;
+}
+.btn:active { transform: scale(.97); }
+.btn-primary   { background: var(--accent-grad); color: #fff; box-shadow: var(--shadow-1); }
+.btn-primary:hover { filter: brightness(1.12); }
+.btn-ghost     { background: transparent; border: 1px solid var(--border2); color: var(--text2); }
+.btn-ghost:hover { background: var(--bg); border-color: var(--faint); }
+.btn-danger    { background: var(--danger); color: #fff; }
+.btn-approve   { background: var(--ok); color: #fff; box-shadow: var(--shadow-1); }
+.btn-approve:hover { background: #047857; }
+.btn-reject    { background: #f4f4f5; color: var(--text2); border: 1px solid var(--border); }
+.btn-reject:hover  { background: #e4e4e7; }
+.section-title {
+  font-size: 11px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: .8px; color: var(--muted); margin-bottom: 8px;
+  display: flex; align-items: center; gap: 6px;
+}
+.section-title::before { content: ''; width: 3px; height: 12px; border-radius: 2px; background: var(--accent2); }
+input[type=text], input[type=password], textarea, select {
+  background: var(--surface); border: 1px solid var(--border2);
+  border-radius: var(--radius-sm); padding: 8px 12px;
+  font-size: 13px; color: var(--text); outline: none; width: 100%;
+  transition: border-color .15s, box-shadow .15s; font-family: inherit;
+}
+input:focus, textarea:focus, select:focus {
+  border-color: var(--accent2);
+  box-shadow: 0 0 0 3px rgba(99,102,241,.12);
+}
+select {
+  -webkit-appearance: none; appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m1 1 5 5 5-5' fill='none' stroke='%2371717a' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 11px center;
+  padding-right: 32px; cursor: pointer;
+}
+select:hover { border-color: var(--accent2); background-color: var(--surface2); }
+hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
+
+/* ── Top bar ─────────────────────────────────────────────── */
+#topbar {
+  display: flex; align-items: center; gap: 12px;
+  padding: 0 18px; height: 52px;
+  background: var(--surface); border-bottom: 1px solid var(--border);
+  flex-shrink: 0; box-shadow: var(--shadow-1); position: relative; z-index: 10;
+}
+.logo {
+  font-size: 15px; font-weight: 800; letter-spacing: 1.5px; flex-shrink: 0;
+  background: var(--accent-grad);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.logo::before { content: '◉ '; color: var(--accent2); -webkit-text-fill-color: var(--accent2); }
+.mode-pill {
+  display: flex; gap: 2px; flex-shrink: 0;
+  background: var(--bg); border: 1px solid var(--border);
+  border-radius: 99px; padding: 3px;
+}
+.mode-pill button {
+  border: none; background: transparent; border-radius: 99px;
+  padding: 4px 14px; font-size: 11.5px; font-weight: 600;
+  cursor: pointer; color: var(--muted); transition: all .15s; white-space: nowrap;
+}
+.mode-pill button:hover { color: var(--text); }
+.mode-pill button.active {
+  background: var(--surface); color: var(--accent2); box-shadow: var(--shadow-1);
+  border: 1px solid var(--border);
+}
+.status-dot {
+  width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+  box-shadow: 0 0 0 3px rgba(5,150,105,.15);
+}
+.dot-ok   { background: var(--ok); animation: pulse 2s infinite; }
+.dot-warn { background: var(--warn); animation: pulse 1s infinite; }
+.dot-off  { background: #d4d4d8; box-shadow: none; }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+#topbar-right { margin-left: auto; display: flex; align-items: center; gap: 10px; min-width: 0; }
+#lbl-provider { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#work-mode { width: 112px; flex: 0 0 112px; padding: 5px 30px 5px 10px; border-radius: 8px; font-size: 12px; }
+#secretary-kind { margin-top: 2px; }
+@media (max-width: 720px) {
+  #topbar { gap: 7px; padding: 0 10px; }
+  .logo { font-size: 12px; letter-spacing: .5px; }
+  .mode-pill button { padding: 4px 8px; }
+  #topbar-right { gap: 5px; }
+  #lbl-provider { display: none; }
+}
+.settings-btn {
+  width: 32px; height: 32px; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: transparent;
+  cursor: pointer; display: flex; align-items: center; justify-content: center;
+  font-size: 14px; transition: all .15s;
+}
+.settings-btn:hover { background: var(--accent-bg); border-color: var(--accent2); }
+
+/* ── Views ─────────────────────────────────────────────────── */
+#app { display: flex; flex-direction: column; height: 100vh; }
+.view { flex: 1; display: none; overflow: hidden; }
+.view.active { display: flex; animation: viewIn .18s ease; }
+@keyframes viewIn { from{opacity:0; transform:translateY(4px)} to{opacity:1; transform:none} }
+
+/* PANEL view */
+#view-panel { flex-direction: row; }
+#panel-chat {
+  flex: 1; display: flex; flex-direction: column; border-right: 1px solid var(--border);
+  background: var(--bg);
+}
+#chat-messages {
+  flex: 1; padding: 20px 22px; gap: 12px;
+  display: flex; flex-direction: column; overflow-y: auto;
+}
+.msg { max-width: 76%; display: flex; flex-direction: column; }
+.msg-user { align-self: flex-end; align-items: flex-end; }
+.msg-assistant { align-self: flex-start; align-items: flex-start; }
+.msg-bubble {
+  padding: 11px 15px; border-radius: 16px; font-size: 13.5px; line-height: 1.6;
+  white-space: pre-wrap; word-break: break-word;
+  animation: bubbleIn .2s ease;
+}
+@keyframes bubbleIn { from{opacity:0; transform:translateY(6px) scale(.98)} to{opacity:1; transform:none} }
+.msg-user .msg-bubble {
+  background: var(--accent-grad); color: #fff;
+  border-bottom-right-radius: 5px; box-shadow: 0 2px 8px rgba(49,46,129,.25);
+}
+.msg-assistant .msg-bubble {
+  background: var(--surface); border: 1px solid var(--border);
+  border-bottom-left-radius: 5px; box-shadow: var(--shadow-1);
+}
+.msg-ts { font-size: 10px; color: var(--faint); margin-top: 4px; padding: 0 4px; }
+#chat-input-row {
+  display: flex; gap: 8px; padding: 14px 16px;
+  border-top: 1px solid var(--border); background: var(--surface);
+  flex-shrink: 0;
+}
+#chat-input {
+  flex: 1; resize: none; height: 42px; max-height: 130px;
+  font-family: inherit; line-height: 1.4;
+}
+#panel-sidebar {
+  width: 264px; flex-shrink: 0; background: var(--surface);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.sidebar-section { padding: 14px 16px; border-bottom: 1px solid var(--border); }
+.employee-item {
+  display: flex; align-items: center; gap: 10px; padding: 8px 0;
+}
+.emp-avatar {
+  width: 34px; height: 34px; border-radius: 10px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 13px; font-weight: 700; flex-shrink: 0; color: #fff;
+}
+.emp-avatar.c0 { background: linear-gradient(135deg,#6366f1,#4f46e5); }
+.emp-avatar.c1 { background: linear-gradient(135deg,#f59e0b,#d97706); }
+.emp-avatar.c2 { background: linear-gradient(135deg,#10b981,#059669); }
+.emp-info { flex: 1; min-width: 0; }
+.emp-name { font-weight: 600; font-size: 12.5px; }
+.emp-task { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.approval-item {
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  margin-bottom: 8px; background: var(--surface2); transition: all .15s;
+}
+.approval-item:hover { border-color: var(--warn); background: var(--warn-bg); }
+.approval-action { font-weight: 600; font-size: 12px; }
+.approval-detail { font-size: 11px; color: var(--muted); margin: 3px 0 8px; }
+.approval-btns { display: flex; gap: 6px; }
+.approval-btns .btn { flex: 1; padding: 5px 0; }
+.empty-state {
+  text-align: center; color: var(--faint); font-size: 11.5px; padding: 18px 0;
+}
+.empty-state::before { content: '—'; display: block; font-size: 18px; margin-bottom: 4px; color: var(--border2); }
+
+/* FULLSCREEN view */
+#view-fullscreen { flex-direction: column; }
+#fs-body { flex: 1; display: flex; overflow: hidden; background: var(--bg); }
+#fs-left {
+  width: 230px; flex-shrink: 0; border-right: 1px solid var(--border);
+  display: flex; flex-direction: column; overflow: hidden; background: var(--surface);
+}
+#fs-center { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+#fs-right {
+  width: 250px; flex-shrink: 0; border-left: 1px solid var(--border);
+  display: flex; flex-direction: column; overflow: hidden; background: var(--surface);
+}
+.col-header {
+  padding: 12px 16px; border-bottom: 1px solid var(--border);
+  font-weight: 700; font-size: 12px; flex-shrink: 0;
+  text-transform: uppercase; letter-spacing: .6px; color: var(--text2);
+}
+.col-body { flex: 1; padding: 12px 14px; overflow-y: auto; }
+.task-item {
+  padding: 10px 12px; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); margin-bottom: 8px; cursor: pointer;
+  background: var(--surface); box-shadow: var(--shadow-1); transition: all .15s;
+}
+.task-item:hover { border-color: var(--accent2); box-shadow: var(--shadow-2); transform: translateY(-1px); }
+.task-title { font-size: 12px; font-weight: 600; }
+.task-meta  { font-size: 10px; color: var(--muted); margin-top: 3px; }
+.info-row   { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; border-bottom: 1px dashed var(--border); }
+.info-row:last-child { border-bottom: none; }
+.info-label { font-size: 11px; color: var(--muted); }
+.info-val   { font-size: 11.5px; font-weight: 700; }
+
+/* SETTINGS */
+#view-settings { flex-direction: column; overflow-y: auto; background: var(--bg); }
+#settings-body { padding: 28px 32px; max-width: 960px; width:100%; display:flex; flex-direction:column; gap:16px; }
+.settings-section {
+  margin-bottom: 28px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 20px 22px; box-shadow: var(--shadow-1);
+}
+.settings-intro { color:var(--text2); font-size:13px; margin-top:-12px; }
+.source-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:10px; }
+.source-card { border:1px solid var(--border); border-radius:12px; padding:14px; background:var(--bg); }
+.source-card strong { display:block; margin-bottom:5px; }
+.source-card small { color:var(--muted); line-height:1.5; }
+.source-status { display:inline-block; font-size:11px; padding:3px 7px; border-radius:999px; margin-top:8px; background:var(--accent-bg); color:var(--accent2); }
+.source-status.planned { background:var(--bg2); color:var(--muted); }
+.advanced-settings > summary { cursor:pointer; font-weight:700; color:var(--text2); }
+.settings-section h2 { font-size: 14px; font-weight: 700; margin-bottom: 14px; display: flex; gap: 8px; align-items: center; }
+.form-row { margin-bottom: 12px; }
+.form-label { font-size: 11px; color: var(--muted); margin-bottom: 5px; font-weight: 600; }
+.shell-cards { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+.shell-card {
+  border: 2px solid var(--border); border-radius: var(--radius);
+  padding: 16px 12px; cursor: pointer; transition: all .15s;
+  text-align: center; background: var(--surface2);
+}
+.shell-card:hover { border-color: var(--faint); transform: translateY(-2px); box-shadow: var(--shadow-2); }
+.shell-card.selected { border-color: var(--accent2); background: var(--accent-bg); }
+.shell-card .shell-icon { font-size: 24px; margin-bottom: 6px; }
+.shell-card .shell-name { font-weight: 700; font-size: 12.5px; }
+.shell-card .shell-desc { font-size: 11px; color: var(--muted); margin-top: 4px; line-height: 1.4; }
+.provider-row {
+  display: grid; grid-template-columns: 100px 1fr auto; gap: 8px; align-items: center; margin-bottom: 10px;
+}
+.provider-name { font-size: 12px; font-weight: 600; }
+
+/* Toast */
+#toast {
+  position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(8px);
+  background: var(--text); color: #fff; padding: 9px 20px;
+  border-radius: 99px; font-size: 12px; font-weight: 500; opacity: 0;
+  transition: all .25s ease; pointer-events: none; z-index: 9999;
+  box-shadow: var(--shadow-3);
+}
+#toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* Morning report badge */
+.report-badge {
+  background: linear-gradient(135deg,#eef2ff 0%,#fafafa 100%);
+  border: 1px solid var(--border); border-left: 3px solid var(--accent2);
+  border-radius: var(--radius); padding: 12px 14px; margin-bottom: 10px;
+}
+.report-date { font-size: 11px; color: var(--muted); font-weight: 600; }
+.report-summary { font-size: 13px; font-weight: 500; margin-top: 3px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<!-- ONBOARDING overlay (first launch) -->
+<div id="onboarding" style="display:none;position:fixed;inset:0;background:#f5f5f5;z-index:9998;align-items:center;justify-content:center">
+  <div style="background:#fff;border:1px solid #e0e0e0;border-radius:14px;padding:36px 40px;max-width:420px;box-shadow:0 4px 24px rgba(0,0,0,.06)">
+    <div style="font-size:22px;font-weight:800;margin-bottom:4px">COPERNICUS</div>
+    <div style="font-size:13px;color:#777;margin-bottom:24px">Your Computer, Your AI Workforce</div>
+    <div style="font-size:13px;margin-bottom:16px">欢迎使用哥白尼。你可以先用本机 AI，也可以添加云端 AI：</div>
+    <div class="form-row">
+      <div class="form-label">DeepSeek 云端 AI 密钥（可选）</div>
+      <input type="password" id="ob-deepseek" placeholder="sk-..." style="width:100%;padding:8px 10px;border:1px solid #e0e0e0;border-radius:6px;font-size:12px">
+    </div>
+    <div class="form-row">
+      <div class="form-label">Claude 云端 AI 密钥（可选）</div>
+      <input type="password" id="ob-claude" placeholder="sk-ant-..." style="width:100%;padding:8px 10px;border:1px solid #e0e0e0;border-radius:6px;font-size:12px">
+    </div>
+    <p style="font-size:11px;color:#999;margin:8px 0 18px">云端密钥会安全保存在这台 Mac 上。你也可以先跳过，稍后使用本机 AI 或添加云端 AI。</p>
+    <div style="display:flex;gap:10px">
+      <button class="btn btn-primary" id="ob-save" style="flex:1;padding:10px">保存并开始</button>
+      <button class="btn" id="ob-skip" style="padding:10px 16px">跳过</button>
+    </div>
+  </div>
+</div>
+<div id="app">
+  <!-- TOP BAR -->
+  <div id="topbar">
+    <span class="logo">COPERNICUS</span>
+    <select id="work-mode" aria-label="助手模式" title="选择助手模式" onchange="setWorkMode(this.value)">
+      <option value="life">生活</option><option value="work">日常工作</option><option value="coding">代码开发</option><option value="video">视频制作</option>
+    </select>
+    <div class="mode-pill">
+      <button id="pill-panel"      onclick="switchView('panel')">面板</button>
+      <button id="pill-fullscreen" onclick="switchView('fullscreen')">全屏</button>
+      <button id="pill-settings"   onclick="switchView('settings')">设置</button>
+    </div>
+    <div id="topbar-right">
+      <span class="status-dot dot-off" id="dot-local" title="本地模型"></span>
+      <span style="font-size:11px;color:var(--muted)" id="lbl-provider">-</span>
+      <button class="settings-btn" onclick="switchView('settings')">⚙</button>
+    </div>
+  </div>
+
+  <!-- PANEL VIEW -->
+  <div class="view" id="view-panel">
+    <!-- Chat -->
+    <div id="panel-chat">
+      <div id="chat-messages" class="scroll"></div>
+      <div id="chat-input-row">
+        <textarea id="chat-input" placeholder="告诉管家你想做什么…"></textarea>
+        <button class="btn btn-primary" id="chat-send">发送</button>
+        <button class="btn" id="chat-clear" style="margin-left:4px">清空</button>
+      </div>
+    </div>
+    <!-- Sidebar -->
+    <div id="panel-sidebar">
+      <div class="sidebar-section">
+        <div class="section-title">员工</div>
+        <div id="employee-list"></div>
+      </div>
+      <div class="sidebar-section scroll" style="flex:1">
+        <div class="section-title">延后更新 <span id="deferred-count"></span></div>
+        <button class="btn" onclick="ackDeferredUpdates()">全部标记已读</button>
+        <div id="deferred-updates"></div>
+        <div class="section-title">秘书草稿</div>
+        <select id="secretary-kind" aria-label="草稿类型"><option value="email">邮件草稿</option><option value="schedule">日程建议</option></select>
+        <textarea id="secretary-request" maxlength="4000" placeholder="写下收件人和邮件要点，或日程安排需求" style="width:100%;min-height:64px;box-sizing:border-box;margin-top:6px"></textarea>
+        <button class="btn" id="secretary-create" onclick="createSecretaryDraft()">生成供审阅的草稿</button>
+        <div id="secretary-drafts" style="margin-top:8px"></div>
+        <hr style="margin:10px 0">
+        <div class="section-title">待审批</div>
+        <div id="approval-list-panel"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FULLSCREEN VIEW -->
+  <div class="view" id="view-fullscreen">
+    <div id="fs-body">
+      <!-- Left: employees + tasks -->
+      <div id="fs-left">
+        <div class="col-header">员工</div>
+        <div class="col-body">
+          <div id="fs-employee-list"></div>
+          <hr>
+          <div class="section-title" style="margin-top:8px">任务</div>
+          <div id="fs-task-list"></div>
+        </div>
+      </div>
+      <!-- Center: chat + intents -->
+      <div id="fs-center">
+        <div class="col-header row" style="justify-content:space-between">
+          <span>对话 & 任务</span>
+          <span id="fs-morning-summary" style="font-size:11px;color:var(--muted);font-weight:400"></span>
+        </div>
+        <div id="fs-chat-messages" class="col-body scroll" style="gap:10px;display:flex;flex-direction:column"></div>
+        <div id="chat-input-row" style="display:flex;gap:8px;padding:12px 14px;border-top:1px solid var(--border);background:var(--surface);flex-shrink:0">
+          <textarea id="fs-chat-input" style="flex:1;resize:none;height:40px;max-height:120px;font-family:inherit;line-height:1.4;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:7px 10px;font-size:13px;color:var(--text);outline:none" placeholder="告诉管家你想做什么…"></textarea>
+          <button class="btn btn-primary" id="fs-chat-send">发送</button>
+        </div>
+      </div>
+      <!-- Right: info + approvals -->
+      <div id="fs-right">
+        <div class="col-header">信息 & 待办</div>
+        <div class="col-body scroll">
+          <div id="morning-report"></div>
+          <div class="section-title" style="margin-top:4px">待审批</div>
+          <div id="approval-list-fs"></div>
+          <hr style="margin:10px 0">
+          <div class="section-title">我的资料概览</div>
+          <div id="ontology-stats"></div>
+          <hr style="margin:10px 0">
+          <div class="section-title">最近审计</div>
+          <div id="audit-log-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SETTINGS VIEW -->
+  <div class="view" id="view-settings">
+    <div id="settings-body">
+      <h1 style="font-size:22px;font-weight:800">我的 Copernicus</h1>
+      <p class="settings-intro">管理 AI、资料来源和个人本体。你的资料默认保存在本机，随时可以查看来源、纠错、撤权和导出。</p>
+
+      <div class="settings-section">
+        <h2>资料来源</h2>
+        <div class="source-grid">
+          <div class="source-card"><strong>💻 本机磁盘</strong><small>授权文件夹后，文件会成为个人本体的来源证据，并抽取人物、项目、事件与关系。</small><span class="source-status">可用</span></div>
+          <div class="source-card"><strong>📅 日历</strong><small>计划以只读方式同步日程，并保留事件来源和更新时间。</small><span class="source-status planned">规划中</span></div>
+          <div class="source-card"><strong>✉️ 邮箱</strong><small>计划按账号授权，只读同步邮件和联系人，发送动作仍需确认。</small><span class="source-status planned">规划中</span></div>
+          <div class="source-card"><strong>📄 WPS / 网盘</strong><small>计划通过官方接口连接文档和云盘，不使用模拟登录冒充连接器。</small><span class="source-status planned">规划中</span></div>
+        </div>
+      </div>
+
+      <!-- Shell mode -->
+      <div class="settings-section">
+        <h2>默认打开方式</h2>
+        <div class="shell-cards">
+          <div class="shell-card" id="card-spotlight" onclick="selectMode('spotlight')">
+            <div class="shell-icon">🔍</div>
+            <div class="shell-name">意图条</div>
+            <div class="shell-desc">快捷键唤出悬浮输入框，最轻量</div>
+          </div>
+          <div class="shell-card" id="card-panel" onclick="selectMode('panel')">
+            <div class="shell-icon">↔️</div>
+            <div class="shell-name">侧边面板</div>
+            <div class="shell-desc">聊天 + 员工墙，右侧常驻</div>
+          </div>
+          <div class="shell-card" id="card-fullscreen" onclick="selectMode('fullscreen')">
+            <div class="shell-icon">⬛</div>
+            <div class="shell-name">全屏工作台</div>
+            <div class="shell-desc">三栏全屏，深度 AI 体验</div>
+          </div>
+        </div>
+        <p style="font-size:11px;color:var(--muted);margin-top:8px">选择后托盘图标点击将打开此模式。意图条模式下，⌥⇧Space 随时唤起。</p>
+      </div>
+
+      <!-- Model providers -->
+      <div class="settings-section">
+        <h2>我的 AI</h2>
+        <p style="font-size:12px;color:var(--muted);margin-bottom:12px">Copernicus 优先使用本机 AI。点击测试即可确认是否可用。</p>
+        <button class="btn btn-primary" id="btn-test-local-model" onclick="testLocalModel()">测试本机 AI</button>
+        <div id="local-model-test-result" aria-live="polite" style="margin-top:8px;font-size:12px;color:var(--muted)"></div>
+        <details class="advanced-settings" style="margin-top:12px"><summary>高级配置</summary><div style="margin-top:12px">
+        <div class="form-row">
+          <div class="form-label">本机 AI 服务地址</div>
+          <input type="text" id="ollama-url" value="http://127.0.0.1:11434" />
+        </div>
+        <div class="form-row">
+          <div class="form-label">本机 AI 名称</div>
+          <input type="text" id="ollama-model" value="qwen2.5:3b" />
+        </div>
+        <button class="btn" onclick="saveLocalModelConfig()">保存本机 AI 设置</button>
+        <hr>
+        <div class="form-label" style="margin-bottom:8px">云端 AI 服务密钥</div>
+        <div class="provider-row">
+          <span class="provider-name">DeepSeek</span>
+          <input type="password" id="key-deepseek" placeholder="sk-…" />
+          <button class="btn btn-ghost" onclick="deleteProviderKey('deepseek')">删除密钥</button>
+        </div>
+        <div class="provider-row">
+          <span class="provider-name">Claude</span>
+          <input type="password" id="key-claude" placeholder="sk-ant-…" />
+          <button class="btn btn-ghost" onclick="deleteProviderKey('claude')">删除密钥</button>
+        </div>
+        <div class="provider-row">
+          <span class="provider-name">OpenAI</span>
+          <input type="password" id="key-openai" placeholder="sk-…" />
+          <button class="btn btn-ghost" onclick="deleteProviderKey('openai')">删除密钥</button>
+        </div>
+        <button class="btn btn-primary" style="margin-top:10px" onclick="saveKeys()">保存云端 AI 密钥</button>
+        </div></details>
+      </div>
+
+      <div class="settings-section">
+        <details id="legacy-chat-archive" ontoggle="toggleLegacyChatArchive(this.open)">
+          <summary>旧对话归档（只读）</summary>
+          <p>升级前未标记空间的对话只在这里查看，不参与模型问答。</p>
+          <form onsubmit="event.preventDefault();toggleLegacyChatArchive(true)">
+            <input id="legacy-chat-query" type="search" maxlength="200" placeholder="搜索旧对话原文，留空查看全部" aria-label="搜索旧对话原文">
+            <button type="submit" class="btn btn-ghost">搜索归档</button>
+          </form>
+          <div id="legacy-chat-results" style="max-height:300px;overflow:auto"></div>
+          <p id="legacy-chat-status" aria-live="polite"></p>
+          <button type="button" class="btn btn-ghost" id="legacy-chat-more" onclick="loadLegacyChatPage()" hidden>加载更多</button>
+        </details>
+      </div>
+
+      <!-- Privacy -->
+      <div class="settings-section">
+        <h2>隐私守门</h2>
+        <p style="font-size:11px;color:var(--muted);margin-top:8px">
+          涉及密码、私钥、助记词或高风险操作的内容只交给本机 AI 处理；本机 AI 不可用时会提示你。发送普通内容给云端 AI 前，会尝试隐藏手机号、邮箱、身份证号、银行卡号和常见密钥，并在本机还原回复。自动识别可能有遗漏。
+        </p>
+        <textarea id="privacy-preview-input" maxlength="4000" placeholder="粘贴待检查文本（仅在本机检查）" style="margin-top:10px;min-height:55px"></textarea>
+        <button class="btn" onclick="previewPrivacy()">检查发送方式</button>
+        <p id="privacy-preview-result" aria-live="polite" style="font-size:12px;margin-top:6px"></p>
+      </div>
+
+      <!-- File Index -->
+      <div class="settings-section">
+        <h2>连接本机资料</h2>
+        <p style="font-size:12px;color:var(--muted);margin-bottom:12px">选择文件夹后，Copernicus 会在本机整理文件，并把文件、人物、项目、事件和关系纳入个人本体。每条结果都可回到来源文件。</p>
+        <div class="form-row">
+          <div class="form-label">选择要连接的文件夹</div>
+          <input type="text" id="index-path" placeholder="点击选择文件夹，或输入文件夹位置" />
+          <button class="btn btn-ghost" onclick="chooseIndexDirectory()">选择文件夹…</button>
+        </div>
+        <button class="btn btn-primary" id="btn-index" onclick="indexDirectory()">开始整理资料</button>
+        <button class="btn" id="pause-index" style="display:none" onclick="pauseIndex(this)">暂停整理</button>
+        <label style="display:block;margin-top:8px;color:var(--text2)"><input type="checkbox" id="allow-whole-volume" style="width:auto;vertical-align:middle"> 我明确授权检查整个可访问磁盘（可能需要较长时间）</label>
+        <div id="index-status" style="margin-top:10px;font-size:12px;color:var(--muted)"></div>
+        <div id="indexed-roots" style="margin-top:10px;font-size:12px;color:var(--muted)"></div>
+        <div id="index-result" style="margin-top:10px;font-size:12px;color:var(--ok)"></div>
+      </div>
+
+      <div class="settings-section">
+        <h2>🛡️ 备份与恢复</h2>
+        <p style="font-size:12px;color:var(--muted);margin-bottom:10px">备份包含哥白尼保存的资料摘要、搜索内容、任务、对话和设置，不会复制你的原始文件。备份可能含隐私信息，请存放在安全位置。恢复会替换当前哥白尼数据；完成后请退出并重新打开应用。</p>
+        <button class="btn btn-primary" onclick="backupLocalDatabase()">创建完整备份…</button>
+        <button class="btn btn-ghost" onclick="restoreLocalDatabase()">从备份恢复…</button>
+        <div id="database-backup-status" aria-live="polite" style="margin-top:8px;font-size:12px"></div>
+      </div>
+
+      <div class="settings-section">
+        <h2>💾 本机空间</h2>
+        <p style="font-size:12px;color:var(--muted);margin-bottom:10px">查看哥白尼的资料、搜索数据和本机 AI 模型占用。清理操作只移除不再对应现有文件的搜索缓存，不会删除原始文件、已整理的资料或模型。</p>
+        <div id="storage-status" aria-live="polite" style="font-size:12px;color:var(--muted)">正在读取存储用量…</div>
+        <button class="btn btn-ghost" onclick="loadStorageStatus()">刷新用量</button>
+        <button class="btn btn-ghost" id="cleanup-storage-button" onclick="cleanupStaleSemanticCache()" disabled>清理过期搜索缓存</button>
+      </div>
+
+      <details class="settings-section advanced-settings">
+        <summary>开发工具（高级）</summary>
+        <p style="font-size:12px;color:var(--muted);margin-bottom:10px">仅适合熟悉命令行的用户：指定一个可信程序、允许传入的固定参数和工作文件夹。哥白尼不会通过命令解释器运行，也不会继承其他程序的环境设置；每次运行最多 30 秒，并会留下操作记录。</p>
+        <div class="form-row"><div class="form-label">工具名称</div><input id="cli-adapter-name" maxlength="80" placeholder="例如：查看 Git 变更" /></div>
+        <div class="form-row"><div class="form-label">程序所在位置</div><input id="cli-adapter-executable" placeholder="例如：/usr/bin/git" /></div>
+        <div class="form-row"><div class="form-label">允许的固定参数</div><input id="cli-adapter-args" placeholder="用空格分隔，例如：status --short" /></div>
+        <div class="form-row"><div class="form-label">工作文件夹</div><input id="cli-adapter-workspace" placeholder="例如：/Users/me/Projects/demo" /></div>
+        <button class="btn btn-primary" onclick="registerCliAdapter()">添加开发工具</button>
+        <div id="cli-adapter-status" aria-live="polite" style="margin-top:8px;font-size:12px"></div>
+        <div id="cli-adapters" style="margin-top:10px"></div>
+      </details>
+
+      <!-- Ontology Browser -->
+      <div class="settings-section">
+        <h2>个人本体</h2>
+        <div id="ontology-space-note" style="font-size:12px;color:var(--muted);margin-bottom:8px">生活资料与工作资料分开保存；只有你明确授权的对象才会在两处共享。</div>
+        <div class="form-row">
+          <div class="form-label">查找人物、项目和相关文件</div>
+          <input type="search" id="ontology-search" placeholder="例如：张总、星河项目" onkeydown="if(event.key==='Enter')searchOntology()" />
+          <button class="btn btn-ghost" onclick="searchOntology()">搜索</button>
+        </div>
+        <div class="form-row">
+          <div class="form-label">在已整理的文件内容中查找</div>
+          <input type="search" id="document-search" placeholder="输入正文中的关键词" onkeydown="if(event.key==='Enter')searchDocumentText()" />
+          <button class="btn btn-ghost" onclick="searchDocumentText()">搜正文</button>
+        </div>
+        <div id="document-search-results" style="margin-bottom:12px"></div>
+        <div class="form-row">
+          <div class="form-label">按意思查找相关资料</div>
+          <input type="search" id="semantic-query" placeholder="用不同说法搜索相关文件" onkeydown="if(event.key==='Enter')semanticSearch()" />
+          <button class="btn btn-ghost" onclick="semanticSearch()">语义搜索</button>
+        </div>
+        <button class="btn btn-ghost" id="semantic-build" onclick="buildSemanticIndex()">更新资料搜索</button>
+        <div id="semantic-status" style="font-size:12px;margin:8px 0"></div>
+        <div id="semantic-results" style="margin-bottom:12px"></div>
+        <div class="row" style="margin-bottom:12px;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-ghost" onclick="filterOntology('')">全部</button>
+          <button class="btn btn-ghost" onclick="filterOntology('person')">人物</button>
+          <button class="btn btn-ghost" onclick="filterOntology('org')">组织</button>
+          <button class="btn btn-ghost" onclick="filterOntology('project')">项目</button>
+          <button class="btn btn-ghost" onclick="filterOntology('event')">事件</button>
+          <button class="btn btn-ghost" onclick="filterOntology('promise')">承诺</button>
+          <button class="btn btn-ghost" onclick="filterOntology('document')">文档</button>
+          <button class="btn btn-ghost" onclick="filterOntology('money')">金额</button>
+        </div>
+        <div id="ontology-browser" style="max-height:220px;overflow-y:auto"></div>
+        <div id="ontology-evidence" aria-live="polite" style="margin-top:8px;font-size:11px;color:var(--muted)">选择一个本体对象查看来源证据</div>
+        <button class="btn btn-ghost" id="ontology-reject" style="display:none;margin-top:8px" onclick="rejectSelectedOntology()">排除此误识别对象</button>
+        <div id="ontology-review" style="display:none;margin-top:8px;gap:8px;align-items:center;flex-wrap:wrap">
+          <span id="ontology-review-status" style="font-size:11px;color:var(--muted)"></span>
+          <button class="btn btn-ghost" id="ontology-confirm" onclick="reviewSelectedOntology('confirmed')">确认对象</button>
+          <button class="btn btn-ghost" id="ontology-correct" onclick="correctSelectedOntology(false)">更正名称</button>
+          <button class="btn btn-ghost" id="ontology-undo-correction" onclick="correctSelectedOntology(true)" style="display:none">撤销更正</button>
+          <button class="btn btn-ghost" onclick="mergeSelectedOntology()">合并重复对象</button>
+          <button class="btn btn-ghost" onclick="undoSelectedOntologyMerge()">撤销最近合并</button>
+          <button class="btn btn-ghost" id="ontology-unreview" onclick="reviewSelectedOntology('unreviewed')">撤销确认</button>
+        </div>
+        <button class="btn btn-ghost" id="ontology-share" style="display:none;margin-top:8px" onclick="shareSelectedOntology()">授权共享到另一空间</button>
+        <details style="margin-top:10px"><summary>已排除的对象</summary><div id="ontology-rejections"></div></details>
+        <details style="margin-top:10px"><summary>跨空间共享授权</summary><div id="ontology-space-grants"></div></details>
+        <div class="section-title" style="margin-top:14px">资料之间的关联</div>
+        <div id="ontology-edges" style="max-height:180px;overflow-y:auto"></div>
+        <div style="margin-top:12px;display:flex;gap:8px">
+          <button class="btn btn-ghost" onclick="exportOntology()">📤 导出我的资料与搜索内容</button>
+          <button class="btn btn-ghost" onclick="importOntology()">📥 导入资料备份</button>
+        </div>
+      </div>
+
+      <!-- Voice input -->
+      <details class="settings-section advanced-settings">
+        <summary>语音输入（高级）</summary>
+        <label class="row" style="gap:8px;cursor:pointer">
+          <input type="checkbox" id="voice-enabled" />
+          <span>启用语音输入（调用系统听写 / 腾讯 ASR，P1）</span>
+        </label>
+        <p style="font-size:11px;color:var(--muted);margin-top:6px">
+          当前版本使用系统原生听写（macOS：按住 Fn 两次；Windows：Win+H）。
+          腾讯 ASR 集成计划在 P1 版本加入。
+        </p>
+      </details>
+
+      <!-- About -->
+      <details class="settings-section advanced-settings">
+        <summary>本机试用指标（高级）</summary>
+        <p style="font-size:12px;color:var(--muted)">按 UTC 日期统计。模型调用仅记录来源、路由和成败，不记录内容；本地比例仅统计成功的对话、任务和秘书调用。</p>
+        <div id="usage-metrics" aria-live="polite" style="margin-top:10px;font-size:13px">加载中…</div>
+      </details>
+
+      <!-- About -->
+      <div class="settings-section">
+        <h2>关于</h2>
+        <p style="font-size:12px;color:var(--muted)">Copernicus 0.2.0 · 个人 AI 与本机个人本体</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Toast -->
+<div id="toast"></div>
+
+<!-- Task result modal -->
+<div id="task-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.3);z-index:9999;align-items:center;justify-content:center" onclick="this.style.display='none'">
+  <div style="background:#fff;border-radius:14px;padding:28px;max-width:520px;max-height:70vh;overflow-y:auto;box-shadow:0 8px 32px rgba(0,0,0,.15)" onclick="event.stopPropagation()">
+    <div style="font-size:14px;font-weight:700;margin-bottom:12px" id="task-modal-title">任务详情</div>
+    <div id="task-modal-body" style="font-size:13px;line-height:1.7;white-space:pre-wrap"></div>
+    <button class="btn" style="margin-top:16px" onclick="document.getElementById('task-modal').style.display='none'">关闭</button>
+  </div>
+</div>
+
+<script>
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+
+// ── State ──────────────────────────────────────────────────────
+let currentView = 'panel';
+let currentMode = 'spotlight';
+let messages = [];
+let onboardingDismissed = false;
+
+// ── Boot ───────────────────────────────────────────────────────
+async function boot() {
+  // A dismissed setup remains dismissed after restart.
+  try {
+    const dismissed = await invoke('cmd_get_onboarding_dismissed');
+    const providers = await invoke('cmd_list_providers');
+    const hasKey = providers.some(p => p.has_key);
+    if (!hasKey && !dismissed && !onboardingDismissed) {
+      showOnboarding();
+      return;
+    }
+  } catch(e) {}
+
+  try {
+    const state = await invoke('cmd_get_state');
+    currentMode = state.mode;
+    document.getElementById('work-mode').value = state.work_mode || 'work';
+    updateStatusBar(state);
+    updateModeCards(currentMode);
+    const startView = currentMode === 'fullscreen' ? 'fullscreen' : 'panel';
+    updatePills(startView);
+    showView(startView);
+    await loadLocalModelConfig();
+    await loadAll();
+  } catch(e) {
+    console.error('boot error', e);
+    updatePills('panel');
+    showView('panel');
+  }
+  listen('task-created',      () => loadAll());
+  let taskUpdateSeq = 0;
+  listen('task-updated', async e => {
+    loadAll();
+    const update = e.payload || {};
+    const visibleSpace = document.getElementById('work-mode')?.value === 'life' ? 'life' : 'work';
+    if (update.status !== 'done' || update.deferred || update.space !== visibleSpace || !update.id) return;
+    const seq = ++taskUpdateSeq;
+    try {
+      const result = await invoke('cmd_get_task_result', { id: update.id });
+      const latestSpace = document.getElementById('work-mode')?.value === 'life' ? 'life' : 'work';
+      if (seq !== taskUpdateSeq || latestSpace !== update.space || !result) return;
+      appendMessage('chat-messages', 'assistant', '【任务结果】\n' + result);
+      appendMessage('fs-chat-messages', 'assistant', '【任务结果】\n' + result);
+    } catch (error) {
+      console.warn('task result is not available in the current space', error);
+    }
+  });
+  listen('approval-resolved', () => loadAll());
+  listen('index-scan-progress', e => {
+    const progress = e.payload || {};
+    if (!activeScanPath) return;
+    const result = document.getElementById('index-result');
+    if (!result) return;
+    if (progress.stage === 'listing') {
+      document.getElementById('pause-index').style.display = '';
+      result.textContent = '正在查看文件夹内容；你可以继续使用其他功能。';
+    } else if (progress.stage === 'processing' && progress.total) {
+      result.textContent = `正在整理资料：已检查 ${progress.processed} / ${progress.total} 项；你可以继续使用其他功能。`;
+    }
+  });
+  listen('mode-changed',      e => { currentMode = e.payload; updateModeCards(currentMode); });
+  listen('work-mode-changed', e => {
+    document.getElementById('work-mode').value = e.payload;
+    refreshOntologySpaceView(e.payload);
+  });
+}
+
+async function setWorkMode(mode) {
+  try {
+    await invoke('cmd_set_work_mode', { mode });
+    showToast('已切换为 ' + modeLabel(mode));
+  } catch (e) {
+    const state = await invoke('cmd_get_state');
+    document.getElementById('work-mode').value = state.work_mode;
+    showToast(String(e));
+  }
+}
+
+function modeLabel(mode) {
+  return {life:'生活',work:'日常工作',coding:'代码开发',video:'视频制作',focus:'专注'}[mode] || '助手';
+}
+
+let ontologySpaceRefreshSeq = 0;
+async function refreshOntologySpaceView(mode) {
+  const refreshSeq = ++ontologySpaceRefreshSeq;
+  for (const id of ['chat-messages', 'fs-chat-messages']) {
+    document.getElementById(id)?.replaceChildren();
+  }
+  const note = document.getElementById('ontology-space-note');
+  if (note) {
+    note.textContent = mode === 'life'
+      ? '这里显示你的生活资料，以及你明确允许在生活中查看的工作资料。'
+      : '这里显示你的工作资料，以及你明确允许在工作中查看的生活资料。';
+  }
+  ontologyVisibleNodes.clear();
+  for (const id of ['ontology-evidence', 'document-search-results', 'semantic-results']) {
+    const el = document.getElementById(id);
+    if (el) el.replaceChildren();
+  }
+  const evidence = document.getElementById('ontology-evidence');
+  if (evidence) evidence.textContent = '切换空间后，请重新选择本体对象或发起搜索。';
+  for (const id of ['ontology-reject', 'ontology-review', 'ontology-share']) {
+    const el = document.getElementById(id);
+    if (el) {
+      el.style.display = 'none';
+      delete el.dataset.nodeId;
+      delete el.dataset.label;
+      delete el.dataset.space;
+    }
+  }
+  await Promise.all([
+    loadMessages(),
+    filterOntology(ontologyFilter),
+    loadOntologyEdges(),
+    loadOntologyStats(),
+    loadOntologySpaceGrants(),
+    loadOntologyRejections(),
+  ]);
+  if (refreshSeq !== ontologySpaceRefreshSeq) return;
+}
+
+async function previewPrivacy() {
+  const target = document.getElementById('privacy-preview-result');
+  try {
+    const result = await invoke('cmd_preview_privacy', {message:document.getElementById('privacy-preview-input').value});
+    target.textContent = result.route === 'local' ? '仅本地模型处理；本地不可用时不会转云端。' : `可走云端；检测到 ${result.redacted_items} 项需要脱敏。请人工核对未识别的敏感内容。`;
+  } catch (error) { target.textContent = String(error); }
+}
+
+function showOnboarding() {
+  document.getElementById('onboarding').style.display = 'flex';
+  document.getElementById('ob-save').onclick = async () => {
+    const dk = document.getElementById('ob-deepseek').value.trim();
+    const ck = document.getElementById('ob-claude').value.trim();
+    if (!dk && !ck) { alert('至少填一个 Key，或点"跳过"'); return; }
+    const keys = [
+      ...(dk ? [{ name: 'deepseek', api_key: dk }] : []),
+      ...(ck ? [{ name: 'claude', api_key: ck }] : []),
+    ];
+    await invoke('cmd_set_provider_keys', { keys });
+    await invoke('cmd_set_onboarding_dismissed');
+    document.getElementById('onboarding').style.display = 'none';
+    boot();
+  };
+  document.getElementById('ob-skip').onclick = async () => {
+    await invoke('cmd_set_onboarding_dismissed');
+    onboardingDismissed = true;
+    document.getElementById('onboarding').style.display = 'none';
+    boot();
+  };
+}
+
+// ── View switching ─────────────────────────────────────────────
+function switchView(v) {
+  currentView = v;
+  updatePills(v);
+  showView(v);
+  if (v === 'fullscreen') loadAll();
+}
+function showView(v) {
+  document.querySelectorAll('.view').forEach(el => el.classList.remove('active'));
+  const el = document.getElementById('view-' + v);
+  if (el) el.classList.add('active');
+}
+function updatePills(v) {
+  ['panel','fullscreen','settings'].forEach(k => {
+    document.getElementById('pill-' + k)?.classList.toggle('active', k === v);
+  });
+}
+
+// ── Status bar ─────────────────────────────────────────────────
+function updateStatusBar(state) {
+  const dot = document.getElementById('dot-local');
+  dot.className = 'status-dot ' + (state.local_model_ok ? 'dot-ok' : 'dot-off');
+  document.getElementById('lbl-provider').textContent = state.cloud_provider || 'local';
+}
+
+// ── Mode cards (settings) ──────────────────────────────────────
+function updateModeCards(mode) {
+  ['spotlight','panel','fullscreen'].forEach(m => {
+    document.getElementById('card-' + m)?.classList.toggle('selected', m === mode);
+  });
+}
+async function selectMode(mode) {
+  updateModeCards(mode);
+  await invoke('cmd_set_shell_mode', { mode });
+  showToast('已切换为 ' + {spotlight:'意图条',panel:'侧边面板',fullscreen:'全屏工作台'}[mode]);
+}
+
+// ── Load all data ──────────────────────────────────────────────
+async function loadAll() {
+  await Promise.all([
+    loadEmployees(),
+    loadApprovals(),
+    loadTasks(),
+    loadMorningReport(),
+    loadOntologyStats(),
+    loadMessages(),
+    loadProviderKeys(),
+    loadAuditLogs(),
+    loadOntologyEdges(),
+    loadOntologySpaceGrants(),
+    loadOntologyRejections(),
+    loadSecretaryDrafts(),
+    loadDeferredUpdates(),
+    loadIndexedRoots(),
+    loadIndexStatus(),
+    loadStorageStatus(),
+    loadUsageMetrics(),
+    loadCliAdapters(),
+  ]);
+}
+
+async function loadDeferredUpdates() {
+  const updates = await invoke('cmd_list_deferred_updates');
+  const el = document.getElementById('deferred-updates');
+  document.getElementById('deferred-count').textContent = updates.length ? `(${updates.length})` : '';
+  el.replaceChildren();
+  for (const update of updates) {
+    const item = document.createElement('div');
+    item.className = 'task-item';
+    item.textContent = update.summary;
+    el.append(item);
+  }
+}
+async function ackDeferredUpdates() {
+  await invoke('cmd_ack_deferred_updates');
+  await loadDeferredUpdates();
+}
+
+async function createSecretaryDraft() {
+  const button = document.getElementById('secretary-create');
+  const request = document.getElementById('secretary-request').value.trim();
+  if (!request) { showToast('请先填写需求'); return; }
+  button.disabled = true;
+  try {
+    await invoke('cmd_create_secretary_draft', {kind:document.getElementById('secretary-kind').value, request});
+    document.getElementById('secretary-request').value = '';
+    await loadSecretaryDrafts();
+    showToast('草稿已保存，请审阅');
+  } catch (error) { showToast(String(error)); }
+  finally { button.disabled = false; }
+}
+
+async function loadSecretaryDrafts() {
+  const drafts = await invoke('cmd_list_secretary_drafts');
+  const reviews = await invoke('cmd_list_secretary_draft_reviews');
+  const states = new Map(reviews.map(review => [review.draft_id, review.state]));
+  const target = document.getElementById('secretary-drafts');
+  target.replaceChildren();
+  if (!drafts.length) { target.textContent = '暂无草稿'; return; }
+  for (const draft of drafts) {
+    const box = document.createElement('div');
+    box.className = 'task-item';
+    const title = document.createElement('strong');
+    title.textContent = draft.kind === 'email' ? '邮件草稿' : '日程建议';
+    const body = document.createElement('div');
+    body.style.whiteSpace = 'pre-wrap';
+    body.style.fontSize = '12px';
+    body.textContent = draft.content;
+    const state = document.createElement('div');
+    state.textContent = states.get(draft.id) === 'ready' ? '已审阅，可复制到邮件或日历' : states.get(draft.id) === 'discarded' ? '已弃用' : '待审阅';
+    const ready = document.createElement('button');
+    ready.className = 'btn'; ready.textContent = '标记已审阅';
+    ready.onclick = () => reviewSecretaryDraft(draft.id, 'ready');
+    const discard = document.createElement('button');
+    discard.className = 'btn'; discard.textContent = '弃用';
+    discard.onclick = () => reviewSecretaryDraft(draft.id, 'discarded');
+    const copy = document.createElement('button');
+    copy.className = 'btn'; copy.textContent = '复制内容';
+    copy.onclick = async () => { await navigator.clipboard.writeText(draft.content); showToast('草稿已复制'); };
+    box.append(title, state, body, ready, discard, copy);
+    target.append(box);
+  }
+}
+
+async function reviewSecretaryDraft(id, state) {
+  try {
+    await invoke('cmd_review_secretary_draft', {id, state});
+    await loadSecretaryDrafts();
+  } catch (error) { showToast(String(error)); }
+}
+
+// ── Employees ──────────────────────────────────────────────────
+async function loadEmployees() {
+  const emps = await invoke('cmd_list_employees');
+  renderEmployees('employee-list', emps);
+  renderEmployees('fs-employee-list', emps);
+}
+function renderEmployees(id, emps) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  if (!emps.length) { el.innerHTML = '<div class="empty-state">暂无员工</div>'; return; }
+  const colors = ['c0','c1','c2','c3'];
+  el.innerHTML = emps.map((e, i) => `
+    <div class="employee-item">
+      <div class="emp-avatar ${colors[i % colors.length]}">${esc(e.name[0] || '')}</div>
+      <div class="emp-info">
+        <div class="emp-name">${esc(e.name)}</div>
+        <div class="emp-task">${esc(e.current_task || e.role)}</div>
+      </div>
+      <span class="tag tag-${safeClass(e.status)}">${esc(statusLabel(e.status))}</span>
+    </div>`).join('');
+}
+function statusLabel(s) {
+  return {idle:'待命',running:'运行',waiting:'等待',error:'错误'}[s.toLowerCase()] || s;
+}
+
+// ── Approvals ──────────────────────────────────────────────────
+async function loadApprovals() {
+  const approvals = await invoke('cmd_get_pending_approvals');
+  renderApprovals('approval-list-panel', approvals);
+  renderApprovals('approval-list-fs', approvals);
+}
+
+async function loadAuditLogs() {
+  const el = document.getElementById('audit-log-list');
+  if (!el) return;
+  try {
+    const entries = await invoke('cmd_get_audit_logs');
+    if (!entries.length) {
+      el.innerHTML = '<div class="empty-state">暂无审计记录</div>';
+      return;
+    }
+    el.innerHTML = entries.slice(0, 12).map(entry => `
+      <div class="info-row" style="display:block">
+        <div class="row" style="justify-content:space-between">
+          <span class="info-label">${esc(auditEventLabel(entry.event))}</span>
+          <span class="tag tag-${safeClass(entry.risk)}">${esc(riskLabel(entry.risk))}</span>
+        </div>
+        <div style="font-size:10px;color:var(--muted);margin-top:3px;word-break:break-all">${esc(entry.detail)}</div>
+      </div>`).join('');
+  } catch (error) {
+    el.innerHTML = '<p style="font-size:11px;color:var(--danger)">' + esc(String(error)) + '</p>';
+  }
+}
+
+function auditEventLabel(event) {
+  return {
+    approval_requested: '请求审批',
+    approval_approved: '审批通过',
+    approval_rejected: '审批拒绝',
+    task_finished: '任务结束',
+  }[event] || event;
+}
+function riskLabel(risk) {
+  return {L0:'只查看',L1:'低风险',L2:'需要你确认',L3:'重要操作·二次确认'}[risk] || risk;
+}
+function renderApprovals(id, approvals) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  if (!approvals.length) { el.innerHTML = '<div class="empty-state">无待审批事项</div>'; return; }
+  el.innerHTML = approvals.map(a => `
+    <div class="approval-item">
+      <div class="row" style="justify-content:space-between;margin-bottom:4px">
+        <span class="approval-action">${esc(a.action)}</span>
+        <span class="tag tag-${safeClass(a.risk)}">${esc(riskLabel(a.risk))}</span>
+      </div>
+      <div class="approval-detail">${esc(a.employee)} · ${esc(a.detail)}</div>
+      <div class="approval-btns">
+        <button class="btn btn-approve" data-approval-id="${escAttr(a.id)}" onclick="resolve(this.dataset.approvalId,true,${Boolean(a.needs_double_confirm)})">✓ 批准</button>
+        <button class="btn btn-reject" data-approval-id="${escAttr(a.id)}" onclick="resolve(this.dataset.approvalId,false,false)">✕ 拒绝</button>
+      </div>
+    </div>`).join('');
+}
+async function resolve(id, approved, needsDoubleConfirm) {
+  let confirmed = false;
+  if (approved) {
+    const warning = needsDoubleConfirm
+      ? '这是可能产生不可逆影响的重要操作。批准后将继续执行，是否进入二次确认？'
+      : '确认批准这项操作并继续执行？';
+    if (!window.confirm(warning)) return;
+    if (needsDoubleConfirm) {
+      const typed = window.prompt('为避免误操作，请输入“确认执行”');
+      if (typed !== '确认执行') {
+        showToast('输入不匹配，未批准');
+        return;
+      }
+      confirmed = true;
+    }
+  }
+  try {
+    await invoke('cmd_resolve_approval', { id, approved, confirmed });
+    showToast(approved ? '已批准，任务继续执行' : '已拒绝');
+    loadAll();
+  } catch (error) {
+    showToast(String(error));
+  }
+}
+
+// ── Tasks ──────────────────────────────────────────────────────
+async function loadTasks() {
+  const tasks = await invoke('cmd_get_tasks');
+  const el = document.getElementById('fs-task-list');
+  if (!el) return;
+  if (!tasks.length) { el.innerHTML = '<p style="font-size:11px;color:var(--muted)">暂无任务</p>'; return; }
+  el.innerHTML = tasks.map(t => `
+    <div class="task-item" style="cursor:pointer" data-task-id="${escAttr(t.id)}" onclick="showTaskResult(this.dataset.taskId)">
+      <div class="row" style="justify-content:space-between">
+        <span class="task-title">${esc(t.title)}</span>
+        <span class="tag tag-${taskTagClass(t.status)}">${esc(taskLabel(t.status))}</span>
+      </div>
+      <div class="row" style="justify-content:space-between;margin-top:4px">
+        <span class="task-meta">${esc(employeeLabel(t.employee))} · ${esc(fmtTime(t.created_at))} · 点击查看</span>
+        ${['done','failed'].includes(t.status) ? `<button class="btn btn-ghost" style="padding:2px 7px;font-size:10px" data-task-title="${escAttr(t.title)}" onclick="deleteTask(event,this.closest('.task-item').dataset.taskId,this.dataset.taskTitle)">移除</button>` : ''}
+      </div>
+    </div>`).join('');
+}
+function employeeLabel(id) {
+  return {majordomo:'Copernicus 助手',secretary:'日程与沟通助手',it:'电脑资料助手',agent_hub:'本机工具'}[id] || id;
+}
+function taskTagClass(s) {
+  return {pending:'idle',running:'running',waitapproval:'waiting',wait_approval:'waiting',done:'ok',failed:'error'}[s] || 'idle';
+}
+function taskLabel(s) {
+  return {pending:'待处理',running:'正在处理',waitapproval:'等你确认',wait_approval:'等你确认',done:'已完成',failed:'未完成'}[s] || s;
+}
+async function deleteTask(event, id, title) {
+  event.stopPropagation();
+  if (!confirm(`从任务记录中移除“${title}”？这不会删除你的原始文件。`)) return;
+  try {
+    await invoke('cmd_delete_task', { id });
+    showToast('已从任务记录中移除');
+    await loadTasks();
+  } catch (error) {
+    showToast('暂时无法移除：' + error);
+  }
+}
+async function showTaskResult(id) {
+  try {
+    const result = await invoke('cmd_get_task_result', { id });
+    document.getElementById('task-modal-body').textContent = result || '（暂无结果）';
+    document.getElementById('task-modal').style.display = 'flex';
+  } catch(e) {
+    showToast('无法获取任务结果：' + e);
+  }
+}
+function fmtTime(iso) {
+  try { return new Date(iso).toLocaleTimeString('zh-CN', {hour:'2-digit',minute:'2-digit'}); } catch{ return iso; }
+}
+
+// ── Morning report ─────────────────────────────────────────────
+async function loadMorningReport() {
+  const r = await invoke('cmd_get_morning_report');
+  const el = document.getElementById('morning-report');
+  if (!el) return;
+  el.innerHTML = `
+    <div class="report-badge">
+      <div class="report-date">${esc(r.date)} 早报</div>
+      <div class="report-summary">${esc(r.summary)}</div>
+    </div>`;
+  const sum = document.getElementById('fs-morning-summary');
+  if (sum) sum.textContent = r.summary;
+}
+
+// ── Message history ────────────────────────────────────────────
+async function loadMessages() {
+  const refreshSeq = ontologySpaceRefreshSeq;
+  try {
+    const msgs = await invoke('cmd_get_messages');
+    if (refreshSeq !== ontologySpaceRefreshSeq) return;
+    const containers = ['chat-messages', 'fs-chat-messages'];
+    containers.forEach(cid => {
+      const el = document.getElementById(cid);
+      if (!el) return;
+      el.innerHTML = '';
+      msgs.forEach(m => appendMessage(cid, m.role, m.content));
+    });
+  } catch(e) {}
+}
+
+let legacyChatVersion = 0;
+let legacyChatOffset = 0;
+let legacyChatQuery = '';
+function toggleLegacyChatArchive(open) {
+  const query = document.getElementById('legacy-chat-query');
+  if (!open) query.value = '';
+  legacyChatQuery = query.value.trim();
+  legacyChatVersion++;
+  legacyChatOffset = 0;
+  document.getElementById('legacy-chat-results').replaceChildren();
+  document.getElementById('legacy-chat-status').textContent = '';
+  const more = document.getElementById('legacy-chat-more');
+  more.hidden = true;
+  more.disabled = false;
+  if (open) return loadLegacyChatPage();
+}
+async function loadLegacyChatPage() {
+  const version = legacyChatVersion;
+  const archive = document.getElementById('legacy-chat-archive');
+  const more = document.getElementById('legacy-chat-more');
+  if (!archive.open || more.disabled || legacyChatOffset === null) return;
+  const status = document.getElementById('legacy-chat-status');
+  const results = document.getElementById('legacy-chat-results');
+  more.disabled = true;
+  status.textContent = '正在读取…';
+  try {
+    const page = await invoke('cmd_list_legacy_messages', { offset: legacyChatOffset, query: legacyChatQuery });
+    if (!archive.open || version !== legacyChatVersion) return;
+    for (const message of page.messages) {
+      const item = document.createElement('div');
+      const heading = document.createElement('small');
+      heading.textContent = `${message.role === 'user' ? '你' : '管家'} · ${message.ts}`;
+      const content = document.createElement('div');
+      content.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 10px';
+      content.textContent = message.content;
+      item.append(heading, content);
+      results.append(item);
+    }
+    legacyChatOffset = page.next_offset;
+    more.hidden = legacyChatOffset === null;
+    status.textContent = results.childElementCount === 0 ? (legacyChatQuery ? '没有匹配的旧对话。' : '没有旧对话。') : '';
+  } catch (error) {
+    if (!archive.open || version !== legacyChatVersion) return;
+    status.textContent = '读取旧对话失败：' + error;
+    more.hidden = false;
+  } finally {
+    if (version === legacyChatVersion) more.disabled = false;
+  }
+}
+
+// ── Provider keys prefill ──────────────────────────────────────
+async function loadProviderKeys() {
+  try {
+    const providers = await invoke('cmd_list_providers');
+    providers.forEach(p => {
+      const el = document.getElementById('key-' + p.name);
+      if (el) el.placeholder = p.has_key ? '已配置（留空不修改）' : '未配置';
+    });
+  } catch(e) {}
+}
+
+async function saveLocalModelConfig() {
+  const baseUrl = document.getElementById('ollama-url').value.trim();
+  const model = document.getElementById('ollama-model').value.trim();
+  const result = document.getElementById('local-model-test-result');
+  try {
+    await invoke('cmd_set_local_model_config', { baseUrl, model });
+    result.textContent = `已保存：${model} · ${baseUrl}`;
+    result.style.color = 'var(--ok)';
+  } catch (error) {
+    result.textContent = String(error);
+    result.style.color = 'var(--danger)';
+  }
+}
+
+async function loadLocalModelConfig() {
+  try {
+    const config = await invoke('cmd_get_local_model_config');
+    document.getElementById('ollama-url').value = config.base_url;
+    document.getElementById('ollama-model').value = config.model;
+  } catch (error) {
+    console.error('load local model config failed', error);
+  }
+}
+
+async function testLocalModel() {
+  const button = document.getElementById('btn-test-local-model');
+  const result = document.getElementById('local-model-test-result');
+  button.disabled = true;
+  result.textContent = '正在检查 Ollama 并生成测试回复…';
+  result.style.color = 'var(--muted)';
+  try {
+    await invoke('cmd_set_local_model_config', {
+      baseUrl: document.getElementById('ollama-url').value.trim(),
+      model: document.getElementById('ollama-model').value.trim(),
+    });
+    const status = await invoke('cmd_test_local_model_chat');
+    result.textContent = `连接正常 · ${status.model} · ${status.reply} · 已安装：${status.models.join('、')}`;
+    result.style.color = 'var(--ok)';
+  } catch (error) {
+    result.textContent = String(error);
+    result.style.color = 'var(--danger)';
+  } finally {
+    button.disabled = false;
+  }
+}
+
+// ── File index ─────────────────────────────────────────────────
+let activeScanPath = '';
+async function pauseIndex(button) {
+  button.disabled = true;
+  button.textContent = '正在保存进度…';
+  try {
+    await invoke('cmd_pause_index');
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = '暂停整理';
+    showToast('暂停失败：' + error);
+  }
+}
+async function chooseIndexDirectory() {
+  try {
+    const selected = await invoke('cmd_pick_index_directory');
+    if (selected) document.getElementById('index-path').value = selected;
+  } catch (error) { showToast('无法打开文件夹选择器：' + error); }
+}
+async function indexDirectory(selectedPath, automatic = false) {
+  const path = selectedPath ?? document.getElementById('index-path').value.trim();
+  if (!path) { showToast('请输入目录路径'); return; }
+  const button = document.getElementById('btn-index');
+  const resultEl = document.getElementById('index-result');
+  if (button.disabled) { showToast('已有扫描正在处理'); return; }
+  button.disabled = true;
+  activeScanPath = path;
+  try {
+    const progressRoots = await invoke('cmd_list_index_scan_progress').catch(() => []);
+    const isResume = progressRoots.includes(path);
+    if (automatic && (isResume || !watchedRoots.has(path))) return;
+    const allowWholeVolume = !automatic && document.getElementById('allow-whole-volume').checked;
+    if ((allowWholeVolume || isResume) && !confirm(`${isResume ? '继续' : '开始'}扫描所选目录：\n\n${path}\n\n${isResume ? '将从已保存的断点继续。' : '系统目录、隐藏项、缓存和符号链接会跳过；仍可能读取该范围内的个人文件。'}确认${isResume ? '继续' : '开始'}？`)) return;
+    button.textContent = '正在整理…';
+    resultEl.style.color = 'var(--muted)';
+    resultEl.textContent = '正在查看文件夹内容；你可以继续使用其他功能。';
+    const r = await invoke('cmd_index_directory', { path, allowWholeVolume, automatic });
+    resultEl.textContent = r;
+    resultEl.style.color = 'var(--ok)';
+    loadIndexedRoots();
+    loadIndexStatus();
+    loadOntologyStats();
+    filterOntology('');
+    loadIndexStatus();
+  } catch(e) {
+    if (automatic) {
+      watchedRoots.delete(path);
+      loadIndexedRoots();
+      showToast('已停止自动检查：' + path + ' · ' + e);
+    }
+    resultEl.textContent = '整理未完成：' + e;
+    resultEl.style.color = 'var(--danger)';
+  } finally {
+    activeScanPath = '';
+    const pause = document.getElementById('pause-index');
+    pause.style.display = 'none';
+    pause.disabled = false;
+    pause.textContent = '暂停整理';
+    button.textContent = '开始整理资料';
+    button.disabled = false;
+  }
+}
+const watchedRoots = new Set();
+setInterval(async () => {
+  for (const root of [...watchedRoots]) {
+    if (activeScanPath) return;
+    if (watchedRoots.has(root)) await indexDirectory(root, true);
+  }
+}, 300000);
+
+function sourceScanButton(root, hasCheckpoint) {
+  const scan = document.createElement('button');
+  scan.className = 'btn btn-ghost';
+  scan.textContent = hasCheckpoint ? '继续扫描' : '检查变更';
+  scan.onclick = () => indexDirectory(root);
+  return scan;
+}
+async function loadIndexedRoots() {
+  const el = document.getElementById('indexed-roots');
+  try {
+    const roots = await invoke('cmd_list_indexed_roots');
+    for (const root of watchedRoots) {
+      if (!roots.includes(root)) watchedRoots.delete(root);
+    }
+    const coverageRows = await invoke('cmd_list_index_source_coverage').catch(() => []);
+    el.replaceChildren();
+    const progressRoots = await invoke('cmd_list_index_scan_progress').catch(() => []);
+    const scanResults = await invoke('cmd_list_index_scan_results').catch(() => []);
+    if (!roots.length && !progressRoots.length) { el.textContent = '尚未索引目录'; return; }
+    const heading = document.createElement('div');
+    heading.textContent = '已授权的本地目录（撤销只删除本地索引，不删除源文件）：';
+    el.append(heading);
+    for (const root of roots) {
+      const coverage = coverageRows.find(source => source.root === root);
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:6px';
+      const item = document.createElement('span');
+      const spaces = { work: '工作空间', life: '生活空间', mixed: '旧索引空间混合' };
+      item.textContent = `${spaces[coverage?.space] || '空间待确认'} · ${root}`;
+      item.style.cssText = 'overflow-wrap:anywhere;flex:1';
+      const remove = document.createElement('button');
+      remove.className = 'btn btn-ghost';
+      remove.textContent = '撤销';
+      remove.onclick = () => removeIndexedRoot(root);
+      const pending = progressRoots.includes(root) || coverage?.has_checkpoint;
+      row.append(item, sourceScanButton(root, pending), remove);
+      if (pending || !['work','life'].includes(coverage?.space)) {
+        watchedRoots.delete(root);
+      } else {
+        const label = document.createElement('label');
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.checked = watchedRoots.has(root);
+        check.onchange = () => {
+          if (check.checked) watchedRoots.add(root);
+          else watchedRoots.delete(root);
+        };
+        label.append(check, ' 本次运行每 5 分钟检查变更');
+        row.append(label);
+      }
+      el.append(row);
+      const last = scanResults.find(result => result.root === root);
+      if (last) {
+        const detail = document.createElement('div');
+        detail.style.cssText = 'font-size:11px;color:var(--muted);overflow-wrap:anywhere;margin:2px 0 8px';
+        detail.textContent = `${coverage?.scan_status || (last.complete ? '扫描完成' : '可继续扫描')} · 当前正文 ${coverage?.documents ?? last.parsed} 份 · 最近扫描新增 ${last.added || 0}、修改 ${last.changed || 0}、未变 ${last.unchanged || 0}、删除 ${last.deleted || 0} 项 · ${last.parsed} 份正文 / ${last.errors} 个错误 / ${last.skipped || 0} 项跳过 · 最近扫描 ${last.scanned_at}`;
+        el.append(detail);
+        if (last.errors) {
+          const failures = await invoke('cmd_list_index_scan_failures', { root }).catch(() => []);
+          const list = document.createElement('details');
+          const summary = document.createElement('summary');
+          summary.textContent = `查看失败文件（最多显示 100 条）`;
+          list.append(summary);
+          for (const failure of failures) {
+            const line = document.createElement('div');
+            line.style.cssText = 'font-size:11px;overflow-wrap:anywhere;margin:4px 0';
+            line.textContent = `${failure.path}：${failure.reason}`;
+            list.append(line);
+          }
+          el.append(list);
+        }
+        if (last.skipped) {
+          const skipped = await invoke('cmd_list_index_scan_skipped', { root }).catch(() => []);
+          const list = document.createElement('details');
+          const summary = document.createElement('summary');
+          summary.textContent = '查看主动跳过项（最多显示 200 条）';
+          list.append(summary);
+          for (const item of skipped) {
+            const line = document.createElement('div');
+            line.style.cssText = 'font-size:11px;overflow-wrap:anywhere;margin:4px 0';
+            line.textContent = `${item.path}：${item.reason}`;
+            list.append(line);
+          }
+          el.append(list);
+        }
+      }
+      if (!last && coverage) {
+        const detail = document.createElement('div');
+        detail.style.cssText = 'font-size:11px;color:var(--muted);overflow-wrap:anywhere;margin:2px 0 8px';
+        detail.textContent = `${coverage.scan_status} · 当前正文 ${coverage.documents} 份${coverage.last_scan ? ` · 最近扫描 ${coverage.last_scan}` : ''}`;
+        el.append(detail);
+      }
+    }
+    for (const root of progressRoots) {
+      if (roots.includes(root)) continue;
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:6px';
+      const item = document.createElement('span');
+      item.textContent = `扫描未完成（可续跑）：${root}`;
+      item.style.cssText = 'overflow-wrap:anywhere;flex:1';
+      row.append(item, sourceScanButton(root, true)); el.append(row);
+    }
+  } catch (error) { el.textContent = '无法读取目录清单：' + error; }
+}
+async function removeIndexedRoot(path) {
+  if (!confirm(`撤销此目录的访问并删除 Copernicus 保存的本地索引？\n\n${path}\n\n源文件不会被删除。`)) return;
+  try {
+    const removed = await invoke('cmd_remove_indexed_root', { path });
+    showToast(`已撤销目录；清理 ${removed} 项本地索引`);
+    await Promise.all([loadIndexedRoots(), loadIndexStatus(), loadOntologyStats()]);
+    filterOntology('');
+  } catch (error) { showToast('撤销失败：' + error); }
+}
+async function backupLocalDatabase() {
+  const status = document.getElementById('database-backup-status');
+  try {
+    const path = await invoke('cmd_pick_database_backup_destination');
+    if (!path) return;
+    const result = await invoke('cmd_backup_database', { path });
+    status.textContent = `备份完成 · ${(result.bytes / 1024 / 1024).toFixed(1)} MB · 完整性检查 ${result.integrity} · ${result.path}`;
+    status.style.color = 'var(--ok)';
+  } catch (error) { status.textContent = '备份失败：' + error; status.style.color = 'var(--danger)'; }
+}
+async function restoreLocalDatabase() {
+  const path = await invoke('cmd_pick_database_restore_source');
+  if (!path) return;
+  if (!confirm(`将用该文件覆盖当前 Copernicus 本机数据。应用会先验证备份并保存回滚副本。\n\n${path}\n\n恢复后请退出并重新打开应用。现在继续吗？`)) return;
+  const status = document.getElementById('database-backup-status');
+  status.textContent = '正在校验并恢复数据库…';
+  try {
+    const result = await invoke('cmd_restore_database', { path });
+    status.textContent = `恢复完成 · ${(result.bytes / 1024 / 1024).toFixed(1)} MB · 完整性检查 ${result.integrity} · 请退出并重新打开应用`;
+    status.style.color = 'var(--ok)';
+  } catch (error) { status.textContent = '恢复失败：' + error; status.style.color = 'var(--danger)'; }
+}
+async function registerCliAdapter() {
+  const status = document.getElementById('cli-adapter-status');
+  const name = document.getElementById('cli-adapter-name').value.trim();
+  const executable = document.getElementById('cli-adapter-executable').value.trim();
+  const workspace = document.getElementById('cli-adapter-workspace').value.trim();
+  const allowedArgs = document.getElementById('cli-adapter-args').value.trim().split(/\s+/).filter(Boolean);
+  try {
+    const adapter = await invoke('cmd_register_cli_adapter', { name, executable, allowedArgs, workspace });
+    status.textContent = `已登记 ${adapter.name}。允许参数：${adapter.allowed_args.join(' ') || '（仅无参数调用）'}`;
+    status.style.color = 'var(--ok)';
+    await loadCliAdapters();
+  } catch (error) { status.textContent = '登记失败：' + error; status.style.color = 'var(--danger)'; }
+}
+async function loadCliAdapters() {
+  const el = document.getElementById('cli-adapters');
+  if (!el) return;
+  try {
+    const adapters = await invoke('cmd_list_cli_adapters');
+    el.replaceChildren();
+    if (!adapters.length) { el.textContent = '尚未登记 CLI 工具'; return; }
+    for (const adapter of adapters) {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:8px;padding:8px;border:1px solid var(--border);border-radius:8px';
+      const info = document.createElement('span');
+      info.style.cssText = 'flex:1;overflow-wrap:anywhere';
+      info.textContent = `${adapter.enabled ? '已启用' : '已停用'} · ${adapter.name} · ${adapter.executable} · ${adapter.workspace}`;
+      const enabled = document.createElement('button');
+      enabled.className = 'btn btn-ghost'; enabled.textContent = adapter.enabled ? '停用' : '启用';
+      enabled.onclick = async () => { try { await invoke('cmd_set_cli_adapter_enabled', { id: adapter.id, enabled: !adapter.enabled }); await loadCliAdapters(); } catch (error) { showToast('更新失败：' + error); } };
+      const run = document.createElement('button');
+      run.className = 'btn btn-primary'; run.textContent = '运行白名单参数'; run.disabled = !adapter.enabled;
+      run.onclick = async () => {
+        const selected = prompt(`输入一个已登记的精确参数（可留空）：\n${adapter.allowed_args.join('\n')}`);
+        if (selected === null) return;
+        const args = selected.trim() ? selected.trim().split(/\s+/) : [];
+        try { const result = await invoke('cmd_execute_cli_adapter', { id: adapter.id, args }); showToast(`退出码 ${result.exit_code ?? '超时'}\n${result.stdout || result.stderr}`); }
+        catch (error) { showToast('执行未完成：' + error); }
+      };
+      row.append(info, enabled, run); el.append(row);
+    }
+  } catch (error) { el.textContent = '读取 CLI 工具失败：' + error; }
+}
+async function loadIndexStatus() {
+  const el = document.getElementById('index-status');
+  try {
+    const s = await invoke('cmd_index_status');
+    el.textContent = `已选 ${s.roots} 个目录 · 已读取 ${s.documents} 份正文 · ${s.pending_semantic_documents} 份待语义索引`;
+  } catch (error) { el.textContent = '索引状态读取失败：' + error; }
+}
+function formatBytes(bytes) {
+  if (!bytes) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = bytes, unit = 0;
+  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
+  return `${value.toFixed(unit ? 1 : 0)} ${units[unit]}`;
+}
+async function loadStorageStatus() {
+  const el = document.getElementById('storage-status');
+  const button = document.getElementById('cleanup-storage-button');
+  if (!el) return;
+  try {
+    const s = await invoke('cmd_get_storage_status');
+    el.textContent = `本体数据库：${formatBytes(s.database_bytes)} · ${s.database_path}\n文件正文：${s.indexed_documents} 份 · 向量 ${s.vector_chunks} 段（约 ${formatBytes(s.vector_bytes)}）\n失效向量：${s.stale_chunks} 段（约 ${formatBytes(s.stale_bytes)}）\nOllama 模型：${formatBytes(s.model_bytes)} · ${s.model_directory}`;
+    el.style.whiteSpace = 'pre-wrap';
+    button.disabled = s.stale_chunks === 0;
+    button.dataset.count = s.stale_chunks;
+    button.dataset.bytes = s.stale_bytes;
+  } catch (error) { el.textContent = '存储用量读取失败：' + error; button.disabled = true; }
+}
+async function cleanupStaleSemanticCache() {
+  const count = Number(document.getElementById('cleanup-storage-button').dataset.count || 0);
+  const bytes = Number(document.getElementById('cleanup-storage-button').dataset.bytes || 0);
+  if (!count || !confirm(`清理 ${count} 段失效向量缓存（约 ${formatBytes(bytes)}）？此操作不会删除文件正文或源文件。`)) return;
+  try {
+    const removed = await invoke('cmd_cleanup_stale_semantic_cache');
+    showToast(`已清理 ${removed} 段失效向量缓存`);
+    await loadStorageStatus();
+  } catch (error) { showToast('清理失败：' + error); }
+}
+async function loadUsageMetrics() {
+  const el = document.getElementById('usage-metrics');
+  try {
+    const m = await invoke('cmd_get_usage_metrics');
+    const days = m.daily_interactions.map(day => `${day.date.slice(5)} ${day.count ? '●' : '○'}`).join('  ');
+    const calls = m.local_calls_30 + m.cloud_calls_30;
+    const ratio = calls ? `${Math.round(m.local_calls_30 / calls * 100)}%` : '暂无数据';
+    el.textContent = `近 14 天活跃 ${m.active_days_14}/14 天 · 近 7 天完成 ${m.completed_tasks_7} 项任务\n近 30 天本地处理比例 ${ratio}（本地 ${m.local_calls_30} / 云端 ${m.cloud_calls_30} 次）\n${days}`;
+    el.style.whiteSpace = 'pre-wrap';
+  } catch (error) { el.textContent = '指标读取失败：' + error; }
+}
+
+// ── Ontology browser ───────────────────────────────────────────
+let ontologyFilter = '';
+const ontologyVisibleNodes = new Map();
+async function searchOntology() {
+  const refreshSeq = ontologySpaceRefreshSeq;
+  const query = document.getElementById('ontology-search').value.trim();
+  if (!query) return filterOntology(ontologyFilter);
+  const el = document.getElementById('ontology-browser');
+  try {
+    const nodes = await invoke('cmd_search_ontology', { query });
+    if (refreshSeq !== ontologySpaceRefreshSeq) return;
+    ontologyVisibleNodes.clear();
+    nodes.forEach(node => ontologyVisibleNodes.set(node.id, node));
+    el.innerHTML = nodes.length ? nodes.map(n => `
+      <div class="info-row" data-node-id="${escAttr(n.id)}" style="cursor:pointer" onclick="showOntologyEvidence(this.dataset.nodeId)">
+        <span class="info-label" style="flex:1">${esc(n.label)}</span>
+        <span class="tag">${esc(nodeKindLabel(n.kind))}</span>
+        <span class="tag">${esc(reviewLabel(n.props?.review_status))} · ${Math.round((n.props?.confidence ?? 0.5)*100)}%</span>
+      </div>`).join('')
+      : '<div class="empty-state">没有匹配的对象或关联文件</div>';
+  } catch (error) { el.textContent = '搜索失败：' + error; }
+}
+async function searchDocumentText() {
+  const refreshSeq = ontologySpaceRefreshSeq;
+  const query = document.getElementById('document-search').value.trim();
+  const el = document.getElementById('document-search-results');
+  el.replaceChildren();
+  if (!query) return;
+  try {
+    const hits = await invoke('cmd_search_document_text', { query });
+    if (refreshSeq !== ontologySpaceRefreshSeq) return;
+    if (!hits.length) { el.textContent = '没有匹配的正文'; return; }
+    for (const hit of hits) {
+      const item = document.createElement('div');
+      item.className = 'info-row';
+      const title = document.createElement('strong');
+      title.textContent = hit.path;
+      const excerpt = document.createElement('div');
+      excerpt.textContent = hit.excerpt;
+      item.append(title, excerpt);
+      el.append(item);
+    }
+  } catch (error) { el.textContent = '正文搜索失败：' + error; }
+}
+async function buildSemanticIndex() {
+  const button = document.getElementById('semantic-build');
+  const status = document.getElementById('semantic-status');
+  button.disabled = true; status.textContent = '正在准备按意思搜索的资料；可以重复继续，关闭应用后也能接着处理…';
+  try {
+    const result = await invoke('cmd_build_semantic_index');
+    status.textContent = `本轮整理 ${result.chunks} 段内容 · 已完成 ${result.completed_documents}/${result.total_documents} 份文件 · 还有 ${result.remaining_documents} 份${result.complete ? ' · 全部完成' : ' · 可再次点击继续'}`;
+    loadIndexStatus();
+  }
+  catch (error) { status.textContent = '整理搜索资料失败：' + error; }
+  finally { button.disabled = false; }
+}
+async function semanticSearch() {
+  const refreshSeq = ontologySpaceRefreshSeq;
+  const el = document.getElementById('semantic-results');
+  el.replaceChildren();
+  try {
+    const hits = await invoke('cmd_semantic_search', {query:document.getElementById('semantic-query').value});
+    if (refreshSeq !== ontologySpaceRefreshSeq) return;
+    if (!hits.length) { el.textContent = '还没有可按意思匹配的资料，请先点击“更新资料搜索”'; return; }
+    for (const hit of hits) {
+      const item = document.createElement('div'); item.className = 'info-row';
+      const title = document.createElement('strong'); title.textContent = `${hit.path} · ${Math.round(hit.score*100)}%`;
+      const excerpt = document.createElement('div'); excerpt.textContent = hit.excerpt;
+      item.append(title, excerpt); el.append(item);
+    }
+  } catch (error) { el.textContent = '按意思搜索失败：' + error; }
+}
+async function filterOntology(kind) {
+  const refreshSeq = ontologySpaceRefreshSeq;
+  ontologyFilter = kind;
+  const el = document.getElementById('ontology-browser');
+  if (!el) return;
+  el.innerHTML = '<p style="font-size:11px;color:var(--muted)">加载中…</p>';
+  try {
+    const nodes = await invoke('cmd_list_ontology', { kind: kind || null });
+    if (refreshSeq !== ontologySpaceRefreshSeq) return;
+    ontologyVisibleNodes.clear();
+    nodes.forEach(node => ontologyVisibleNodes.set(node.id, node));
+    if (!nodes.length) { el.innerHTML = '<div class="empty-state">还没有整理出相关资料；聊天或添加文件夹后会逐步建立</div>'; return; }
+    el.innerHTML = nodes.map(n => `
+      <div class="info-row" data-node-id="${escAttr(n.id)}" style="cursor:pointer" onclick="showOntologyEvidence(this.dataset.nodeId)">
+        <span class="info-label" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(n.label)}</span>
+        <span class="tag tag-l${n.kind === 'person' ? 1 : 0}">${esc(nodeKindLabel(n.kind))}</span>
+        <span class="tag">${esc(reviewLabel(n.props?.review_status))} · ${Math.round((n.props?.confidence ?? 0.5)*100)}%</span>
+      </div>`).join('');
+  } catch(e) { el.innerHTML = '<p style="font-size:11px;color:var(--danger)">' + e + '</p>'; }
+}
+
+async function showOntologyEvidence(nodeId) {
+  const refreshSeq = ontologySpaceRefreshSeq;
+  const el = document.getElementById('ontology-evidence');
+  const reject = document.getElementById('ontology-reject');
+  const share = document.getElementById('ontology-share');
+  const review = document.getElementById('ontology-review');
+  reject.style.display = 'none';
+  share.style.display = 'none';
+  review.style.display = 'none';
+  el.textContent = '正在读取来源证据…';
+  try {
+    const selected = ontologyVisibleNodes.get(nodeId);
+    if (selected && !['document', 'directory'].includes(selected.kind)) {
+      review.style.display = 'flex';
+      review.dataset.nodeId = nodeId;
+      review.dataset.label = selected.label;
+      document.getElementById('ontology-undo-correction').style.display = selected.props?.original_label ? '' : 'none';
+      document.getElementById('ontology-review-status').textContent = `${reviewLabel(selected.props?.review_status)} · 置信度 ${Math.round((selected.props?.confidence ?? 0.5)*100)}%`;
+      reject.dataset.nodeId = nodeId;
+      reject.dataset.label = selected.label;
+      reject.style.display = '';
+      share.dataset.nodeId = nodeId;
+      share.dataset.label = selected.label;
+      share.dataset.space = selected.space;
+      share.style.display = '';
+    }
+    const evidence = await invoke('cmd_get_ontology_evidence', { nodeId });
+    if (refreshSeq !== ontologySpaceRefreshSeq) return;
+    el.replaceChildren();
+    if (!evidence.length) { el.textContent = '目前没有可追溯的来源证据。'; return; }
+    for (const item of evidence) {
+      const card = document.createElement('div');
+      card.className = 'info-row';
+      card.style.cssText = 'display:block;overflow-wrap:anywhere;margin-top:6px';
+      const path = document.createElement('strong'); path.textContent = item.source_type === 'chat' ? '用户对话' : item.path;
+      const excerpt = document.createElement('div'); excerpt.textContent = item.excerpt;
+      const time = document.createElement('small'); time.textContent = (item.source_type === 'chat' ? '发送时间：' : '索引时间：') + item.indexed_at;
+      card.append(path, excerpt, time); el.append(card);
+    }
+  } catch (error) { el.textContent = '证据读取失败：' + error; }
+}
+
+function reviewLabel(status) {
+  return status === 'confirmed' ? '已确认' : status === 'corrected' ? '已修正' : '待确认';
+}
+async function correctSelectedOntology(undo) {
+  const review = document.getElementById('ontology-review');
+  const nodeId = review.dataset.nodeId;
+  if (!nodeId) return;
+  const label = undo ? '' : prompt('更正资料中显示的名称：', review.dataset.label || '');
+  if (label === null || (!undo && !label.trim())) return;
+  if (undo && !confirm('撤销此对象的名称更正？')) return;
+  try {
+    await invoke('cmd_correct_ontology_node', {nodeId, label, undo});
+    await Promise.all([filterOntology(ontologyFilter), loadOntologyEdges(), loadOntologyStats()]);
+    await showOntologyEvidence(nodeId);
+    showToast(undo ? '已恢复原名称' : '名称已更新');
+  } catch (error) { showToast('更正失败：' + error); }
+}
+async function reviewSelectedOntology(status) {
+  const review = document.getElementById('ontology-review');
+  const nodeId = review.dataset.nodeId;
+  if (!nodeId) return;
+  try {
+    await invoke('cmd_review_ontology_node', {nodeId, status, confidence:status === 'unreviewed' ? 0.5 : 1.0});
+    await filterOntology(ontologyFilter);
+    await showOntologyEvidence(nodeId);
+    showToast(status === 'unreviewed' ? '已撤销确认' : status === 'confirmed' ? '已确认这条资料' : '已标记为人工修正');
+  } catch (error) { showToast('更新审核状态失败：' + error); }
+}
+async function mergeSelectedOntology() {
+  const review=document.getElementById('ontology-review');
+  const targetLabel=prompt('合并到哪个同类型对象？请输入目标对象的完整名称：');
+  if (!targetLabel || !confirm(`确认把“${review.dataset.label}”合并到“${targetLabel.trim()}”？关系和授权会迁移，可撤销。`)) return;
+  try { const targetId=await invoke('cmd_merge_ontology_node',{sourceId:review.dataset.nodeId,targetLabel:targetLabel.trim()}); await Promise.all([filterOntology(ontologyFilter),loadOntologyEdges(),loadOntologyStats(),loadOntologySpaceGrants()]); await showOntologyEvidence(targetId); showToast('重复对象已合并'); }
+  catch(error){showToast('合并失败：'+error)}
+}
+async function undoSelectedOntologyMerge() {
+  const review=document.getElementById('ontology-review');
+  if (!confirm('撤销合并并恢复最近被合并的对象、关系和授权？')) return;
+  try { const sourceId=await invoke('cmd_undo_ontology_merge',{targetId:review.dataset.nodeId}); await Promise.all([filterOntology(ontologyFilter),loadOntologyEdges(),loadOntologyStats(),loadOntologySpaceGrants()]); await showOntologyEvidence(sourceId); showToast('已撤销最近合并'); }
+  catch(error){showToast('撤销合并失败：'+error)}
+}
+
+async function shareSelectedOntology() {
+  const button = document.getElementById('ontology-share');
+  const source = button.dataset.space || 'work';
+  const target = source === 'life' ? 'work' : 'life';
+  if (!confirm(`将“${button.dataset.label}”这个本体对象共享到${target === 'life' ? '生活' : '工作'}空间？只共享此对象，不共享原始文件或正文。`)) return;
+  try { await invoke('cmd_share_ontology_node', { nodeId: button.dataset.nodeId, toSpace: target }); await loadOntologySpaceGrants(); showToast('已记录跨空间共享授权'); }
+  catch (error) { showToast('共享授权失败：' + error); }
+}
+
+async function loadOntologySpaceGrants() {
+  const refreshSeq = ontologySpaceRefreshSeq;
+  const el = document.getElementById('ontology-space-grants'); if (!el) return;
+  try {
+    const grants = await invoke('cmd_list_ontology_space_grants');
+    if (refreshSeq !== ontologySpaceRefreshSeq) return;
+    el.replaceChildren();
+    if (!grants.length) { el.textContent = '暂无跨空间授权'; return; }
+    for (const grant of grants) {
+      const row = document.createElement('div'); row.className = 'info-row';
+      const label = document.createElement('span'); label.style.flex='1'; label.textContent=`${grant.label} · ${grant.from_space} → ${grant.to_space}`;
+      const revoke = document.createElement('button'); revoke.className='btn btn-ghost'; revoke.textContent='撤销授权';
+      revoke.onclick=async()=>{try{await invoke('cmd_revoke_ontology_space_grant',{nodeId:grant.id,toSpace:grant.to_space});await loadOntologySpaceGrants();await Promise.all([filterOntology(ontologyFilter),loadOntologyEdges(),loadOntologyStats()]);}catch(error){showToast('撤销失败：'+error)}};
+      row.append(label,revoke);el.append(row);
+    }
+  } catch(error) { el.textContent='读取共享授权失败：'+error; }
+}
+
+async function rejectSelectedOntology() {
+  const button = document.getElementById('ontology-reject');
+  const nodeId = button.dataset.nodeId;
+  if (!nodeId || !confirm(`排除“${button.dataset.label}”？它将从本体移除，后续自动抽取也不会再次加入同名对象。`)) return;
+  button.disabled = true;
+  try {
+    await invoke('cmd_reject_ontology_node', { nodeId });
+    button.style.display = 'none';
+    document.getElementById('ontology-evidence').textContent = '已排除误识别对象。';
+    await Promise.all([filterOntology(ontologyFilter), loadOntologyEdges(), loadOntologyStats(), loadOntologyRejections()]);
+  } catch (error) { document.getElementById('ontology-evidence').textContent = '排除失败：' + error; }
+  finally { button.disabled = false; }
+}
+
+async function loadOntologyRejections() {
+  const refreshSeq = ontologySpaceRefreshSeq;
+  const el = document.getElementById('ontology-rejections');
+  if (!el) return;
+  try {
+    const items = await invoke('cmd_list_ontology_rejections');
+    if (refreshSeq !== ontologySpaceRefreshSeq) return;
+    el.replaceChildren();
+    if (!items.length) { el.textContent = '暂无排除记录'; return; }
+    for (const item of items) {
+      const row = document.createElement('div'); row.className = 'info-row';
+      const label = document.createElement('span'); label.style.flex = '1';
+      label.textContent = `${nodeKindLabel(item.kind)} · ${item.label}`;
+      const button = document.createElement('button'); button.className = 'btn btn-ghost';
+      button.textContent = item.recoverable ? '恢复对象与关系' : '撤销排除';
+      button.onclick = async () => {
+        button.disabled = true;
+        try {
+          await invoke('cmd_undo_ontology_rejection', { kind:item.kind, label:item.label });
+          await loadOntologyRejections();
+          showToast(item.recoverable ? '已恢复对象和仍有效的关联关系' : '已允许后续重新识别');
+        } catch (error) { showToast('撤销失败：' + error); button.disabled = false; }
+      };
+      row.append(label, button); el.append(row);
+    }
+  } catch (error) { el.textContent = '排除记录读取失败：' + error; }
+}
+
+async function loadOntologyEdges() {
+  const refreshSeq = ontologySpaceRefreshSeq;
+  const el = document.getElementById('ontology-edges');
+  if (!el) return;
+  try {
+    const edges = await invoke('cmd_list_ontology_edges');
+    if (refreshSeq !== ontologySpaceRefreshSeq) return;
+    if (!edges.length) {
+      el.innerHTML = '<div class="empty-state">暂无关系（解析文件正文后自动生成）</div>';
+      return;
+    }
+    el.replaceChildren();
+    for (const edge of edges) {
+      const details = document.createElement('details');
+      details.className = 'info-row';
+      details.style.cssText = 'display:block;overflow-wrap:anywhere';
+      const summary = document.createElement('summary');
+      summary.textContent = `${edge.source_label} · ${edge.relation === 'mentions' ? '在文件中提到' : edge.relation} · ${edge.target_label}`;
+      const evidence = document.createElement('div');
+      evidence.style.cssText = 'font-size:11px;margin:6px 0;white-space:pre-wrap';
+      const review = document.createElement('button');
+      review.type = 'button';
+      review.className = 'btn btn-ghost';
+      review.hidden = true;
+      let confirmed = edge.confirmed === true;
+      const updateReviewLabel = () => {
+        review.textContent = confirmed ? '撤销确认（已确认）' : '确认文件中提到了这项资料';
+      };
+      updateReviewLabel();
+      review.onclick = async () => {
+        if (review.hidden || review.disabled || refreshSeq !== ontologySpaceRefreshSeq) return;
+        review.disabled = true;
+        try {
+          await invoke('cmd_confirm_ontology_relation', { edgeId: edge.id, confirmed: !confirmed });
+          if (refreshSeq !== ontologySpaceRefreshSeq) return;
+          confirmed = !confirmed;
+          updateReviewLabel();
+        } catch (error) {
+          if (refreshSeq === ontologySpaceRefreshSeq) showToast('关系审核未保存：' + error);
+        } finally {
+          review.disabled = false;
+        }
+      };
+      details.append(summary, evidence, review);
+      details.ontoggle = async () => {
+        if (!details.open || refreshSeq !== ontologySpaceRefreshSeq) return;
+        review.hidden = true;
+        if (edge.relation !== 'mentions') { evidence.textContent = '这条关系没有绑定原文。'; return; }
+        evidence.textContent = '正在读取这条关系的原文…';
+        try {
+          const source = await invoke('cmd_get_ontology_relation_evidence', { edgeId: edge.id });
+          if (refreshSeq !== ontologySpaceRefreshSeq) return;
+          evidence.textContent = source
+            ? `${source.path}\n${source.excerpt}\n整理时间：${source.indexed_at}`
+            : '没有可读取的原文；资料可能已撤销，或不属于当前空间。';
+          review.hidden = !source;
+        } catch (error) {
+          if (refreshSeq === ontologySpaceRefreshSeq) evidence.textContent = '关系来源读取失败：' + error;
+        }
+      };
+      el.append(details);
+    }
+  } catch (error) {
+    if (refreshSeq !== ontologySpaceRefreshSeq) return;
+    el.innerHTML = '<p style="font-size:11px;color:var(--danger)">' + esc(String(error)) + '</p>';
+  }
+}
+function nodeKindLabel(k) {
+  return {person:'人物',org:'组织',project:'项目',event:'事件',promise:'承诺',money:'金额',document:'文档',spreadsheet:'表格',image:'图片',video:'视频',folder:'目录',file:'文件',conversation:'会话'}[k] || k;
+}
+
+async function exportOntology() {
+  const path = prompt('导出到哪个文件？', '~/Desktop/copernicus-brain.json');
+  if (!path) return;
+  try {
+    const r = await invoke('cmd_export_ontology', { path });
+    showToast(r);
+  } catch(e) { showToast('导出失败: ' + e); }
+}
+
+async function importOntology() {
+  const path = prompt('输入 Copernicus 本体 JSON 路径：', '~/Desktop/copernicus-brain.json');
+  if (!path) return;
+  if (!confirm('导入会按 ID 更新同一节点和关系，不会删除当前本体。是否继续？')) return;
+  try {
+    const result = await invoke('cmd_import_ontology', { path });
+    showToast(result);
+    await Promise.all([loadOntologyStats(), filterOntology(ontologyFilter), loadOntologyEdges()]);
+  } catch (error) {
+    showToast('导入失败：' + error);
+  }
+}
+
+// ── Ontology stats ─────────────────────────────────────────────
+async function loadOntologyStats() {
+  const refreshSeq = ontologySpaceRefreshSeq;
+  const stats = await invoke('cmd_ontology_stats');
+  if (refreshSeq !== ontologySpaceRefreshSeq) return;
+  const el = document.getElementById('ontology-stats');
+  if (!el) return;
+    el.innerHTML = `<div class="info-row"><span class="info-label">资料条目</span><span class="info-val">${Number(stats.total) || 0}</span></div>` +
+    stats.by_kind.map(k => `<div class="info-row"><span class="info-label">${esc(nodeKindLabel(k.kind))}</span><span class="info-val">${Number(k.count) || 0}</span></div>`).join('');
+}
+
+// ── Chat (panel) ───────────────────────────────────────────────
+function appendMessage(containerId, role, content) {
+  const container = document.getElementById(containerId);
+  const div = document.createElement('div');
+  div.className = 'msg msg-' + role;
+  div.innerHTML = `<div class="msg-bubble">${esc(content)}</div><div class="msg-ts">${new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}</div>`;
+  container.appendChild(div);
+  container.scrollTop = container.scrollHeight;
+}
+function esc(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;').replace(/\n/g,'<br>'); }
+function escAttr(s) { return esc(s).replace(/`/g, '&#96;').replace(/\r/g, '&#13;'); }
+function safeClass(s) { return String(s ?? '').toLowerCase().replace(/[^a-z0-9_-]/g, ''); }
+
+async function sendChat(inputId, containerId, retryMessage = null) {
+  const refreshSeq = ontologySpaceRefreshSeq;
+  const input = document.getElementById(inputId);
+  const msg = retryMessage ?? input.value.trim();
+  if (!msg) return;
+  if (retryMessage === null) {
+    input.value = '';
+    appendMessage(containerId, 'user', msg);
+  }
+  const thinkingDiv = document.createElement('div');
+  thinkingDiv.className = 'msg msg-assistant';
+  thinkingDiv.innerHTML = '<div class="msg-bubble" style="color:var(--muted)">管家思考中…</div>';
+  document.getElementById(containerId).appendChild(thinkingDiv);
+  document.getElementById(containerId).scrollTop = 999999;
+  try {
+    const reply = await invoke('cmd_chat', { message: msg, retry: retryMessage !== null });
+    if (refreshSeq !== ontologySpaceRefreshSeq) return;
+    thinkingDiv.querySelector('.msg-bubble').innerHTML = esc(reply);
+    thinkingDiv.querySelector('.msg-bubble').style.color = '';
+  } catch(e) {
+    if (refreshSeq !== ontologySpaceRefreshSeq) return;
+    const bubble = thinkingDiv.querySelector('.msg-bubble');
+    bubble.textContent = String(e);
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.textContent = '重试';
+    retry.addEventListener('click', () => {
+      thinkingDiv.remove();
+      sendChat(inputId, containerId, msg);
+    }, { once: true });
+    bubble.appendChild(document.createElement('br'));
+    bubble.appendChild(retry);
+  }
+  document.getElementById(containerId).scrollTop = 999999;
+}
+
+document.getElementById('chat-send').addEventListener('click', () => sendChat('chat-input', 'chat-messages'));
+document.getElementById('chat-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat('chat-input', 'chat-messages'); }
+});
+document.getElementById('chat-clear').addEventListener('click', async () => {
+  if (!confirm('清空当前空间的对话历史？')) return;
+  await invoke('cmd_clear_chat');
+  await loadMessages();
+  showToast('对话已清空');
+});
+document.getElementById('fs-chat-send').addEventListener('click', () => sendChat('fs-chat-input', 'fs-chat-messages'));
+document.getElementById('fs-chat-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat('fs-chat-input', 'fs-chat-messages'); }
+});
+
+// ── Settings: save keys ────────────────────────────────────────
+async function saveKeys() {
+  const keys = [
+    { name: 'deepseek', api_key: document.getElementById('key-deepseek').value.trim() },
+    { name: 'claude',   api_key: document.getElementById('key-claude').value.trim() },
+    { name: 'openai',   api_key: document.getElementById('key-openai').value.trim() },
+  ];
+  try {
+    await invoke('cmd_set_provider_keys', { keys: keys.filter(k => k.api_key) });
+    keys.forEach(k => { document.getElementById('key-' + k.name).value = ''; });
+    await loadProviderKeys();
+    showToast('已保存填写的密钥；留空项保持不变');
+  } catch(e) { showToast('保存失败：' + e); }
+}
+async function deleteProviderKey(name) {
+  if (!confirm('确定删除 ' + name + ' 的已保存密钥？')) return;
+  try {
+    await invoke('cmd_delete_provider_key', { name });
+    const el = document.getElementById('key-' + name);
+    el.value = ''; el.placeholder = '未配置';
+    showToast('已删除 ' + name + ' 密钥');
+  } catch(e) { showToast('删除失败：' + e); }
+}
+
+// ── Toast ──────────────────────────────────────────────────────
+let toastTimer;
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+boot();
+</script>
+</body>
+</html>

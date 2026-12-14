@@ -1,0 +1,196 @@
+pub mod brain;
+pub mod daemon;
+pub mod document_parser;
+pub mod employees;
+pub mod privacy;
+pub mod router;
+pub mod semantic;
+pub mod store;
+
+use tauri::{
+    tray::{MouseButton, MouseButtonState, TrayIconEvent},
+    Manager,
+};
+
+#[cfg(target_os = "macos")]
+use tauri::ActivationPolicy;
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        // tauri-plugin-store removed: settings stored in SQLite
+        .setup(|app| {
+            let handle = app.handle().clone();
+
+            // Init daemon state
+            let d = daemon::Daemon::new(&handle);
+            app.manage(d);
+
+            // Both pages invoke daemon commands as soon as they load.
+            for window in &handle.config().app.windows {
+                tauri::WebviewWindowBuilder::from_config(&handle, window)?.build()?;
+            }
+
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(ActivationPolicy::Regular);
+
+            // Load persisted shell mode (default: Panel so main window shows on launch)
+            let saved_mode =
+                store::get_string(&handle, "shellMode").unwrap_or_else(|| "panel".to_string());
+            let mode = crate::ShellMode::from_str(&saved_mode);
+            {
+                let daemon = handle.state::<daemon::Daemon>();
+                *daemon.mode.lock().unwrap() = mode.clone();
+            }
+            // Always show main window on first launch
+            if let Some(w) = app.get_webview_window("main") {
+                w.show().ok();
+                w.set_focus().ok();
+            }
+
+            // Tray
+            if let Some(tray) = app.tray_by_id("main") {
+                let h = handle.clone();
+                tray.on_tray_icon_event(move |_, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        daemon::activate_shell(&h);
+                    }
+                });
+                tray.set_visible(true).ok();
+            }
+
+            // Global shortcut: Alt+Shift+Space
+            let hs = handle.clone();
+            use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
+            let shortcut = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::Space);
+            if let Err(error) =
+                app.global_shortcut()
+                    .on_shortcut(shortcut, move |_app, _sc, event| {
+                        if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                            daemon::toggle_spotlight(&hs);
+                        }
+                    })
+            {
+                eprintln!("Alt+Shift+Space 不可用，请通过托盘打开：{error}");
+            }
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            daemon::cmd_submit_intent,
+            daemon::cmd_get_state,
+            daemon::cmd_get_usage_metrics,
+            daemon::cmd_get_onboarding_dismissed,
+            daemon::cmd_set_onboarding_dismissed,
+            daemon::cmd_list_employees,
+            daemon::cmd_get_tasks,
+            daemon::cmd_get_task_result,
+            daemon::cmd_delete_task,
+            daemon::cmd_get_pending_approvals,
+            daemon::cmd_get_audit_logs,
+            daemon::cmd_resolve_approval,
+            daemon::cmd_request_action,
+            daemon::cmd_register_cli_adapter,
+            daemon::cmd_list_cli_adapters,
+            daemon::cmd_set_cli_adapter_enabled,
+            daemon::cmd_execute_cli_adapter,
+            daemon::cmd_get_shell_mode,
+            daemon::cmd_set_shell_mode,
+            daemon::cmd_set_work_mode,
+            daemon::cmd_list_deferred_updates,
+            daemon::cmd_ack_deferred_updates,
+            daemon::cmd_preview_privacy,
+            daemon::cmd_create_secretary_draft,
+            daemon::cmd_list_secretary_drafts,
+            daemon::cmd_review_secretary_draft,
+            daemon::cmd_list_secretary_draft_reviews,
+            daemon::cmd_get_morning_report,
+            daemon::cmd_chat,
+            daemon::cmd_clear_chat,
+            daemon::cmd_get_messages,
+            daemon::cmd_list_legacy_messages,
+            daemon::cmd_index_directory,
+            daemon::cmd_pause_index,
+            daemon::cmd_list_indexed_roots,
+            daemon::cmd_list_index_scan_progress,
+            daemon::cmd_list_index_scan_results,
+            daemon::cmd_list_index_source_coverage,
+            daemon::cmd_list_index_scan_failures,
+            daemon::cmd_list_index_scan_skipped,
+            daemon::cmd_index_status,
+            daemon::cmd_get_storage_status,
+            daemon::cmd_cleanup_stale_semantic_cache,
+            daemon::cmd_remove_indexed_root,
+            daemon::cmd_backup_database,
+            daemon::cmd_restore_database,
+            daemon::cmd_pick_index_directory,
+            daemon::cmd_pick_database_backup_destination,
+            daemon::cmd_pick_database_restore_source,
+            router::cmd_test_local_model,
+            router::cmd_test_local_model_chat,
+            router::cmd_set_local_model_config,
+            router::cmd_get_local_model_config,
+            router::cmd_list_providers,
+            router::cmd_set_provider_keys,
+            router::cmd_delete_provider_key,
+            brain::cmd_search_ontology,
+            brain::cmd_search_document_text,
+            semantic::cmd_build_semantic_index,
+            semantic::cmd_semantic_search,
+            brain::cmd_list_ontology,
+            brain::cmd_review_ontology_node,
+            brain::cmd_correct_ontology_node,
+            brain::cmd_merge_ontology_node,
+            brain::cmd_undo_ontology_merge,
+            brain::cmd_list_ontology_edges,
+            brain::cmd_get_ontology_relation_evidence,
+            brain::cmd_confirm_ontology_relation,
+            brain::cmd_get_ontology_evidence,
+            brain::cmd_share_ontology_node,
+            brain::cmd_list_ontology_space_grants,
+            brain::cmd_revoke_ontology_space_grant,
+            brain::cmd_reject_ontology_node,
+            brain::cmd_list_ontology_rejections,
+            brain::cmd_undo_ontology_rejection,
+            brain::cmd_ontology_stats,
+            brain::cmd_export_ontology,
+            brain::cmd_import_ontology,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
+
+// ── Shell mode ───────────────────────────────────────────────────────────────
+
+#[derive(Clone, serde::Serialize, serde::Deserialize, Default, PartialEq)]
+pub enum ShellMode {
+    #[default]
+    Spotlight,
+    Panel,
+    Fullscreen,
+}
+
+impl ShellMode {
+    pub fn from_str(s: &str) -> Self {
+        match s {
+            "panel" => ShellMode::Panel,
+            "fullscreen" => ShellMode::Fullscreen,
+            _ => ShellMode::Spotlight,
+        }
+    }
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ShellMode::Panel => "panel",
+            ShellMode::Fullscreen => "fullscreen",
+            ShellMode::Spotlight => "spotlight",
+        }
+    }
+}
