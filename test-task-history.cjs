@@ -15,6 +15,7 @@ const deleted = [];
 const notices = [];
 
 const context = vm.createContext({
+  ontologySpaceRefreshSeq: 0,
   document: {
     getElementById(id) {
       return id === 'fs-task-list' ? taskList : id === 'task-modal-body' ? taskBody : taskModal;

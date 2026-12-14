@@ -1,0 +1,50 @@
+#view-library { overflow-y:auto; flex-direction:column }
+.library-body, #settings-body { width:min(100%,920px); padding:32px; margin:0 auto }
+.library-body > .row { margin:16px 0 }
+.settings-section { margin-bottom:14px }
+#settings-body .settings-section { margin:0 }
+#view-today {
+  position:relative; isolation:isolate; background:#f7f6f3; overflow-y:auto;
+  flex-direction:column; color:#1f263c;
+}
+.skyline { position:absolute; inset:0 0 auto; height:clamp(300px,43vh,440px); z-index:-1; overflow:hidden }
+#sky { width:100%; height:100%; display:block }
+.day-content { width:min(720px,88%); margin:0 auto; padding:clamp(52px,10vh,112px) 0 44px }
+#day-date, #day-greeting { text-align:center; color:#fff; text-shadow:0 2px 12px #21244840 }
+#day-date { letter-spacing:.13em; font-size:14px }
+#day-greeting { font-size:clamp(30px,3.8vw,48px); font-weight:550; letter-spacing:.02em; margin:10px 0 34px; line-height:1.35 }
+#day-compose {
+  padding:20px 22px 15px; background:#fffffff7; border:1px solid white;
+  box-shadow:0 12px 42px #23234b17,0 2px 5px #20195709; border-radius:24px;
+  transition:box-shadow .2s,transform .2s;
+}
+#day-compose:focus-within { box-shadow:0 16px 44px #32325724,0 0 0 3px #ffffff70; transform:translateY(-2px) }
+#day-input { border:none; background:transparent; box-shadow:none; padding:0 3px; width:100%; font:inherit; font-size:17px; line-height:1.6; resize:none; height:74px; outline:none }
+.day-tools { display:flex; align-items:center; gap:10px }
+.day-tools button { padding:7px 12px; border-radius:24px; color:#49506a; background:#f2f3f8; font-size:13px; border:none; cursor:pointer }
+.day-tools button:hover { background:#e7e9fa }
+#day-send { background:#343261; color:white; font:24px/1 system-ui; margin-left:auto; width:40px; height:40px; padding:0; transition:transform .18s }
+#day-send:hover { transform:translateY(-2px); background:#4741a5 }
+.day-list { margin:46px 6px 0 }
+.day-list h2 { font-size:18px; font-weight:650; margin-bottom:12px }
+#day-items > button {
+  width:100%; cursor:pointer; background:transparent; padding:17px 8px;
+  display:grid; grid-template-columns:80px 1fr auto; align-items:center; gap:14px;
+  border:0; border-bottom:1px solid #dedfe5; text-align:left; font:inherit;
+  color:#26283c; transition:background .18s,padding .18s;
+}
+#day-items > button:hover { background:#ffffffb0; padding-left:15px }
+#day-items strong { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:15px; font-weight:500 }
+#day-items small { font-size:12px; color:#63647a }
+#day-items span { color:#505282; font-weight:600 }
+#topbar .mode-pill { background:transparent; border:0 }
+#topbar .mode-pill button { font-size:13px; padding:6px 14px }
+#topbar .mode-pill button.active, #pill-settings.active { background:#eeeffb; color:#39358b; box-shadow:none }
+@media(max-width:780px) {
+  #topbar .mode-pill button { padding:5px 7px }
+  #day-items > button { grid-template-columns:1fr auto }
+  #day-items span { grid-column:1/-1 }
+}
+@media(prefers-reduced-motion:reduce) {
+  #view-today, #view-today * { animation:none; transition:none; transform:none }
+}

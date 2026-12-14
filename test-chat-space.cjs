@@ -41,11 +41,12 @@ vm.runInContext(code, context);
   assert.equal(rendered.length, 1); // Only the original, pre-switch user bubble.
   assert.equal(bubble.innerHTML, undefined);
   const current = context.loadMessages();
-  pending.get('cmd_get_messages')([{ role: 'user', content: '生活资料' }]);
+  const ts = '2026-12-14T08:09:00Z';
+  pending.get('cmd_get_messages')([{ role: 'user', content: '生活资料', ts }]);
   await current;
   assert.deepEqual(rendered.slice(1), [
-    ['chat-messages', 'user', '生活资料'],
-    ['fs-chat-messages', 'user', '生活资料']
+    ['chat-messages', 'user', '生活资料', ts],
+    ['fs-chat-messages', 'user', '生活资料', ts]
   ]);
   const outdated = context.toggleLegacyChatArchive(true);
   const outdatedResolve = pending.get('cmd_list_legacy_messages');
