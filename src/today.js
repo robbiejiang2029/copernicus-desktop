@@ -3,10 +3,116 @@ const dayItems = document.getElementById('day-items');
 const drafts = new Map();
 let draftSpace;
 let todayRequest = 0;
+const progressDialog = document.getElementById('progress-dialog');
+const projectSelect = document.getElementById('progress-project');
+const projectName = document.getElementById('progress-name');
+const projectResult = document.getElementById('progress-result');
+const projectNext = document.getElementById('progress-next');
+const progressList = document.getElementById('progress-list');
+let progressEntries = [];
+let editorVersion = 0;
+
+async function editProgress(selectedId = '') {
+  const version = ++editorVersion;
+  try {
+    const projects = await invoke('cmd_list_ontology', {kind:'project'});
+    if (version !== editorVersion) return;
+    projectSelect.replaceChildren(new Option('新建项目',''));
+    const known = new Map(progressEntries.map(item => [item.id,item.label]));
+    for (const item of projects) {
+      if (item.space === draftSpace) known.set(item.id,item.label);
+    }
+    for (const [id,label] of known) projectSelect.add(new Option(label,id));
+    projectSelect.value = selectedId;
+    projectSelect.onchange();
+    progressDialog.showModal();
+    (selectedId ? projectNext : projectName).focus();
+  } catch (error) { showToast('打开项目失败：' + error); }
+}
+
+projectSelect.onchange = () => {
+  const entry = progressEntries.find(item => item.id === projectSelect.value);
+  projectName.hidden = !!projectSelect.value;
+  projectName.required = !projectName.hidden;
+  projectName.value = '';
+  projectResult.value = entry?.result || '';
+  projectNext.value = entry?.next_step || '';
+  document.getElementById('progress-error').textContent = '';
+};
+
+document.getElementById('progress-form').onsubmit = async event => {
+  event.preventDefault();
+  const version = editorVersion;
+  const update = {
+    id: projectSelect.value || null, space: draftSpace,
+    label: projectSelect.value ? projectSelect.selectedOptions[0].text : projectName.value,
+    result: projectResult.value, next_step: projectNext.value
+  };
+  event.submitter.disabled = true;
+  try {
+    await invoke('cmd_save_project_progress', {update});
+    if (version !== editorVersion) return;
+    progressDialog.close();
+    await refreshToday();
+    showToast('已保存项目进度');
+  } catch (error) {
+    if (version === editorVersion) document.getElementById('progress-error').textContent = String(error);
+  } finally { event.submitter.disabled = false; }
+};
+
+function renderProgress(entries) {
+  progressEntries = entries;
+  progressList.replaceChildren();
+  for (const item of entries.slice(0,3)) {
+    const card = document.createElement('article');
+    const heading = document.createElement('h3');
+    heading.textContent = item.label;
+    const result = document.createElement('p');
+    result.textContent = item.result;
+    const next = document.createElement('strong');
+    next.textContent = '下一步 · ' + item.next_step;
+    const actions = document.createElement('div');
+    actions.className = 'row';
+    function action(label, onClick, primary = false) {
+      const button = document.createElement('button');
+      button.className = primary ? 'btn btn-primary' : 'btn';
+      button.textContent = label;
+      button.onclick = onClick;
+      actions.append(button);
+    }
+    action('继续 →', () => {
+      const parts = ['继续「' + item.label + '」'];
+      if (item.result) parts.push('已完成：' + item.result);
+      parts.push('下一步：' + item.next_step);
+      const prompt = parts.join('\n');
+      if (!dayInput.value.includes(prompt)) dayInput.value = [dayInput.value,prompt].filter(Boolean).join('\n');
+      dayInput.focus();
+      dayInput.scrollIntoView({block:'center'});
+    }, true);
+    action('更新进度', () => editProgress(item.id));
+    action(item.updated_files ? item.updated_files + ' 份资料重新索引' : '查看来源', async () => {
+      const version = todayRequest;
+      switchView('library');
+      await filterOntology('project');
+      if (currentView !== 'library' || version !== todayRequest) return;
+      await showOntologyEvidence(item.id);
+      if (currentView === 'library') document.getElementById('ontology-evidence').scrollIntoView({block:'center'});
+    });
+    const time = document.createElement('time');
+    time.textContent = new Date(item.saved_at).toLocaleString('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
+    actions.append(time);
+    card.append(heading,result,next,actions);
+    progressList.append(card);
+  }
+}
 
 function changeDraftSpace(mode) {
   const space = mode === 'life' ? 'life' : 'work';
   if (space !== draftSpace) {
+    editorVersion++;
+    todayRequest++;
+    if (progressDialog.open) progressDialog.close();
+    renderProgress([]);
     for (const id of ['day-input', 'chat-input', 'fs-chat-input']) {
       const field = document.getElementById(id);
       if (draftSpace) drafts.set(draftSpace + id, field.value);
@@ -43,15 +149,17 @@ function dayRow(label, title, action, open) {
 }
 
 async function refreshToday() {
-  const request = ++todayRequest;
   const mode = document.getElementById('work-mode').value;
   changeDraftSpace(mode);
+  const request = ++todayRequest;
   dayItems.replaceChildren();
   renderSky();
-  const [messages, tasks, approvals] = await Promise.allSettled([
-    invoke('cmd_get_messages'), invoke('cmd_get_tasks'), invoke('cmd_get_pending_approvals')
+  const [messages, tasks, approvals, progress] = await Promise.allSettled([
+    invoke('cmd_get_messages'), invoke('cmd_get_tasks'), invoke('cmd_get_pending_approvals'),
+    invoke('cmd_project_progress')
   ]);
   if (request !== todayRequest || mode !== document.getElementById('work-mode').value) return;
+  renderProgress(progress.value || []);
   if (approvals.value?.length) {
     dayRow('待确认', approvals.value.length + ' 项操作等待你决定', '查看', () => {
       switchView('panel');
@@ -69,9 +177,9 @@ async function refreshToday() {
   for (const task of (tasks.value || []).slice(0, 3 - dayItems.childElementCount)) {
     dayRow(taskLabel(task.status), task.title, '查看任务', () => showTaskResult(task.id));
   }
-  if ([messages,tasks,approvals].some(item => item.status === 'rejected')) {
+  if ([messages,tasks,approvals,progress].some(item => item.status === 'rejected')) {
     dayRow('加载失败', '部分记录暂时无法读取', '重试', refreshToday);
-  } else if (!dayItems.childElementCount) {
+  } else if (!dayItems.childElementCount && !progressEntries.length) {
     const example = {
       work:'把下面的会议记录整理成决定、负责人和截止时间：',
       life:'帮我安排一个轻松的周末，出发地是',

@@ -361,11 +361,23 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         </div>
       </form>
       <section class="day-list">
-        <h2>接着做</h2>
+        <div class="progress-head"><h2>接着做</h2><button class="btn" onclick="editProgress()">＋ 记录项目进度</button></div>
+        <div id="progress-list"></div>
         <div id="day-items" aria-live="polite"></div>
       </section>
     </div>
   </main>
+  <dialog id="progress-dialog" aria-labelledby="progress-title">
+    <form id="progress-form">
+      <h2 id="progress-title">记下这次做到哪了</h2>
+      <label>项目<select id="progress-project"><option value="">新建项目</option></select></label>
+      <input id="progress-name" aria-label="新项目名称" placeholder="项目名称" maxlength="120" required>
+      <label>上次成果<textarea id="progress-result" maxlength="500" placeholder="例如：发布稿第三版已完成"></textarea></label>
+      <label>下一步<textarea id="progress-next" maxlength="500" required placeholder="例如：对照会议纪要，核对演示日期"></textarea></label>
+      <div class="row"><button type="button" class="btn" onclick="progressDialog.close()">取消</button><button class="btn btn-primary">保存到今天</button></div>
+      <p id="progress-error" role="alert"></p>
+    </form>
+  </dialog>
   <!-- PANEL VIEW -->
   <div class="view" id="view-panel">
     <!-- Chat -->
@@ -681,7 +693,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       <!-- About -->
       <div class="settings-section">
         <h2>关于</h2>
-        <p style="font-size:12px;color:var(--muted)">Copernicus 0.3.0 · 体验预览 · 个人 AI 与本机个人本体</p>
+        <p style="font-size:12px;color:var(--muted)">Copernicus 0.3.1 · 体验预览 · 个人 AI 与本机个人本体</p>
       </div>
     </div>
   </div>

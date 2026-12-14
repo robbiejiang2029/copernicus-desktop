@@ -251,7 +251,7 @@ fn init_schema(conn: &Connection) {
     migrate_schema(conn).expect("init schema");
 }
 
-fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS tasks (
@@ -398,6 +398,13 @@ fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             snapshot TEXT NOT NULL,
             created_at TEXT NOT NULL,
             undone_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS project_progress (
+            node_id TEXT PRIMARY KEY,
+            space TEXT NOT NULL,
+            result TEXT NOT NULL,
+            next_step TEXT NOT NULL,
+            saved_at TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS settings (
             key TEXT PRIMARY KEY,

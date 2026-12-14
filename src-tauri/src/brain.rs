@@ -815,6 +815,109 @@ impl Brain {
     }
 }
 
+#[derive(serde::Deserialize)]
+pub struct ProjectUpdate {
+    id: Option<String>,
+    label: String,
+    result: String,
+    next_step: String,
+    space: String,
+}
+
+fn save_progress(db: &mut Connection, update: ProjectUpdate) -> Result<(), String> {
+    use rusqlite::OptionalExtension;
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    let space = selected_ontology_space(&tx);
+    let label = update.label.trim();
+    let next = update.next_step.trim();
+    if update.space != space {
+        return Err("空间已切换，请重新选择项目".into());
+    }
+    if label.is_empty()
+        || label.chars().count() > 120
+        || next.is_empty()
+        || next.chars().count() > 500
+        || update.result.chars().count() > 500
+    {
+        return Err("请填写项目名和下一步，进度与下一步各限 500 字".into());
+    }
+    let existing: Option<String> = tx
+        .query_row(
+            "SELECT id FROM ontology_nodes WHERE kind='project' AND space=?1 AND label=?2",
+            rusqlite::params![space, label],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let id = match (update.id, existing) {
+        (Some(id), Some(found)) if id == found => id,
+        (Some(_), _) => return Err("项目已变更，请重新打开".into()),
+        (None, Some(_)) => return Err("已有同名项目，请从项目列表选择".into()),
+        (None, None) => Brain::upsert_node(
+            &tx,
+            "project",
+            label,
+            serde_json::json!({"space":space,"source":"manual"}),
+        )
+        .map_err(|e| e.to_string())?,
+    };
+    tx.execute(
+        "INSERT INTO project_progress(node_id,space,result,next_step,saved_at) VALUES(?1,?2,?3,?4,?5)
+         ON CONFLICT(node_id) DO UPDATE SET result=excluded.result,next_step=excluded.next_step,saved_at=excluded.saved_at",
+        rusqlite::params![id,space,update.result.trim(),next,chrono::Utc::now().to_rfc3339()]
+    ).map_err(|e|e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn cmd_save_project_progress(
+    app: AppHandle,
+    update: ProjectUpdate,
+) -> Result<(), String> {
+    let daemon = app.state::<crate::daemon::Daemon>();
+    let mut db = daemon.db.lock().unwrap();
+    save_progress(&mut db, update)
+}
+
+#[derive(Serialize)]
+pub struct ProjectProgress {
+    id: String,
+    label: String,
+    result: String,
+    next_step: String,
+    saved_at: String,
+    updated_files: i64,
+}
+
+fn project_progress(db: &Connection, space: &str) -> rusqlite::Result<Vec<ProjectProgress>> {
+    let mut stmt = db.prepare(
+        "SELECT p.id,p.label,s.result,s.next_step,s.saved_at,
+          (SELECT count(DISTINCT d.path) FROM ontology_edges e
+           JOIN ontology_nodes f ON f.id=e.source AND f.space=p.space AND f.kind IN ('document','spreadsheet')
+           JOIN indexed_documents d ON d.path=json_extract(f.props,'$.path')
+           WHERE e.target=p.id AND e.relation='mentions' AND julianday(d.indexed_at)>julianday(s.saved_at))
+         FROM project_progress s JOIN ontology_nodes p ON p.id=s.node_id AND p.space=s.space
+         WHERE p.kind='project' AND p.space=?1 ORDER BY s.saved_at DESC")?;
+    let rows = stmt.query_map([space], |r| {
+        Ok(ProjectProgress {
+            id: r.get(0)?,
+            label: r.get(1)?,
+            result: r.get(2)?,
+            next_step: r.get(3)?,
+            saved_at: r.get(4)?,
+            updated_files: r.get(5)?,
+        })
+    })?;
+    rows.collect()
+}
+
+#[tauri::command]
+pub async fn cmd_project_progress(app: AppHandle) -> Result<Vec<ProjectProgress>, String> {
+    let daemon = app.state::<crate::daemon::Daemon>();
+    let db = daemon.db.lock().unwrap();
+    project_progress(&db, &selected_ontology_space(&db)).map_err(|e| e.to_string())
+}
+
 fn correct_ontology_node(
     db: &mut Connection,
     node_id: &str,
@@ -2286,6 +2389,47 @@ mod tests {
              CREATE TABLE audit_logs(id TEXT PRIMARY KEY,event TEXT,detail TEXT,risk TEXT,created_at TEXT);",
         ).unwrap();
         db
+    }
+
+    #[test]
+    fn project_progress_reopens_in_its_own_space() {
+        let path = std::env::temp_dir().join(format!("progress-{}.db", uuid::Uuid::new_v4()));
+        let mut db = rusqlite::Connection::open(&path).unwrap();
+        crate::daemon::migrate_schema(&db).unwrap();
+        let update = || super::ProjectUpdate {
+            id: None,
+            label: "灯塔".into(),
+            result: "第三版".into(),
+            next_step: "检查日期".into(),
+            space: "work".into(),
+        };
+        super::save_progress(&mut db, update()).unwrap();
+        assert!(super::save_progress(&mut db, update()).is_err());
+        drop(db);
+        let mut db = rusqlite::Connection::open(&path).unwrap();
+        crate::daemon::migrate_schema(&db).unwrap();
+        let projects = super::project_progress(&db, "work").unwrap();
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0].next_step, "检查日期");
+        assert!(super::project_progress(&db, "life").unwrap().is_empty());
+        db.execute_batch("INSERT INTO ontology_nodes VALUES('doc','document','note','{\"path\":\"brief.txt\"}','work','now');
+          INSERT INTO indexed_documents VALUES('brief.txt','灯塔','2099-01-01');
+          INSERT INTO ontology_edges(id,source,relation,target,ts) SELECT 'edge','doc','mentions',id,'now' FROM ontology_nodes WHERE kind='project';").unwrap();
+        assert_eq!(
+            super::project_progress(&db, "work").unwrap()[0].updated_files,
+            1
+        );
+        db.execute("DELETE FROM indexed_documents", []).unwrap();
+        assert_eq!(
+            super::project_progress(&db, "work").unwrap()[0].updated_files,
+            0
+        );
+        crate::daemon::db_set(&db, "workMode", "life");
+        let mut edit = update();
+        edit.id = Some(projects[0].id.clone());
+        assert!(super::save_progress(&mut db, edit).is_err());
+        drop(db);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

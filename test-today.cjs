@@ -6,7 +6,7 @@ const test = require('node:test');
 test('Today isolates pending requests and restores only same-space drafts', async () => {
   const element = () => ({
     children: [], value: '',
-    append(child) { this.children.push(child); },
+    append(...children) { this.children.push(...children); },
     replaceChildren() { this.children = []; },
     get childElementCount() { return this.children.length; }
   });
@@ -43,4 +43,14 @@ test('Today isolates pending requests and restores only same-space drafts', asyn
   assert.equal(items[0].title, '生活问题');
   context.changeDraftSpace('coding');
   assert.equal(input.value, '工作草稿');
+  input.focus = () => {};
+  input.scrollIntoView = () => {};
+  context.renderProgress([{id:'p', label:'灯塔', result:'第三版', next_step:'核对日期', saved_at:'2026-12-14T10:00:00Z'}]);
+  const card = getElementById('progress-list').children[0];
+  const resume = card.children[3].children[0];
+  resume.onclick();
+  resume.onclick();
+  assert.equal(input.value, '工作草稿\n继续「灯塔」\n已完成：第三版\n下一步：核对日期');
+  context.changeDraftSpace('life');
+  assert.equal(getElementById('progress-list').children.length, 0);
 });

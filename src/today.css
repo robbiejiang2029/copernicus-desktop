@@ -1,3 +1,17 @@
+.progress-head { display:flex; align-items:baseline; justify-content:space-between; margin-bottom:10px }
+#progress-dialog { margin:auto; width:min(460px,92vw); padding:28px; border:0; border-radius:22px; color:var(--text); box-shadow:0 25px 80px #11133330 }
+#progress-dialog::backdrop { background:#12162b66; backdrop-filter:blur(6px) }
+#progress-form { display:grid; gap:14px }
+#progress-form label { display:grid; gap:6px; font-weight:600 }
+#progress-form textarea { min-height:74px; resize:vertical }
+#progress-form .row { justify-content:flex-end }
+#progress-error { color:var(--danger) }
+#progress-error:empty, #progress-name[hidden] { display:none }
+#progress-list article { padding:20px; margin:12px 0; border-radius:16px; border:1px solid #e3e2ee; background:linear-gradient(120deg,#fff,#f1f1fe); overflow-wrap:anywhere }
+#progress-list p { margin:8px 0; color:#545870; white-space:pre-wrap }
+#progress-list h3 { font-size:17px }
+#progress-list .row { margin-top:14px; flex-wrap:wrap }
+#progress-list time { color:#676682; font-size:12px; margin-left:auto }
 #view-library { overflow-y:auto; flex-direction:column }
 .library-body, #settings-body { width:min(100%,920px); padding:32px; margin:0 auto }
 .library-body > .row { margin:16px 0 }

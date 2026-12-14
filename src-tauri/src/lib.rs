@@ -146,6 +146,8 @@ pub fn run() {
             semantic::cmd_build_semantic_index,
             semantic::cmd_semantic_search,
             brain::cmd_list_ontology,
+            brain::cmd_save_project_progress,
+            brain::cmd_project_progress,
             brain::cmd_review_ontology_node,
             brain::cmd_correct_ontology_node,
             brain::cmd_merge_ontology_node,
