@@ -27,12 +27,18 @@ pub fn store_provider_key(name: &str, api_key: &str) -> Result<(), String> {
         .map_err(|e| format!("无法保存到系统凭证库: {e}"))
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct ProviderConfig {
     pub name: String,
     pub base_url: String,
+    #[serde(default)]
+    pub anthropic: bool,
+    #[serde(default)]
+    pub credential: String,
+    #[serde(skip)]
     pub api_key: String,
     pub model: String,
+    #[serde(skip)]
     pub enabled: bool,
 }
 
@@ -40,6 +46,8 @@ impl Default for ProviderConfig {
     fn default() -> Self {
         ProviderConfig {
             name: "deepseek".into(),
+            anthropic: false,
+            credential: String::new(),
             base_url: "https://api.deepseek.com/v1".into(),
             api_key: String::new(),
             model: "deepseek-chat".into(),
@@ -63,6 +71,8 @@ impl Default for Router {
             providers: vec![
                 ProviderConfig {
                     name: "deepseek".into(),
+                    anthropic: false,
+                    credential: String::new(),
                     base_url: "https://api.deepseek.com/v1".into(),
                     api_key: String::new(),
                     model: "deepseek-chat".into(),
@@ -70,9 +80,11 @@ impl Default for Router {
                 },
                 ProviderConfig {
                     name: "claude".into(),
+                    anthropic: true,
+                    credential: String::new(),
                     base_url: "https://api.anthropic.com/v1".into(),
                     api_key: String::new(),
-                    model: "[REDACTED]".into(),
+                    model: "claude-sonnet-4-6".into(),
                     enabled: false,
                 },
             ],
@@ -167,19 +179,6 @@ struct OpenAIMessage {
     role: String,
     content: String,
 }
-#[derive(Serialize, Deserialize)]
-struct OpenAIRequest {
-    model: String,
-    messages: Vec<OpenAIMessage>,
-}
-#[derive(Serialize, Deserialize)]
-struct OpenAIChoice {
-    message: OpenAIMessage,
-}
-#[derive(Serialize, Deserialize)]
-struct OpenAIResponse {
-    choices: Vec<OpenAIChoice>,
-}
 
 impl Router {
     pub fn route_for(&self, history: &[(String, String)], risk: &str) -> &'static str {
@@ -229,9 +228,7 @@ impl Router {
             match p {
                 Some(p) => {
                     let protected = privacy::redact(history);
-                    let reply = self
-                        .call_openai_compat_with_history(p, &protected.messages)
-                        .await?;
+                    let reply = Self::call_cloud(p, &protected.messages).await?;
                     Ok(protected.restore(reply))
                 }
                 None => Err(format!("Unknown provider: {}", self.active)),
@@ -298,46 +295,70 @@ impl Router {
         Ok(parsed.message.content)
     }
 
-    async fn call_openai_compat_with_history(
-        &self,
+    async fn call_cloud(
         provider: &ProviderConfig,
         history: &[(String, String)],
     ) -> Result<String, String> {
         if provider.api_key.is_empty() {
-            return Err(format!(
-                "No API key set for {}. Add it in Settings.",
-                provider.name
-            ));
+            return Err("API key required".into());
         }
-        let client = Client::builder()
+        let url = endpoint(&provider.base_url, provider.anthropic)?;
+        let client = ollama_client(&url)
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(90))
             .build()
             .map_err(|e| e.to_string())?;
-        let url = format!("{}/chat/completions", provider.base_url);
-        let req = OpenAIRequest {
-            model: provider.model.clone(),
-            messages: history
+        let messages: Vec<_> = history
+            .iter()
+            .filter(|(role, _)| !provider.anthropic || role != "system")
+            .map(|(role, content)| serde_json::json!({"role":role,"content":content}))
+            .collect();
+        let mut body = serde_json::json!({"model":provider.model,"messages":messages});
+        let request = if provider.anthropic {
+            let system = history
                 .iter()
-                .map(|(role, content)| OpenAIMessage {
-                    role: role.clone(),
-                    content: content.clone(),
-                })
-                .collect(),
+                .filter(|(role, _)| role == "system")
+                .map(|(_, text)| text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            if !system.is_empty() {
+                body["system"] = system.into();
+            }
+            body["max_tokens"] = 4096.into();
+            client
+                .post(url)
+                .header("x-api-key", &provider.api_key)
+                .header("anthropic-version", "2023-06-01")
+        } else {
+            client.post(url).bearer_auth(&provider.api_key)
         };
-        let res = client
-            .post(&url)
-            .bearer_auth(&provider.api_key)
-            .json(&req)
+        let res = request
+            .json(&body)
             .send()
             .await
-            .map_err(|e| format!("{} error: {e}", provider.name))?;
-        let parsed: OpenAIResponse = res.json().await.map_err(|e| e.to_string())?;
-        parsed
-            .choices
-            .into_iter()
-            .next()
-            .map(|c| c.message.content)
-            .ok_or_else(|| "Empty response".into())
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("{} · HTTP {}", provider.name, res.status()));
+        }
+        let reply: serde_json::Value = res.json().await.map_err(|e| e.to_string())?;
+        let text = if provider.anthropic {
+            reply["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            reply["choices"][0]["message"]["content"]
+                .as_str()
+                .unwrap_or_default()
+                .into()
+        };
+        if text.trim().is_empty() {
+            return Err("Empty response".into());
+        }
+        Ok(text)
     }
 }
 
@@ -587,100 +608,284 @@ mod local_model_config_tests {
     }
 }
 
-#[derive(Serialize)]
-pub struct ProviderInfo {
-    pub name: String,
-    pub model: String,
-    pub has_key: bool,
-    pub enabled: bool,
+#[derive(Serialize, Deserialize)]
+struct ModelSettings {
+    providers: Vec<ProviderConfig>,
+    active: String,
+}
+
+fn endpoint(base: &str, anthropic: bool) -> Result<String, String> {
+    let base = base.trim().trim_end_matches('/');
+    let url = reqwest::Url::parse(base).map_err(|_| "Invalid API URL")?;
+    if !(url.scheme() == "https"
+        || (url.scheme() == "http"
+            && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))))
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("Use HTTPS or localhost, without credentials, query or fragment".into());
+    }
+    let suffix = if anthropic {
+        "/messages"
+    } else {
+        "/chat/completions"
+    };
+    if base.ends_with(suffix) {
+        Ok(base.to_string())
+    } else {
+        Ok(format!("{base}{suffix}"))
+    }
+}
+
+impl Router {
+    pub fn restore_profiles(&mut self, conn: &rusqlite::Connection) {
+        if let Some(raw) = crate::daemon::db_get(conn, "cloud_profiles_v1") {
+            self.active = "local".into();
+            if let Ok(saved) = serde_json::from_str::<ModelSettings>(&raw) {
+                self.providers = saved.providers;
+                for p in &mut self.providers {
+                    p.api_key = load_provider_key(&p.credential).unwrap_or_default();
+                    p.enabled = !p.api_key.is_empty();
+                }
+                if self
+                    .providers
+                    .iter()
+                    .any(|p| p.name == saved.active && p.enabled)
+                {
+                    self.active = saved.active;
+                }
+            }
+        } else {
+            for p in &mut self.providers {
+                p.credential = p.name.clone();
+            }
+            if !self.providers.iter().any(|p| p.name == "openai") {
+                let key = load_provider_key("openai").unwrap_or_default();
+                self.providers.push(ProviderConfig {
+                    name: "openai".into(),
+                    credential: "openai".into(),
+                    base_url: "https://api.openai.com/v1".into(),
+                    model: "gpt-4o-mini".into(),
+                    enabled: !key.is_empty(),
+                    api_key: key,
+                    anthropic: false,
+                });
+            }
+        }
+    }
 }
 
 #[tauri::command]
-pub async fn cmd_list_providers(app: AppHandle) -> Result<Vec<ProviderInfo>, String> {
+pub async fn cmd_list_providers(app: AppHandle) -> Result<serde_json::Value, String> {
     let daemon = app.state::<crate::daemon::Daemon>();
     let router = daemon.router.lock().await;
-    Ok(router
-        .providers
-        .iter()
-        .map(|p| ProviderInfo {
-            name: p.name.clone(),
-            model: p.model.clone(),
-            has_key: !p.api_key.is_empty(),
-            enabled: p.enabled,
-        })
-        .collect())
+    let profiles:Vec<_>=router.providers.iter().map(|p|serde_json::json!({
+        "name":p.name,"model":p.model,"base_url":p.base_url,"anthropic":p.anthropic,"has_key":p.enabled
+    })).collect();
+    Ok(serde_json::json!({"active":router.active,"profiles":profiles}))
 }
 
 #[derive(Deserialize)]
-pub struct ProviderKey {
-    pub name: String,
-    pub api_key: String,
+pub struct ProfileEdit {
+    name: String,
+    model: String,
+    base_url: String,
+    anthropic: bool,
+    key: String,
 }
 
 #[tauri::command]
-pub async fn cmd_set_provider_keys(app: AppHandle, keys: Vec<ProviderKey>) -> Result<(), String> {
-    let known = ["deepseek", "claude", "openai"];
-    if keys.iter().any(|key| !known.contains(&key.name.as_str())) {
-        return Err("未知模型提供方".into());
-    }
-    for key in &keys {
-        if key.api_key.trim().is_empty() {
-            continue;
-        }
-        store_provider_key(&key.name, &key.api_key)?;
-    }
-    {
-        let daemon = app.state::<crate::daemon::Daemon>();
-        let mut router = daemon.router.lock().await;
-        for k in &keys {
-            if k.api_key.trim().is_empty() {
-                continue;
-            }
-            if let Some(p) = router.providers.iter_mut().find(|p| p.name == k.name) {
-                p.api_key = k.api_key.clone();
-                p.enabled = !k.api_key.is_empty();
-            }
-        }
-        // Auto-select best available provider
-        if router.active == "local" {
-            if let Some(p) = router.providers.iter().find(|p| p.enabled) {
-                router.active = p.name.clone();
-            }
-        }
-    }
-    // Remove legacy plaintext values only after secure storage succeeds.
-    {
-        let daemon = app.state::<crate::daemon::Daemon>();
-        let db = daemon.db.lock().unwrap();
-        for k in keys {
-            if !k.api_key.trim().is_empty() {
-                crate::daemon::db_delete(&db, &format!("provider_key_{}", k.name));
-            }
-        }
-    }
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn cmd_delete_provider_key(app: AppHandle, name: String) -> Result<(), String> {
-    if !["deepseek", "claude", "openai"].contains(&name.as_str()) {
-        return Err("未知模型提供方".into());
-    }
-    store_provider_key(&name, "")?;
+pub async fn cmd_cloud_profile(
+    app: AppHandle,
+    action: String,
+    original: String,
+    edit: Option<ProfileEdit>,
+) -> Result<(), String> {
     let daemon = app.state::<crate::daemon::Daemon>();
     let mut router = daemon.router.lock().await;
-    if let Some(provider) = router.providers.iter_mut().find(|p| p.name == name) {
-        provider.api_key.clear();
-        provider.enabled = false;
+    let mut config = ModelSettings {
+        providers: router.providers.clone(),
+        active: router.active.clone(),
+    };
+    let index = config.providers.iter().position(|p| p.name == original);
+    let mut old_key = None;
+    let mut new_key = None;
+    match action.as_str() {
+        "select" => {
+            if original != "local" && !index.is_some_and(|i| config.providers[i].enabled) {
+                return Err("API key required".into());
+            }
+            config.active = original;
+        }
+        "delete" => {
+            let p = config.providers.remove(index.ok_or("Unknown profile")?);
+            old_key = Some(p.credential);
+            if config.active == p.name {
+                config.active = "local".into();
+            }
+        }
+        "save" | "test" => {
+            let input = edit.ok_or("Missing profile")?;
+            let name = input.name.trim().to_string();
+            let model = input.model.trim().to_string();
+            let base_url = input.base_url.trim().trim_end_matches('/').to_string();
+            let url = endpoint(&base_url, input.anthropic)?;
+            if name.is_empty()
+                || name.eq_ignore_ascii_case("local")
+                || model.is_empty()
+                || name.len() > 160
+                || model.len() > 512
+                || (name != original && config.providers.iter().any(|p| p.name == name))
+            {
+                return Err("Invalid or duplicate profile name or model ID".into());
+            }
+            if !original.is_empty() && index.is_none() {
+                return Err("Profile no longer exists".into());
+            }
+            let (credential, api_key) = if input.key.trim().is_empty() {
+                let prev = &config.providers[index.ok_or("API key required")?];
+                if !prev.enabled
+                    || prev.anthropic != input.anthropic
+                    || endpoint(&prev.base_url, prev.anthropic)? != url
+                {
+                    return Err("Enter the API key for this endpoint".into());
+                }
+                (prev.credential.clone(), prev.api_key.clone())
+            } else {
+                let id = uuid::Uuid::new_v4().to_string();
+                new_key = Some(id.clone());
+                (id, input.key.trim().to_string())
+            };
+            let profile = ProviderConfig {
+                name,
+                model,
+                base_url,
+                anthropic: input.anthropic,
+                enabled: true,
+                credential,
+                api_key,
+            };
+            if action == "test" {
+                drop(router);
+                return Router::call_cloud(&profile, &[("user".into(), "Reply with OK".into())])
+                    .await
+                    .map(|_| ());
+            }
+            if let Some(id) = &new_key {
+                store_provider_key(id, &profile.api_key)?;
+            }
+            if let Some(i) = index {
+                if new_key.is_some() {
+                    old_key = Some(config.providers[i].credential.clone());
+                }
+                if config.active == original {
+                    config.active = profile.name.clone();
+                }
+                config.providers[i] = profile;
+            } else {
+                config.providers.push(profile);
+            }
+        }
+        _ => return Err("Unknown action".into()),
     }
-    if router.active == name {
-        router.active = router
-            .providers
-            .iter()
-            .find(|p| p.enabled)
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| "local".into());
+    let raw = serde_json::to_string(&config).map_err(|e| e.to_string())?;
+    let db = daemon.db.lock().unwrap();
+    if let Err(e)=db.execute("INSERT INTO settings(key,value) VALUES('cloud_profiles_v1',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[raw]){
+        if let Some(id)=new_key{let _=store_provider_key(&id,"");}
+        return Err(e.to_string());
     }
-    crate::daemon::db_delete(&daemon.db.lock().unwrap(), &format!("provider_key_{name}"));
+    router.providers = config.providers;
+    router.active = config.active;
+    if let Some(id) = old_key {
+        store_provider_key(&id, "")?;
+        crate::daemon::db_delete(&db, &format!("provider_key_{id}"));
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+    #[tokio::test]
+    async fn custom_chat_protocols() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        for anthropic in [false, true] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let profile = ProviderConfig {
+                base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
+                anthropic,
+                api_key: "test-only".into(),
+                model: "custom-model".into(),
+                ..Default::default()
+            };
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = Vec::new();
+                let mut chunk = [0; 2048];
+                loop {
+                    let n = socket.read(&mut chunk).await.unwrap();
+                    assert!(n > 0);
+                    buf.extend_from_slice(&chunk[..n]);
+                    if buf.ends_with(b"}") {
+                        break;
+                    }
+                }
+                let request = String::from_utf8(buf).unwrap();
+                let (headers, body) = request.split_once("\r\n\r\n").unwrap();
+                let json: serde_json::Value = serde_json::from_str(body).unwrap();
+                assert_eq!(json["model"], "custom-model");
+                let reply = if anthropic {
+                    assert!(headers.starts_with("POST /v1/messages "));
+                    assert_eq!(json["system"], "guide");
+                    assert_eq!(json["messages"][0]["role"], "user");
+                    r#"{"content":[{"type":"text","text":"OK"}]}"#
+                } else {
+                    assert!(headers.starts_with("POST /v1/chat/completions "));
+                    assert_eq!(json["messages"][0]["role"], "system");
+                    r#"{"choices":[{"message":{"content":"OK"}}]}"#
+                };
+                socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}",
+                            reply.len(),
+                            reply
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+            });
+            let result = Router::call_cloud(
+                &profile,
+                &[
+                    ("system".into(), "guide".into()),
+                    ("user".into(), "hi".into()),
+                ],
+            )
+            .await;
+            server.await.unwrap();
+            assert_eq!(result.unwrap(), "OK");
+        }
+    }
+    #[test]
+    fn endpoints_and_metadata() {
+        assert_eq!(
+            endpoint("https://example.org/v1/", false).unwrap(),
+            "https://example.org/v1/chat/completions"
+        );
+        assert_eq!(
+            endpoint("https://example.org/v1/messages", true).unwrap(),
+            "https://example.org/v1/messages"
+        );
+        assert!(endpoint("http://example.org", false).is_err());
+        assert!(endpoint("https://example.org/v1?key=a", true).is_err());
+        let p = ProviderConfig {
+            api_key: "example-only".into(),
+            ..Default::default()
+        };
+        assert!(!serde_json::to_string(&p).unwrap().contains("example-only"));
+    }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "copernicus"
-version = "0.3.1"
+version = "0.3.2"
 description = "Copernicus AI Shell — Your Computer, Your AI Workforce"
 authors = ["Copernicus"]
 edition = "2021"
@@ -30,7 +30,7 @@ tokio = { version = "1", features = ["full"] }
 reqwest = { version = "0.12", features = ["json"] }
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
-keyring = "3"
+keyring = { version = "3", features = ["windows-native", "apple-native"] }
 pdf-extract = "0.7"
 quick-xml = "0.38"
 zip = "2"

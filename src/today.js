@@ -17,7 +17,7 @@ async function editProgress(selectedId = '') {
   try {
     const projects = await invoke('cmd_list_ontology', {kind:'project'});
     if (version !== editorVersion) return;
-    projectSelect.replaceChildren(new Option('新建项目',''));
+    projectSelect.replaceChildren(new Option(uiText('新建项目'),''));
     const known = new Map(progressEntries.map(item => [item.id,item.label]));
     for (const item of projects) {
       if (item.space === draftSpace) known.set(item.id,item.label);
@@ -27,7 +27,7 @@ async function editProgress(selectedId = '') {
     projectSelect.onchange();
     progressDialog.showModal();
     (selectedId ? projectNext : projectName).focus();
-  } catch (error) { showToast('打开项目失败：' + error); }
+  } catch (error) { showToast(uiText('打开项目失败：') + error); }
 }
 
 projectSelect.onchange = () => {
@@ -54,7 +54,7 @@ document.getElementById('progress-form').onsubmit = async event => {
     if (version !== editorVersion) return;
     progressDialog.close();
     await refreshToday();
-    showToast('已保存项目进度');
+    showToast(uiText('已保存项目进度'));
   } catch (error) {
     if (version === editorVersion) document.getElementById('progress-error').textContent = String(error);
   } finally { event.submitter.disabled = false; }
@@ -70,7 +70,7 @@ function renderProgress(entries) {
     const result = document.createElement('p');
     result.textContent = item.result;
     const next = document.createElement('strong');
-    next.textContent = '下一步 · ' + item.next_step;
+    next.textContent = uiText('下一步 · ') + item.next_step;
     const actions = document.createElement('div');
     actions.className = 'row';
     function action(label, onClick, primary = false) {
@@ -80,17 +80,17 @@ function renderProgress(entries) {
       button.onclick = onClick;
       actions.append(button);
     }
-    action('继续 →', () => {
-      const parts = ['继续「' + item.label + '」'];
-      if (item.result) parts.push('已完成：' + item.result);
-      parts.push('下一步：' + item.next_step);
+    action(uiText('继续 →'), () => {
+      const parts = [uiText('继续「') + item.label + '」'];
+      if (item.result) parts.push(uiText('已完成：') + item.result);
+      parts.push(uiText('下一步：') + item.next_step);
       const prompt = parts.join('\n');
       if (!dayInput.value.includes(prompt)) dayInput.value = [dayInput.value,prompt].filter(Boolean).join('\n');
       dayInput.focus();
       dayInput.scrollIntoView({block:'center'});
     }, true);
-    action('更新进度', () => editProgress(item.id));
-    action(item.updated_files ? item.updated_files + ' 份资料重新索引' : '查看来源', async () => {
+    action(uiText('更新进度'), () => editProgress(item.id));
+    action(item.updated_files ? item.updated_files + uiText(' 份资料重新索引') : uiText('查看来源'), async () => {
       const version = todayRequest;
       switchView('library');
       await filterOntology('project');
@@ -99,7 +99,7 @@ function renderProgress(entries) {
       if (currentView === 'library') document.getElementById('ontology-evidence').scrollIntoView({block:'center'});
     });
     const time = document.createElement('time');
-    time.textContent = new Date(item.saved_at).toLocaleString('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
+    time.textContent = new Date(item.saved_at).toLocaleString(document.documentElement?.lang || 'zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
     actions.append(time);
     card.append(heading,result,next,actions);
     progressList.append(card);
@@ -121,10 +121,10 @@ function changeDraftSpace(mode) {
     draftSpace = space;
   }
   dayInput.placeholder = {
-    life: '今天有哪些事需要我记住？',
-    work: '说说你想做的事，或接着上次的工作…',
-    coding: '想实现什么功能？也可以贴一段报错…',
-    video: '描述你想做的视频，或贴一段旁白…'
+    life: uiText('今天有哪些事需要我记住？'),
+    work: uiText('说说你想做的事，或接着上次的工作…'),
+    coding: uiText('想实现什么功能？也可以贴一段报错…'),
+    video: uiText('描述你想做的视频，或贴一段旁白…')
   }[mode];
 }
 
@@ -161,32 +161,32 @@ async function refreshToday() {
   if (request !== todayRequest || mode !== document.getElementById('work-mode').value) return;
   renderProgress(progress.value || []);
   if (approvals.value?.length) {
-    dayRow('待确认', approvals.value.length + ' 项操作等待你决定', '查看', () => {
+    dayRow(uiText('待确认'), approvals.value.length + uiText(' 项操作等待你决定'), uiText('查看'), () => {
       switchView('panel');
       loadApprovals();
       document.getElementById('approval-list-panel').scrollIntoView({block:'nearest'});
     });
   }
   const last = messages.value?.slice().reverse().find(m => m.role === 'user');
-  if (last) dayRow('上次对话', last.content, '继续对话', () => {
+  if (last) dayRow(uiText('上次对话'), last.content, uiText('继续对话'), () => {
     switchView('panel');
     const chat = document.getElementById('chat-messages');
     chat.scrollTop = chat.scrollHeight;
     document.getElementById('chat-input').focus();
   });
   for (const task of (tasks.value || []).slice(0, 3 - dayItems.childElementCount)) {
-    dayRow(taskLabel(task.status), task.title, '查看任务', () => showTaskResult(task.id));
+    dayRow(taskLabel(task.status), task.title, uiText('查看任务'), () => showTaskResult(task.id));
   }
   if ([messages,tasks,approvals,progress].some(item => item.status === 'rejected')) {
-    dayRow('加载失败', '部分记录暂时无法读取', '重试', refreshToday);
+    dayRow(uiText('加载失败'), uiText('部分记录暂时无法读取'), uiText('重试'), refreshToday);
   } else if (!dayItems.childElementCount && !progressEntries.length) {
     const example = {
-      work:'把下面的会议记录整理成决定、负责人和截止时间：',
-      life:'帮我安排一个轻松的周末，出发地是',
-      coding:'帮我分析这个错误，先给出最小复现步骤：',
-      video:'把下面的文案拆成 30 秒短片分镜，标出每个镜头的时长：'
+      work:uiText('把下面的会议记录整理成决定、负责人和截止时间：'),
+      life:uiText('帮我安排一个轻松的周末，出发地是'),
+      coding:uiText('帮我分析这个错误，先给出最小复现步骤：'),
+      video:uiText('把下面的文案拆成 30 秒短片分镜，标出每个镜头的时长：')
     }[mode];
-    dayRow('试一试', example, '填写内容', () => {
+    dayRow(uiText('试一试'), example, uiText('填写内容'), () => {
       dayInput.value += (dayInput.value ? '\n' : '') + example;
       dayInput.focus();
     });
@@ -208,64 +208,18 @@ dayInput.onkeydown = event => {
   }
 };
 
-const sky = document.getElementById('sky');
 function renderSky() {
-  const w = sky.clientWidth, h = sky.clientHeight;
-  if (!w || !h) return;
   const now = new Date();
   const hour = now.getHours();
-  const night = hour < 5 || hour >= 19;
-  const greeting = hour < 5 ? '夜深了' : hour < 11 ? '早上好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
-  document.getElementById('day-greeting').textContent = greeting + '，从哪里开始？';
-  document.getElementById('day-date').textContent = now.toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'});
-  const scale = Math.min(devicePixelRatio,2);
-  sky.width = w * scale;
-  sky.height = h * scale;
-  const ctx = sky.getContext('2d');
-  ctx.scale(scale,scale);
-  const gradient = ctx.createLinearGradient(0,0,0,h);
-  gradient.addColorStop(0, night ? '#101637' : '#324574');
-  gradient.addColorStop(.53, night ? '#474981' : '#918bc2');
-  gradient.addColorStop(.83, night ? '#c694ac' : hour < 16 ? '#ffcfaa' : '#ffa383');
-  gradient.addColorStop(1,'#f7f6f3');
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0,0,w,h);
-  for (let i=1; i<125; i++) {
-    ctx.fillStyle = 'rgba(255,255,255,' + (i%7+1)/11 + ')';
-    ctx.fillRect((i*417.37)%w,(i*i*79.14)%(h*.65),i%3 ? 1 : 2,1.5);
-  }
-  const x = w*.83, y = h*.45;
-  const glow = ctx.createRadialGradient(x,y,0,x,y,115);
-  glow.addColorStop(0,'#fff5d9ad');
-  glow.addColorStop(1,'#fff3ce00');
-  ctx.fillStyle = glow;
-  ctx.fillRect(x-115,y-115,230,230);
-  ctx.strokeStyle = '#fffbef45';
-  for (const radius of [108,156,234]) {
-    ctx.beginPath();
-    ctx.ellipse(x,y,radius,radius*.39,-.41,0,2*Math.PI);
-    ctx.stroke();
-  }
-  ctx.fillStyle = '#fff7e1';
-  ctx.beginPath();
-  ctx.arc(x,y,night ? 21 : 30,0,2*Math.PI);
-  ctx.fill();
-  for (let layer=0; layer<4; layer++) {
-    ctx.fillStyle = ['#66598255','#71659177','#514a7377','#343653aa'][layer];
-    ctx.beginPath();
-    ctx.moveTo(0,h);
-    for (let i=0; i<=w; i++) {
-      const ridge = 18*Math.sin(i/109+layer*2)+9*Math.sin(i/41+layer)+3*Math.sin(i/11);
-      ctx.lineTo(i,h*(.69+.055*layer)+ridge+35*Math.sin(Math.PI*i/w));
-    }
-    ctx.lineTo(w,h);
-    ctx.fill();
-  }
-  const mist = ctx.createLinearGradient(0,h*.68,0,h);
-  mist.addColorStop(0,'#f7f6f300');
-  mist.addColorStop(1,'#f7f6f3');
-  ctx.fillStyle = mist;
-  ctx.fillRect(0,h*.68,w,h*.32);
+  const greeting = hour < 5 ? uiText('夜深了') : hour < 11 ? uiText('早上好') : hour < 14 ? uiText('中午好') : hour < 18 ? uiText('下午好') : uiText('晚上好');
+  document.getElementById('day-greeting').textContent = greeting + uiText('，从哪里开始？');
+  document.getElementById('day-date').textContent = now.toLocaleDateString(document.documentElement?.lang || 'zh-CN',{month:'long',day:'numeric',weekday:'long'});
 }
-new ResizeObserver(renderSky).observe(sky);
 setInterval(renderSky,60000);
+
+globalThis.addEventListener?.('languagechange-ui', () => {
+  const mode = document.getElementById('work-mode').value;
+  changeDraftSpace(mode);
+  if (currentView === 'today') refreshToday();
+  if (projectSelect.options.length && !projectSelect.options[0].value) projectSelect.options[0].text = uiText('新建项目');
+});

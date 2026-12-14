@@ -17,6 +17,7 @@ test('Today isolates pending requests and restores only same-space drafts', asyn
   }
   const requests = [];
   const context = vm.createContext({
+  uiText: key => key,
     document: { getElementById, createElement: element },
     ResizeObserver: class { observe() {} },
     setInterval() {},

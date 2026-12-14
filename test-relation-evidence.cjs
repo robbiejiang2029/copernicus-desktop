@@ -15,6 +15,7 @@ let resolveEvidence;
 let requestCount = 0;
 const reviews = [];
 const context = vm.createContext({
+  uiText: key => key,
   ontologySpaceRefreshSeq: 0,
   document: { getElementById: () => panel, createElement: element },
   showToast(error) { throw new Error(error); },

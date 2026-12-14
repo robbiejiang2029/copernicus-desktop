@@ -224,6 +224,7 @@ impl Daemon {
         } else {
             router.active = "local".into();
         }
+        router.restore_profiles(&conn);
         router.local_url = db_get(&conn, "ollamaUrl")
             .filter(|url| url.starts_with("http://") || url.starts_with("https://"))
             .unwrap_or(router.local_url);

@@ -325,6 +325,9 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
 .report-summary { font-size: 13px; font-weight: 500; margin-top: 3px; line-height: 1.5; }
 </style>
 <link rel="stylesheet" href="today.css">
+<link rel="stylesheet" href="appearance.css">
+<script src="languages.js"></script>
+<script src="preferences.js"></script>
 </head>
 <body>
 <div id="app">
@@ -341,6 +344,8 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       <button id="pill-library" onclick="switchView('library')">我的资料</button>
     </div>
     <div id="topbar-right">
+      <button id="theme-flip" class="settings-btn" aria-label="切换主题" title="切换主题"></button>
+      <select id="language" aria-label="语言"></select>
       <span class="status-dot dot-off" id="dot-local" title="本地模型"></span>
       <span style="font-size:11px;color:var(--muted)" id="lbl-provider">-</span>
       <button id="pill-settings" class="settings-btn" aria-label="设置" title="设置" onclick="switchView('settings')">⚙</button>
@@ -348,7 +353,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
   </div>
 
   <main class="view" id="view-today">
-    <div class="skyline" aria-hidden="true"><canvas id="sky"></canvas></div>
+    <div class="skyline" aria-hidden="true"></div>
     <div class="day-content">
       <div id="day-date"></div>
       <h1 id="day-greeting"></h1>
@@ -557,6 +562,14 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       <h1 style="font-size:22px;font-weight:800">我的 Copernicus</h1>
       <p class="settings-intro">管理打开方式、AI 服务和数据安全。</p>
 
+      <section class="settings-section">
+        <h2>外观与语言</h2>
+        <label>语言<select id="settings-language"></select></label>
+        <div class="theme-picker">
+          <button class="theme-choice" data-choice="mint">暖瓷薄荷</button>
+          <button class="theme-choice" data-choice="silver">雾银冰蓝</button>
+        </div>
+      </section>
       <!-- Shell mode -->
       <div class="settings-section">
         <h2>默认打开方式</h2>
@@ -583,7 +596,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       <!-- Model providers -->
       <div class="settings-section">
         <h2>我的 AI</h2>
-        <p style="font-size:12px;color:var(--muted);margin-bottom:12px">Copernicus 优先使用本机 AI。点击测试即可确认是否可用。</p>
+        <p style="font-size:12px;color:var(--muted);margin-bottom:12px"></p>
         <button class="btn btn-primary" id="btn-test-local-model" onclick="testLocalModel()">测试本机 AI</button>
         <div id="local-model-test-result" aria-live="polite" style="margin-top:8px;font-size:12px;color:var(--muted)"></div>
         <details class="advanced-settings" style="margin-top:12px"><summary>高级配置</summary><div style="margin-top:12px">
@@ -597,24 +610,26 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         </div>
         <button class="btn" onclick="saveLocalModelConfig()">保存本机 AI 设置</button>
         <hr>
-        <div class="form-label" style="margin-bottom:8px">云端 AI 服务密钥</div>
-        <div class="provider-row">
-          <span class="provider-name">DeepSeek</span>
-          <input type="password" id="key-deepseek" placeholder="sk-…" />
-          <button class="btn btn-ghost" onclick="deleteProviderKey('deepseek')">删除密钥</button>
-        </div>
-        <div class="provider-row">
-          <span class="provider-name">Claude</span>
-          <input type="password" id="key-claude" placeholder="sk-ant-…" />
-          <button class="btn btn-ghost" onclick="deleteProviderKey('claude')">删除密钥</button>
-        </div>
-        <div class="provider-row">
-          <span class="provider-name">OpenAI</span>
-          <input type="password" id="key-openai" placeholder="sk-…" />
-          <button class="btn btn-ghost" onclick="deleteProviderKey('openai')">删除密钥</button>
-        </div>
-        <button class="btn btn-primary" style="margin-top:10px" onclick="saveKeys()">保存云端 AI 密钥</button>
         </div></details>
+        <hr>
+        <h2>云端模型</h2>
+        <label>默认模型<select id="default-model"></select></label>
+        <p>选择云端模型后，普通对话会发送到该服务。敏感请求仅在本机处理。</p>
+        <form id="cloud-editor">
+          <label>编辑配置<select id="cloud-list"></select></label>
+          <label>配置名称<input id="cloud-name" required maxlength="50" placeholder="My AI"></label>
+          <label>接口协议<select id="cloud-protocol"><option value="openai">OpenAI · Chat Completions</option><option value="anthropic">Anthropic · Messages</option></select></label>
+          <label>服务地址<input type="url" required id="cloud-url" placeholder="https://api.example.com/v1"></label>
+          <label>模型 ID<input required id="cloud-model" placeholder="model-id"></label>
+          <label>API Key<input type="password" id="cloud-key" autocomplete="new-password" placeholder="留空沿用此地址的密钥"></label>
+          <p>测试会发送一条固定短句，可能产生费用。</p>
+          <div class="row">
+            <button class="btn btn-primary" type="submit">保存配置</button>
+            <button class="btn" id="cloud-test" type="button">测试连接</button>
+            <button class="btn" id="cloud-delete" type="button" hidden>删除配置</button>
+          </div>
+          <output id="cloud-result" aria-live="polite"></output>
+        </form>
       </div>
 
       <div class="settings-section">
@@ -693,7 +708,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       <!-- About -->
       <div class="settings-section">
         <h2>关于</h2>
-        <p style="font-size:12px;color:var(--muted)">Copernicus 0.3.1 · 体验预览 · 个人 AI 与本机个人本体</p>
+        <p style="font-size:12px;color:var(--muted)">Copernicus 0.3.2 · 体验预览 · 个人 AI 与本机个人本体</p>
       </div>
     </div>
   </div>
@@ -763,7 +778,7 @@ async function boot() {
     if (!result) return;
     if (progress.stage === 'listing') {
       document.getElementById('pause-index').style.display = '';
-      result.textContent = '正在查看文件夹内容；你可以继续使用其他功能。';
+      result.textContent = uiText('正在查看文件夹内容；你可以继续使用其他功能。');
     } else if (progress.stage === 'processing' && progress.total) {
       result.textContent = `正在整理资料：已检查 ${progress.processed} / ${progress.total} 项；你可以继续使用其他功能。`;
     }
@@ -778,7 +793,7 @@ async function boot() {
 async function setWorkMode(mode) {
   try {
     await invoke('cmd_set_work_mode', { mode });
-    showToast('已切换为 ' + modeLabel(mode));
+    showToast(uiText('已切换为 ') + modeLabel(mode));
   } catch (e) {
     const state = await invoke('cmd_get_state');
     document.getElementById('work-mode').value = state.work_mode;
@@ -787,7 +802,7 @@ async function setWorkMode(mode) {
 }
 
 function modeLabel(mode) {
-  return {life:'生活',work:'日常工作',coding:'代码开发',video:'视频制作',focus:'专注'}[mode] || '助手';
+  return {life:uiText('生活'),work:uiText('日常工作'),coding:uiText('代码开发'),video:uiText('视频制作'),focus:uiText('专注')}[mode] || uiText('助手');
 }
 
 let ontologySpaceRefreshSeq = 0;
@@ -804,8 +819,8 @@ async function refreshOntologySpaceView(mode) {
   const note = document.getElementById('ontology-space-note');
   if (note) {
     note.textContent = mode === 'life'
-      ? '这里显示你的生活资料，以及你明确允许在生活中查看的工作资料。'
-      : '这里显示你的工作资料，以及你明确允许在工作中查看的生活资料。';
+      ? uiText('这里显示你的生活资料，以及你明确允许在生活中查看的工作资料。')
+      : uiText('这里显示你的工作资料，以及你明确允许在工作中查看的生活资料。');
   }
   ontologyVisibleNodes.clear();
   for (const id of ['ontology-evidence', 'document-search-results', 'semantic-results']) {
@@ -813,7 +828,7 @@ async function refreshOntologySpaceView(mode) {
     if (el) el.replaceChildren();
   }
   const evidence = document.getElementById('ontology-evidence');
-  if (evidence) evidence.textContent = '切换空间后，请重新选择本体对象或发起搜索。';
+  if (evidence) evidence.textContent = uiText('切换空间后，请重新选择本体对象或发起搜索。');
   for (const id of ['ontology-reject', 'ontology-review', 'ontology-share']) {
     const el = document.getElementById(id);
     if (el) {
@@ -838,7 +853,7 @@ async function previewPrivacy() {
   const target = document.getElementById('privacy-preview-result');
   try {
     const result = await invoke('cmd_preview_privacy', {message:document.getElementById('privacy-preview-input').value});
-    target.textContent = result.route === 'local' ? '仅本地模型处理；本地不可用时不会转云端。' : `可走云端；检测到 ${result.redacted_items} 项需要脱敏。请人工核对未识别的敏感内容。`;
+    target.textContent = result.route === 'local' ? uiText('仅本地模型处理；本地不可用时不会转云端。') : `可走云端；检测到 ${result.redacted_items} 项需要脱敏。请人工核对未识别的敏感内容。`;
   } catch (error) { target.textContent = String(error); }
 }
 
@@ -865,7 +880,7 @@ function updatePills(v) {
 function updateStatusBar(state) {
   const dot = document.getElementById('dot-local');
   dot.className = 'status-dot ' + (state.local_model_ok ? 'dot-ok' : 'dot-off');
-  document.getElementById('lbl-provider').textContent = state.cloud_provider && state.cloud_provider !== 'local' ? state.cloud_provider : (state.local_model_ok ? '本机 AI' : '本机 AI 离线');
+  document.getElementById('lbl-provider').textContent = state.cloud_provider && state.cloud_provider !== 'local' ? state.cloud_provider : (state.local_model_ok ? uiText('本机 AI') : uiText('本机 AI 离线'));
 }
 
 // ── Mode cards (settings) ──────────────────────────────────────
@@ -877,7 +892,7 @@ function updateModeCards(mode) {
 async function selectMode(mode) {
   updateModeCards(mode);
   await invoke('cmd_set_shell_mode', { mode });
-  showToast('已切换为 ' + {spotlight:'意图条',panel:'侧边面板',fullscreen:'全屏工作台'}[mode]);
+  showToast(uiText('已切换为 ') + {spotlight:uiText('意图条'),panel:uiText('侧边面板'),fullscreen:uiText('全屏工作台')}[mode]);
 }
 
 // ── Load all data ──────────────────────────────────────────────
@@ -890,7 +905,7 @@ async function loadAll() {
     loadMorningReport(),
     loadOntologyStats(),
     loadMessages(),
-    loadProviderKeys(),
+
     loadAuditLogs(),
     loadOntologyEdges(),
     loadOntologySpaceGrants(),
@@ -925,13 +940,13 @@ async function ackDeferredUpdates() {
 async function createSecretaryDraft() {
   const button = document.getElementById('secretary-create');
   const request = document.getElementById('secretary-request').value.trim();
-  if (!request) { showToast('请先填写需求'); return; }
+  if (!request) { showToast(uiText('请先填写需求')); return; }
   button.disabled = true;
   try {
     await invoke('cmd_create_secretary_draft', {kind:document.getElementById('secretary-kind').value, request});
     document.getElementById('secretary-request').value = '';
     await loadSecretaryDrafts();
-    showToast('草稿已保存，请审阅');
+    showToast(uiText('草稿已保存，请审阅'));
   } catch (error) { showToast(String(error)); }
   finally { button.disabled = false; }
 }
@@ -942,27 +957,27 @@ async function loadSecretaryDrafts() {
   const states = new Map(reviews.map(review => [review.draft_id, review.state]));
   const target = document.getElementById('secretary-drafts');
   target.replaceChildren();
-  if (!drafts.length) { target.textContent = '暂无草稿'; return; }
+  if (!drafts.length) { target.textContent = uiText('暂无草稿'); return; }
   for (const draft of drafts) {
     const box = document.createElement('div');
     box.className = 'task-item';
     const title = document.createElement('strong');
-    title.textContent = draft.kind === 'email' ? '邮件草稿' : '日程建议';
+    title.textContent = draft.kind === 'email' ? uiText('邮件草稿') : uiText('日程建议');
     const body = document.createElement('div');
     body.style.whiteSpace = 'pre-wrap';
     body.style.fontSize = '12px';
     body.textContent = draft.content;
     const state = document.createElement('div');
-    state.textContent = states.get(draft.id) === 'ready' ? '已审阅，可复制到邮件或日历' : states.get(draft.id) === 'discarded' ? '已弃用' : '待审阅';
+    state.textContent = states.get(draft.id) === 'ready' ? uiText('已审阅，可复制到邮件或日历') : states.get(draft.id) === 'discarded' ? uiText('已弃用') : uiText('待审阅');
     const ready = document.createElement('button');
-    ready.className = 'btn'; ready.textContent = '标记已审阅';
+    ready.className = 'btn'; ready.textContent = uiText('标记已审阅');
     ready.onclick = () => reviewSecretaryDraft(draft.id, 'ready');
     const discard = document.createElement('button');
-    discard.className = 'btn'; discard.textContent = '弃用';
+    discard.className = 'btn'; discard.textContent = uiText('弃用');
     discard.onclick = () => reviewSecretaryDraft(draft.id, 'discarded');
     const copy = document.createElement('button');
-    copy.className = 'btn'; copy.textContent = '复制内容';
-    copy.onclick = async () => { await navigator.clipboard.writeText(draft.content); showToast('草稿已复制'); };
+    copy.className = 'btn'; copy.textContent = uiText('复制内容');
+    copy.onclick = async () => { await navigator.clipboard.writeText(draft.content); showToast(uiText('草稿已复制')); };
     box.append(title, state, body, ready, discard, copy);
     target.append(box);
   }
@@ -997,7 +1012,7 @@ function renderEmployees(id, emps) {
     </div>`).join('');
 }
 function statusLabel(s) {
-  return {idle:'待命',running:'运行',waiting:'等待',error:'错误'}[s.toLowerCase()] || s;
+  return {idle:uiText('待命'),running:uiText('运行'),waiting:uiText('等待'),error:uiText('错误')}[s.toLowerCase()] || s;
 }
 
 // ── Approvals ──────────────────────────────────────────────────
@@ -1033,14 +1048,14 @@ async function loadAuditLogs() {
 
 function auditEventLabel(event) {
   return {
-    approval_requested: '请求审批',
-    approval_approved: '审批通过',
-    approval_rejected: '审批拒绝',
-    task_finished: '任务结束',
+    approval_requested: uiText('请求审批'),
+    approval_approved: uiText('审批通过'),
+    approval_rejected: uiText('审批拒绝'),
+    task_finished: uiText('任务结束'),
   }[event] || event;
 }
 function riskLabel(risk) {
-  return {L0:'只查看',L1:'低风险',L2:'需要你确认',L3:'重要操作·二次确认'}[risk] || risk;
+  return {L0:uiText('只查看'),L1:uiText('低风险'),L2:uiText('需要你确认'),L3:uiText('重要操作·二次确认')}[risk] || risk;
 }
 function renderApprovals(id, approvals) {
   const el = document.getElementById(id);
@@ -1063,13 +1078,13 @@ async function resolve(id, approved, needsDoubleConfirm) {
   let confirmed = false;
   if (approved) {
     const warning = needsDoubleConfirm
-      ? '这是可能产生不可逆影响的重要操作。批准后将继续执行，是否进入二次确认？'
-      : '确认批准这项操作并继续执行？';
+      ? uiText('这是可能产生不可逆影响的重要操作。批准后将继续执行，是否进入二次确认？')
+      : uiText('确认批准这项操作并继续执行？');
     if (!window.confirm(warning)) return;
     if (needsDoubleConfirm) {
       const typed = window.prompt('为避免误操作，请输入“确认执行”');
       if (typed !== '确认执行') {
-        showToast('输入不匹配，未批准');
+        showToast(uiText('输入不匹配，未批准'));
         return;
       }
       confirmed = true;
@@ -1077,7 +1092,7 @@ async function resolve(id, approved, needsDoubleConfirm) {
   }
   try {
     await invoke('cmd_resolve_approval', { id, approved, confirmed });
-    showToast(approved ? '已批准，任务继续执行' : '已拒绝');
+    showToast(approved ? uiText('已批准，任务继续执行') : uiText('已拒绝'));
     loadAll();
   } catch (error) {
     showToast(String(error));
@@ -1105,23 +1120,23 @@ async function loadTasks() {
     </div>`).join('');
 }
 function employeeLabel(id) {
-  return {majordomo:'Copernicus 助手',secretary:'日程与沟通助手',it:'电脑资料助手',agent_hub:'本机工具'}[id] || id;
+  return {majordomo:uiText('Copernicus 助手'),secretary:uiText('日程与沟通助手'),it:uiText('电脑资料助手'),agent_hub:uiText('本机工具')}[id] || id;
 }
 function taskTagClass(s) {
   return {pending:'idle',running:'running',waitapproval:'waiting',wait_approval:'waiting',done:'ok',failed:'error'}[s] || 'idle';
 }
 function taskLabel(s) {
-  return {pending:'待处理',running:'正在处理',waitapproval:'等你确认',wait_approval:'等你确认',done:'已完成',failed:'未完成'}[s] || s;
+  return {pending:uiText('待处理'),running:uiText('正在处理'),waitapproval:uiText('等你确认'),wait_approval:uiText('等你确认'),done:uiText('已完成'),failed:uiText('未完成')}[s] || s;
 }
 async function deleteTask(event, id, title) {
   event.stopPropagation();
   if (!confirm(`从任务记录中移除“${title}”？这不会删除你的原始文件。`)) return;
   try {
     await invoke('cmd_delete_task', { id });
-    showToast('已从任务记录中移除');
+    showToast(uiText('已从任务记录中移除'));
     await loadTasks();
   } catch (error) {
-    showToast('暂时无法移除：' + error);
+    showToast(uiText('暂时无法移除：') + error);
   }
 }
 async function showTaskResult(id) {
@@ -1129,14 +1144,14 @@ async function showTaskResult(id) {
   try {
     const result = await invoke('cmd_get_task_result', { id });
     if (seq !== ontologySpaceRefreshSeq) return;
-    document.getElementById('task-modal-body').textContent = result || '（暂无结果）';
+    document.getElementById('task-modal-body').textContent = result || uiText('（暂无结果）');
     document.getElementById('task-modal').style.display = 'flex';
   } catch(e) {
-    showToast('无法获取任务结果：' + e);
+    showToast(uiText('无法获取任务结果：') + e);
   }
 }
 function fmtTime(iso) {
-  try { return new Date(iso).toLocaleTimeString('zh-CN', {hour:'2-digit',minute:'2-digit'}); } catch{ return iso; }
+  try { return new Date(iso).toLocaleTimeString(document.documentElement?.lang || 'zh-CN', {hour:'2-digit',minute:'2-digit'}); } catch{ return iso; }
 }
 
 // ── Morning report ─────────────────────────────────────────────
@@ -1193,14 +1208,14 @@ async function loadLegacyChatPage() {
   const status = document.getElementById('legacy-chat-status');
   const results = document.getElementById('legacy-chat-results');
   more.disabled = true;
-  status.textContent = '正在读取…';
+  status.textContent = uiText('正在读取…');
   try {
     const page = await invoke('cmd_list_legacy_messages', { offset: legacyChatOffset, query: legacyChatQuery });
     if (!archive.open || version !== legacyChatVersion) return;
     for (const message of page.messages) {
       const item = document.createElement('div');
       const heading = document.createElement('small');
-      heading.textContent = `${message.role === 'user' ? '你' : '管家'} · ${message.ts}`;
+      heading.textContent = `${message.role === 'user' ? uiText('你') : uiText('管家')} · ${message.ts}`;
       const content = document.createElement('div');
       content.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 10px';
       content.textContent = message.content;
@@ -1209,10 +1224,10 @@ async function loadLegacyChatPage() {
     }
     legacyChatOffset = page.next_offset;
     more.hidden = legacyChatOffset === null;
-    status.textContent = results.childElementCount === 0 ? (legacyChatQuery ? '没有匹配的旧对话。' : '没有旧对话。') : '';
+    status.textContent = results.childElementCount === 0 ? (legacyChatQuery ? uiText('没有匹配的旧对话。') : uiText('没有旧对话。')) : '';
   } catch (error) {
     if (!archive.open || version !== legacyChatVersion) return;
-    status.textContent = '读取旧对话失败：' + error;
+    status.textContent = uiText('读取旧对话失败：') + error;
     more.hidden = false;
   } finally {
     if (version === legacyChatVersion) more.disabled = false;
@@ -1220,16 +1235,6 @@ async function loadLegacyChatPage() {
 }
 
 // ── Provider keys prefill ──────────────────────────────────────
-async function loadProviderKeys() {
-  try {
-    const providers = await invoke('cmd_list_providers');
-    providers.forEach(p => {
-      const el = document.getElementById('key-' + p.name);
-      if (el) el.placeholder = p.has_key ? '已配置（留空不修改）' : '未配置';
-    });
-  } catch(e) {}
-}
-
 async function saveLocalModelConfig() {
   const baseUrl = document.getElementById('ollama-url').value.trim();
   const model = document.getElementById('ollama-model').value.trim();
@@ -1258,7 +1263,7 @@ async function testLocalModel() {
   const button = document.getElementById('btn-test-local-model');
   const result = document.getElementById('local-model-test-result');
   button.disabled = true;
-  result.textContent = '正在检查 Ollama 并生成测试回复…';
+  result.textContent = uiText('正在检查 Ollama 并生成测试回复…');
   result.style.color = 'var(--muted)';
   try {
     await invoke('cmd_set_local_model_config', {
@@ -1280,27 +1285,27 @@ async function testLocalModel() {
 let activeScanPath = '';
 async function pauseIndex(button) {
   button.disabled = true;
-  button.textContent = '正在保存进度…';
+  button.textContent = uiText('正在保存进度…');
   try {
     await invoke('cmd_pause_index');
   } catch (error) {
     button.disabled = false;
-    button.textContent = '暂停整理';
-    showToast('暂停失败：' + error);
+    button.textContent = uiText('暂停整理');
+    showToast(uiText('暂停失败：') + error);
   }
 }
 async function chooseIndexDirectory() {
   try {
     const selected = await invoke('cmd_pick_index_directory');
     if (selected) document.getElementById('index-path').value = selected;
-  } catch (error) { showToast('无法打开文件夹选择器：' + error); }
+  } catch (error) { showToast(uiText('无法打开文件夹选择器：') + error); }
 }
 async function indexDirectory(selectedPath, automatic = false) {
   const path = selectedPath ?? document.getElementById('index-path').value.trim();
-  if (!path) { showToast('请输入目录路径'); return; }
+  if (!path) { showToast(uiText('请输入目录路径')); return; }
   const button = document.getElementById('btn-index');
   const resultEl = document.getElementById('index-result');
-  if (button.disabled) { showToast('已有扫描正在处理'); return; }
+  if (button.disabled) { showToast(uiText('已有扫描正在处理')); return; }
   button.disabled = true;
   activeScanPath = path;
   try {
@@ -1308,10 +1313,10 @@ async function indexDirectory(selectedPath, automatic = false) {
     const isResume = progressRoots.includes(path);
     if (automatic && (isResume || !watchedRoots.has(path))) return;
     const allowWholeVolume = !automatic && document.getElementById('allow-whole-volume').checked;
-    if ((allowWholeVolume || isResume) && !confirm(`${isResume ? '继续' : '开始'}扫描所选目录：\n\n${path}\n\n${isResume ? '将从已保存的断点继续。' : '系统目录、隐藏项、缓存和符号链接会跳过；仍可能读取该范围内的个人文件。'}确认${isResume ? '继续' : '开始'}？`)) return;
-    button.textContent = '正在整理…';
+    if ((allowWholeVolume || isResume) && !confirm(`${isResume ? uiText('继续') : uiText('开始')}扫描所选目录：\n\n${path}\n\n${isResume ? uiText('将从已保存的断点继续。') : uiText('系统目录、隐藏项、缓存和符号链接会跳过；仍可能读取该范围内的个人文件。')}确认${isResume ? uiText('继续') : uiText('开始')}？`)) return;
+    button.textContent = uiText('正在整理…');
     resultEl.style.color = 'var(--muted)';
-    resultEl.textContent = '正在查看文件夹内容；你可以继续使用其他功能。';
+    resultEl.textContent = uiText('正在查看文件夹内容；你可以继续使用其他功能。');
     const r = await invoke('cmd_index_directory', { path, allowWholeVolume, automatic });
     resultEl.textContent = r;
     resultEl.style.color = 'var(--ok)';
@@ -1324,17 +1329,17 @@ async function indexDirectory(selectedPath, automatic = false) {
     if (automatic) {
       watchedRoots.delete(path);
       loadIndexedRoots();
-      showToast('已停止自动检查：' + path + ' · ' + e);
+      showToast(uiText('已停止自动检查：') + path + ' · ' + e);
     }
-    resultEl.textContent = '整理未完成：' + e;
+    resultEl.textContent = uiText('整理未完成：') + e;
     resultEl.style.color = 'var(--danger)';
   } finally {
     activeScanPath = '';
     const pause = document.getElementById('pause-index');
     pause.style.display = 'none';
     pause.disabled = false;
-    pause.textContent = '暂停整理';
-    button.textContent = '开始整理资料';
+    pause.textContent = uiText('暂停整理');
+    button.textContent = uiText('开始整理资料');
     button.disabled = false;
   }
 }
@@ -1349,7 +1354,7 @@ setInterval(async () => {
 function sourceScanButton(root, hasCheckpoint) {
   const scan = document.createElement('button');
   scan.className = 'btn btn-ghost';
-  scan.textContent = hasCheckpoint ? '继续扫描' : '检查变更';
+  scan.textContent = hasCheckpoint ? uiText('继续扫描') : uiText('检查变更');
   scan.onclick = () => indexDirectory(root);
   return scan;
 }
@@ -1364,21 +1369,21 @@ async function loadIndexedRoots() {
     el.replaceChildren();
     const progressRoots = await invoke('cmd_list_index_scan_progress').catch(() => []);
     const scanResults = await invoke('cmd_list_index_scan_results').catch(() => []);
-    if (!roots.length && !progressRoots.length) { el.textContent = '尚未索引目录'; return; }
+    if (!roots.length && !progressRoots.length) { el.textContent = uiText('尚未索引目录'); return; }
     const heading = document.createElement('div');
-    heading.textContent = '已授权的本地目录（撤销只删除本地索引，不删除源文件）：';
+    heading.textContent = uiText('已授权的本地目录（撤销只删除本地索引，不删除源文件）：');
     el.append(heading);
     for (const root of roots) {
       const coverage = coverageRows.find(source => source.root === root);
       const row = document.createElement('div');
       row.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:6px';
       const item = document.createElement('span');
-      const spaces = { work: '工作空间', life: '生活空间', mixed: '旧索引空间混合' };
-      item.textContent = `${spaces[coverage?.space] || '空间待确认'} · ${root}`;
+      const spaces = { work: uiText('工作空间'), life: uiText('生活空间'), mixed: uiText('旧索引空间混合') };
+      item.textContent = `${spaces[coverage?.space] || uiText('空间待确认')} · ${root}`;
       item.style.cssText = 'overflow-wrap:anywhere;flex:1';
       const remove = document.createElement('button');
       remove.className = 'btn btn-ghost';
-      remove.textContent = '撤销';
+      remove.textContent = uiText('撤销');
       remove.onclick = () => removeIndexedRoot(root);
       const pending = progressRoots.includes(root) || coverage?.has_checkpoint;
       row.append(item, sourceScanButton(root, pending), remove);
@@ -1393,7 +1398,7 @@ async function loadIndexedRoots() {
           if (check.checked) watchedRoots.add(root);
           else watchedRoots.delete(root);
         };
-        label.append(check, ' 本次运行每 5 分钟检查变更');
+        label.append(check, uiText(' 本次运行每 5 分钟检查变更'));
         row.append(label);
       }
       el.append(row);
@@ -1401,7 +1406,7 @@ async function loadIndexedRoots() {
       if (last) {
         const detail = document.createElement('div');
         detail.style.cssText = 'font-size:11px;color:var(--muted);overflow-wrap:anywhere;margin:2px 0 8px';
-        detail.textContent = `${coverage?.scan_status || (last.complete ? '扫描完成' : '可继续扫描')} · 当前正文 ${coverage?.documents ?? last.parsed} 份 · 最近扫描新增 ${last.added || 0}、修改 ${last.changed || 0}、未变 ${last.unchanged || 0}、删除 ${last.deleted || 0} 项 · ${last.parsed} 份正文 / ${last.errors} 个错误 / ${last.skipped || 0} 项跳过 · 最近扫描 ${last.scanned_at}`;
+        detail.textContent = `${coverage?.scan_status || (last.complete ? uiText('扫描完成') : uiText('可继续扫描'))} · 当前正文 ${coverage?.documents ?? last.parsed} 份 · 最近扫描新增 ${last.added || 0}、修改 ${last.changed || 0}、未变 ${last.unchanged || 0}、删除 ${last.deleted || 0} 项 · ${last.parsed} 份正文 / ${last.errors} 个错误 / ${last.skipped || 0} 项跳过 · 最近扫描 ${last.scanned_at}`;
         el.append(detail);
         if (last.errors) {
           const failures = await invoke('cmd_list_index_scan_failures', { root }).catch(() => []);
@@ -1421,7 +1426,7 @@ async function loadIndexedRoots() {
           const skipped = await invoke('cmd_list_index_scan_skipped', { root }).catch(() => []);
           const list = document.createElement('details');
           const summary = document.createElement('summary');
-          summary.textContent = '查看主动跳过项（最多显示 200 条）';
+          summary.textContent = uiText('查看主动跳过项（最多显示 200 条）');
           list.append(summary);
           for (const item of skipped) {
             const line = document.createElement('div');
@@ -1448,7 +1453,7 @@ async function loadIndexedRoots() {
       item.style.cssText = 'overflow-wrap:anywhere;flex:1';
       row.append(item, sourceScanButton(root, true)); el.append(row);
     }
-  } catch (error) { el.textContent = '无法读取目录清单：' + error; }
+  } catch (error) { el.textContent = uiText('无法读取目录清单：') + error; }
 }
 async function removeIndexedRoot(path) {
   if (!confirm(`撤销此目录的访问并删除 Copernicus 保存的本地索引？\n\n${path}\n\n源文件不会被删除。`)) return;
@@ -1457,7 +1462,7 @@ async function removeIndexedRoot(path) {
     showToast(`已撤销目录；清理 ${removed} 项本地索引`);
     await Promise.all([loadIndexedRoots(), loadIndexStatus(), loadOntologyStats()]);
     filterOntology('');
-  } catch (error) { showToast('撤销失败：' + error); }
+  } catch (error) { showToast(uiText('撤销失败：') + error); }
 }
 async function backupLocalDatabase() {
   const status = document.getElementById('database-backup-status');
@@ -1467,19 +1472,19 @@ async function backupLocalDatabase() {
     const result = await invoke('cmd_backup_database', { path });
     status.textContent = `备份完成 · ${(result.bytes / 1024 / 1024).toFixed(1)} MB · 完整性检查 ${result.integrity} · ${result.path}`;
     status.style.color = 'var(--ok)';
-  } catch (error) { status.textContent = '备份失败：' + error; status.style.color = 'var(--danger)'; }
+  } catch (error) { status.textContent = uiText('备份失败：') + error; status.style.color = 'var(--danger)'; }
 }
 async function restoreLocalDatabase() {
   const path = await invoke('cmd_pick_database_restore_source');
   if (!path) return;
   if (!confirm(`将用该文件覆盖当前 Copernicus 本机数据。应用会先验证备份并保存回滚副本。\n\n${path}\n\n恢复后请退出并重新打开应用。现在继续吗？`)) return;
   const status = document.getElementById('database-backup-status');
-  status.textContent = '正在校验并恢复数据库…';
+  status.textContent = uiText('正在校验并恢复数据库…');
   try {
     const result = await invoke('cmd_restore_database', { path });
     status.textContent = `恢复完成 · ${(result.bytes / 1024 / 1024).toFixed(1)} MB · 完整性检查 ${result.integrity} · 请退出并重新打开应用`;
     status.style.color = 'var(--ok)';
-  } catch (error) { status.textContent = '恢复失败：' + error; status.style.color = 'var(--danger)'; }
+  } catch (error) { status.textContent = uiText('恢复失败：') + error; status.style.color = 'var(--danger)'; }
 }
 async function registerCliAdapter() {
   const status = document.getElementById('cli-adapter-status');
@@ -1489,10 +1494,10 @@ async function registerCliAdapter() {
   const allowedArgs = document.getElementById('cli-adapter-args').value.trim().split(/\s+/).filter(Boolean);
   try {
     const adapter = await invoke('cmd_register_cli_adapter', { name, executable, allowedArgs, workspace });
-    status.textContent = `已登记 ${adapter.name}。允许参数：${adapter.allowed_args.join(' ') || '（仅无参数调用）'}`;
+    status.textContent = `已登记 ${adapter.name}。允许参数：${adapter.allowed_args.join(' ') || uiText('（仅无参数调用）')}`;
     status.style.color = 'var(--ok)';
     await loadCliAdapters();
-  } catch (error) { status.textContent = '登记失败：' + error; status.style.color = 'var(--danger)'; }
+  } catch (error) { status.textContent = uiText('登记失败：') + error; status.style.color = 'var(--danger)'; }
 }
 async function loadCliAdapters() {
   const el = document.getElementById('cli-adapters');
@@ -1500,35 +1505,35 @@ async function loadCliAdapters() {
   try {
     const adapters = await invoke('cmd_list_cli_adapters');
     el.replaceChildren();
-    if (!adapters.length) { el.textContent = '尚未登记 CLI 工具'; return; }
+    if (!adapters.length) { el.textContent = uiText('尚未登记 CLI 工具'); return; }
     for (const adapter of adapters) {
       const row = document.createElement('div');
       row.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:8px;padding:8px;border:1px solid var(--border);border-radius:8px';
       const info = document.createElement('span');
       info.style.cssText = 'flex:1;overflow-wrap:anywhere';
-      info.textContent = `${adapter.enabled ? '已启用' : '已停用'} · ${adapter.name} · ${adapter.executable} · ${adapter.workspace}`;
+      info.textContent = `${adapter.enabled ? uiText('已启用') : uiText('已停用')} · ${adapter.name} · ${adapter.executable} · ${adapter.workspace}`;
       const enabled = document.createElement('button');
-      enabled.className = 'btn btn-ghost'; enabled.textContent = adapter.enabled ? '停用' : '启用';
-      enabled.onclick = async () => { try { await invoke('cmd_set_cli_adapter_enabled', { id: adapter.id, enabled: !adapter.enabled }); await loadCliAdapters(); } catch (error) { showToast('更新失败：' + error); } };
+      enabled.className = 'btn btn-ghost'; enabled.textContent = adapter.enabled ? uiText('停用') : uiText('启用');
+      enabled.onclick = async () => { try { await invoke('cmd_set_cli_adapter_enabled', { id: adapter.id, enabled: !adapter.enabled }); await loadCliAdapters(); } catch (error) { showToast(uiText('更新失败：') + error); } };
       const run = document.createElement('button');
-      run.className = 'btn btn-primary'; run.textContent = '运行白名单参数'; run.disabled = !adapter.enabled;
+      run.className = 'btn btn-primary'; run.textContent = uiText('运行白名单参数'); run.disabled = !adapter.enabled;
       run.onclick = async () => {
         const selected = prompt(`输入一个已登记的精确参数（可留空）：\n${adapter.allowed_args.join('\n')}`);
         if (selected === null) return;
         const args = selected.trim() ? selected.trim().split(/\s+/) : [];
-        try { const result = await invoke('cmd_execute_cli_adapter', { id: adapter.id, args }); showToast(`退出码 ${result.exit_code ?? '超时'}\n${result.stdout || result.stderr}`); }
-        catch (error) { showToast('执行未完成：' + error); }
+        try { const result = await invoke('cmd_execute_cli_adapter', { id: adapter.id, args }); showToast(`退出码 ${result.exit_code ?? uiText('超时')}\n${result.stdout || result.stderr}`); }
+        catch (error) { showToast(uiText('执行未完成：') + error); }
       };
       row.append(info, enabled, run); el.append(row);
     }
-  } catch (error) { el.textContent = '读取 CLI 工具失败：' + error; }
+  } catch (error) { el.textContent = uiText('读取 CLI 工具失败：') + error; }
 }
 async function loadIndexStatus() {
   const el = document.getElementById('index-status');
   try {
     const s = await invoke('cmd_index_status');
     el.textContent = `已选 ${s.roots} 个目录 · 已读取 ${s.documents} 份正文 · ${s.pending_semantic_documents} 份待语义索引`;
-  } catch (error) { el.textContent = '索引状态读取失败：' + error; }
+  } catch (error) { el.textContent = uiText('索引状态读取失败：') + error; }
 }
 function formatBytes(bytes) {
   if (!bytes) return '0 B';
@@ -1548,7 +1553,7 @@ async function loadStorageStatus() {
     button.disabled = s.stale_chunks === 0;
     button.dataset.count = s.stale_chunks;
     button.dataset.bytes = s.stale_bytes;
-  } catch (error) { el.textContent = '存储用量读取失败：' + error; button.disabled = true; }
+  } catch (error) { el.textContent = uiText('存储用量读取失败：') + error; button.disabled = true; }
 }
 async function cleanupStaleSemanticCache() {
   const count = Number(document.getElementById('cleanup-storage-button').dataset.count || 0);
@@ -1558,7 +1563,7 @@ async function cleanupStaleSemanticCache() {
     const removed = await invoke('cmd_cleanup_stale_semantic_cache');
     showToast(`已清理 ${removed} 段失效向量缓存`);
     await loadStorageStatus();
-  } catch (error) { showToast('清理失败：' + error); }
+  } catch (error) { showToast(uiText('清理失败：') + error); }
 }
 async function loadUsageMetrics() {
   const el = document.getElementById('usage-metrics');
@@ -1566,10 +1571,10 @@ async function loadUsageMetrics() {
     const m = await invoke('cmd_get_usage_metrics');
     const days = m.daily_interactions.map(day => `${day.date.slice(5)} ${day.count ? '●' : '○'}`).join('  ');
     const calls = m.local_calls_30 + m.cloud_calls_30;
-    const ratio = calls ? `${Math.round(m.local_calls_30 / calls * 100)}%` : '暂无数据';
+    const ratio = calls ? `${Math.round(m.local_calls_30 / calls * 100)}%` : uiText('暂无数据');
     el.textContent = `近 14 天活跃 ${m.active_days_14}/14 天 · 近 7 天完成 ${m.completed_tasks_7} 项任务\n近 30 天本地处理比例 ${ratio}（本地 ${m.local_calls_30} / 云端 ${m.cloud_calls_30} 次）\n${days}`;
     el.style.whiteSpace = 'pre-wrap';
-  } catch (error) { el.textContent = '指标读取失败：' + error; }
+  } catch (error) { el.textContent = uiText('指标读取失败：') + error; }
 }
 
 // ── Ontology browser ───────────────────────────────────────────
@@ -1592,7 +1597,7 @@ async function searchOntology() {
         <span class="tag">${esc(reviewLabel(n.props?.review_status))} · ${Math.round((n.props?.confidence ?? 0.5)*100)}%</span>
       </div>`).join('')
       : '<div class="empty-state">没有匹配的对象或关联文件</div>';
-  } catch (error) { el.textContent = '搜索失败：' + error; }
+  } catch (error) { el.textContent = uiText('搜索失败：') + error; }
 }
 async function searchDocumentText() {
   const refreshSeq = ontologySpaceRefreshSeq;
@@ -1603,7 +1608,7 @@ async function searchDocumentText() {
   try {
     const hits = await invoke('cmd_search_document_text', { query });
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
-    if (!hits.length) { el.textContent = '没有匹配的正文'; return; }
+    if (!hits.length) { el.textContent = uiText('没有匹配的正文'); return; }
     for (const hit of hits) {
       const item = document.createElement('div');
       item.className = 'info-row';
@@ -1614,18 +1619,18 @@ async function searchDocumentText() {
       item.append(title, excerpt);
       el.append(item);
     }
-  } catch (error) { el.textContent = '正文搜索失败：' + error; }
+  } catch (error) { el.textContent = uiText('正文搜索失败：') + error; }
 }
 async function buildSemanticIndex() {
   const button = document.getElementById('semantic-build');
   const status = document.getElementById('semantic-status');
-  button.disabled = true; status.textContent = '正在准备按意思搜索的资料；可以重复继续，关闭应用后也能接着处理…';
+  button.disabled = true; status.textContent = uiText('正在准备按意思搜索的资料；可以重复继续，关闭应用后也能接着处理…');
   try {
     const result = await invoke('cmd_build_semantic_index');
-    status.textContent = `本轮整理 ${result.chunks} 段内容 · 已完成 ${result.completed_documents}/${result.total_documents} 份文件 · 还有 ${result.remaining_documents} 份${result.complete ? ' · 全部完成' : ' · 可再次点击继续'}`;
+    status.textContent = `本轮整理 ${result.chunks} 段内容 · 已完成 ${result.completed_documents}/${result.total_documents} 份文件 · 还有 ${result.remaining_documents} 份${result.complete ? uiText(' · 全部完成') : uiText(' · 可再次点击继续')}`;
     loadIndexStatus();
   }
-  catch (error) { status.textContent = '整理搜索资料失败：' + error; }
+  catch (error) { status.textContent = uiText('整理搜索资料失败：') + error; }
   finally { button.disabled = false; }
 }
 async function semanticSearch() {
@@ -1635,14 +1640,14 @@ async function semanticSearch() {
   try {
     const hits = await invoke('cmd_semantic_search', {query:document.getElementById('semantic-query').value});
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
-    if (!hits.length) { el.textContent = '还没有可按意思匹配的资料，请先点击“更新资料搜索”'; return; }
+    if (!hits.length) { el.textContent = uiText('还没有可按意思匹配的资料，请先点击“更新资料搜索”'); return; }
     for (const hit of hits) {
       const item = document.createElement('div'); item.className = 'info-row';
       const title = document.createElement('strong'); title.textContent = `${hit.path} · ${Math.round(hit.score*100)}%`;
       const excerpt = document.createElement('div'); excerpt.textContent = hit.excerpt;
       item.append(title, excerpt); el.append(item);
     }
-  } catch (error) { el.textContent = '按意思搜索失败：' + error; }
+  } catch (error) { el.textContent = uiText('按意思搜索失败：') + error; }
 }
 async function filterOntology(kind) {
   const refreshSeq = ontologySpaceRefreshSeq;
@@ -1674,7 +1679,7 @@ async function showOntologyEvidence(nodeId) {
   reject.style.display = 'none';
   share.style.display = 'none';
   review.style.display = 'none';
-  el.textContent = '正在读取来源证据…';
+  el.textContent = uiText('正在读取来源证据…');
   try {
     const selected = ontologyVisibleNodes.get(nodeId);
     if (selected && !['document', 'directory'].includes(selected.kind)) {
@@ -1694,21 +1699,21 @@ async function showOntologyEvidence(nodeId) {
     const evidence = await invoke('cmd_get_ontology_evidence', { nodeId });
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
     el.replaceChildren();
-    if (!evidence.length) { el.textContent = '目前没有可追溯的来源证据。'; return; }
+    if (!evidence.length) { el.textContent = uiText('目前没有可追溯的来源证据。'); return; }
     for (const item of evidence) {
       const card = document.createElement('div');
       card.className = 'info-row';
       card.style.cssText = 'display:block;overflow-wrap:anywhere;margin-top:6px';
-      const path = document.createElement('strong'); path.textContent = item.source_type === 'chat' ? '用户对话' : item.path;
+      const path = document.createElement('strong'); path.textContent = item.source_type === 'chat' ? uiText('用户对话') : item.path;
       const excerpt = document.createElement('div'); excerpt.textContent = item.excerpt;
-      const time = document.createElement('small'); time.textContent = (item.source_type === 'chat' ? '发送时间：' : '索引时间：') + item.indexed_at;
+      const time = document.createElement('small'); time.textContent = (item.source_type === 'chat' ? uiText('发送时间：') : uiText('索引时间：')) + item.indexed_at;
       card.append(path, excerpt, time); el.append(card);
     }
-  } catch (error) { el.textContent = '证据读取失败：' + error; }
+  } catch (error) { el.textContent = uiText('证据读取失败：') + error; }
 }
 
 function reviewLabel(status) {
-  return status === 'confirmed' ? '已确认' : status === 'corrected' ? '已修正' : '待确认';
+  return status === 'confirmed' ? uiText('已确认') : status === 'corrected' ? uiText('已修正') : uiText('待确认');
 }
 async function correctSelectedOntology(undo) {
   const review = document.getElementById('ontology-review');
@@ -1716,13 +1721,13 @@ async function correctSelectedOntology(undo) {
   if (!nodeId) return;
   const label = undo ? '' : prompt('更正资料中显示的名称：', review.dataset.label || '');
   if (label === null || (!undo && !label.trim())) return;
-  if (undo && !confirm('撤销此对象的名称更正？')) return;
+  if (undo && !confirm(uiText('撤销此对象的名称更正？'))) return;
   try {
     await invoke('cmd_correct_ontology_node', {nodeId, label, undo});
     await Promise.all([filterOntology(ontologyFilter), loadOntologyEdges(), loadOntologyStats()]);
     await showOntologyEvidence(nodeId);
-    showToast(undo ? '已恢复原名称' : '名称已更新');
-  } catch (error) { showToast('更正失败：' + error); }
+    showToast(undo ? uiText('已恢复原名称') : uiText('名称已更新'));
+  } catch (error) { showToast(uiText('更正失败：') + error); }
 }
 async function reviewSelectedOntology(status) {
   const review = document.getElementById('ontology-review');
@@ -1732,30 +1737,30 @@ async function reviewSelectedOntology(status) {
     await invoke('cmd_review_ontology_node', {nodeId, status, confidence:status === 'unreviewed' ? 0.5 : 1.0});
     await filterOntology(ontologyFilter);
     await showOntologyEvidence(nodeId);
-    showToast(status === 'unreviewed' ? '已撤销确认' : status === 'confirmed' ? '已确认这条资料' : '已标记为人工修正');
-  } catch (error) { showToast('更新审核状态失败：' + error); }
+    showToast(status === 'unreviewed' ? uiText('已撤销确认') : status === 'confirmed' ? uiText('已确认这条资料') : uiText('已标记为人工修正'));
+  } catch (error) { showToast(uiText('更新审核状态失败：') + error); }
 }
 async function mergeSelectedOntology() {
   const review=document.getElementById('ontology-review');
-  const targetLabel=prompt('合并到哪个同类型对象？请输入目标对象的完整名称：');
+  const targetLabel=prompt(uiText('合并到哪个同类型对象？请输入目标对象的完整名称：'));
   if (!targetLabel || !confirm(`确认把“${review.dataset.label}”合并到“${targetLabel.trim()}”？关系和授权会迁移，可撤销。`)) return;
-  try { const targetId=await invoke('cmd_merge_ontology_node',{sourceId:review.dataset.nodeId,targetLabel:targetLabel.trim()}); await Promise.all([filterOntology(ontologyFilter),loadOntologyEdges(),loadOntologyStats(),loadOntologySpaceGrants()]); await showOntologyEvidence(targetId); showToast('重复对象已合并'); }
-  catch(error){showToast('合并失败：'+error)}
+  try { const targetId=await invoke('cmd_merge_ontology_node',{sourceId:review.dataset.nodeId,targetLabel:targetLabel.trim()}); await Promise.all([filterOntology(ontologyFilter),loadOntologyEdges(),loadOntologyStats(),loadOntologySpaceGrants()]); await showOntologyEvidence(targetId); showToast(uiText('重复对象已合并')); }
+  catch(error){showToast(uiText('合并失败：')+error)}
 }
 async function undoSelectedOntologyMerge() {
   const review=document.getElementById('ontology-review');
-  if (!confirm('撤销合并并恢复最近被合并的对象、关系和授权？')) return;
-  try { const sourceId=await invoke('cmd_undo_ontology_merge',{targetId:review.dataset.nodeId}); await Promise.all([filterOntology(ontologyFilter),loadOntologyEdges(),loadOntologyStats(),loadOntologySpaceGrants()]); await showOntologyEvidence(sourceId); showToast('已撤销最近合并'); }
-  catch(error){showToast('撤销合并失败：'+error)}
+  if (!confirm(uiText('撤销合并并恢复最近被合并的对象、关系和授权？'))) return;
+  try { const sourceId=await invoke('cmd_undo_ontology_merge',{targetId:review.dataset.nodeId}); await Promise.all([filterOntology(ontologyFilter),loadOntologyEdges(),loadOntologyStats(),loadOntologySpaceGrants()]); await showOntologyEvidence(sourceId); showToast(uiText('已撤销最近合并')); }
+  catch(error){showToast(uiText('撤销合并失败：')+error)}
 }
 
 async function shareSelectedOntology() {
   const button = document.getElementById('ontology-share');
   const source = button.dataset.space || 'work';
   const target = source === 'life' ? 'work' : 'life';
-  if (!confirm(`将“${button.dataset.label}”这个本体对象共享到${target === 'life' ? '生活' : '工作'}空间？只共享此对象，不共享原始文件或正文。`)) return;
-  try { await invoke('cmd_share_ontology_node', { nodeId: button.dataset.nodeId, toSpace: target }); await loadOntologySpaceGrants(); showToast('已记录跨空间共享授权'); }
-  catch (error) { showToast('共享授权失败：' + error); }
+  if (!confirm(`将“${button.dataset.label}”这个本体对象共享到${target === 'life' ? uiText('生活') : uiText('工作')}空间？只共享此对象，不共享原始文件或正文。`)) return;
+  try { await invoke('cmd_share_ontology_node', { nodeId: button.dataset.nodeId, toSpace: target }); await loadOntologySpaceGrants(); showToast(uiText('已记录跨空间共享授权')); }
+  catch (error) { showToast(uiText('共享授权失败：') + error); }
 }
 
 async function loadOntologySpaceGrants() {
@@ -1765,15 +1770,15 @@ async function loadOntologySpaceGrants() {
     const grants = await invoke('cmd_list_ontology_space_grants');
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
     el.replaceChildren();
-    if (!grants.length) { el.textContent = '暂无跨空间授权'; return; }
+    if (!grants.length) { el.textContent = uiText('暂无跨空间授权'); return; }
     for (const grant of grants) {
       const row = document.createElement('div'); row.className = 'info-row';
       const label = document.createElement('span'); label.style.flex='1'; label.textContent=`${grant.label} · ${grant.from_space} → ${grant.to_space}`;
-      const revoke = document.createElement('button'); revoke.className='btn btn-ghost'; revoke.textContent='撤销授权';
-      revoke.onclick=async()=>{try{await invoke('cmd_revoke_ontology_space_grant',{nodeId:grant.id,toSpace:grant.to_space});await loadOntologySpaceGrants();await Promise.all([filterOntology(ontologyFilter),loadOntologyEdges(),loadOntologyStats()]);}catch(error){showToast('撤销失败：'+error)}};
+      const revoke = document.createElement('button'); revoke.className='btn btn-ghost'; revoke.textContent=uiText('撤销授权');
+      revoke.onclick=async()=>{try{await invoke('cmd_revoke_ontology_space_grant',{nodeId:grant.id,toSpace:grant.to_space});await loadOntologySpaceGrants();await Promise.all([filterOntology(ontologyFilter),loadOntologyEdges(),loadOntologyStats()]);}catch(error){showToast(uiText('撤销失败：')+error)}};
       row.append(label,revoke);el.append(row);
     }
-  } catch(error) { el.textContent='读取共享授权失败：'+error; }
+  } catch(error) { el.textContent=uiText('读取共享授权失败：')+error; }
 }
 
 async function rejectSelectedOntology() {
@@ -1784,9 +1789,9 @@ async function rejectSelectedOntology() {
   try {
     await invoke('cmd_reject_ontology_node', { nodeId });
     button.style.display = 'none';
-    document.getElementById('ontology-evidence').textContent = '已排除误识别对象。';
+    document.getElementById('ontology-evidence').textContent = uiText('已排除误识别对象。');
     await Promise.all([filterOntology(ontologyFilter), loadOntologyEdges(), loadOntologyStats(), loadOntologyRejections()]);
-  } catch (error) { document.getElementById('ontology-evidence').textContent = '排除失败：' + error; }
+  } catch (error) { document.getElementById('ontology-evidence').textContent = uiText('排除失败：') + error; }
   finally { button.disabled = false; }
 }
 
@@ -1798,24 +1803,24 @@ async function loadOntologyRejections() {
     const items = await invoke('cmd_list_ontology_rejections');
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
     el.replaceChildren();
-    if (!items.length) { el.textContent = '暂无排除记录'; return; }
+    if (!items.length) { el.textContent = uiText('暂无排除记录'); return; }
     for (const item of items) {
       const row = document.createElement('div'); row.className = 'info-row';
       const label = document.createElement('span'); label.style.flex = '1';
       label.textContent = `${nodeKindLabel(item.kind)} · ${item.label}`;
       const button = document.createElement('button'); button.className = 'btn btn-ghost';
-      button.textContent = item.recoverable ? '恢复对象与关系' : '撤销排除';
+      button.textContent = item.recoverable ? uiText('恢复对象与关系') : uiText('撤销排除');
       button.onclick = async () => {
         button.disabled = true;
         try {
           await invoke('cmd_undo_ontology_rejection', { kind:item.kind, label:item.label });
           await loadOntologyRejections();
-          showToast(item.recoverable ? '已恢复对象和仍有效的关联关系' : '已允许后续重新识别');
-        } catch (error) { showToast('撤销失败：' + error); button.disabled = false; }
+          showToast(item.recoverable ? uiText('已恢复对象和仍有效的关联关系') : uiText('已允许后续重新识别'));
+        } catch (error) { showToast(uiText('撤销失败：') + error); button.disabled = false; }
       };
       row.append(label, button); el.append(row);
     }
-  } catch (error) { el.textContent = '排除记录读取失败：' + error; }
+  } catch (error) { el.textContent = uiText('排除记录读取失败：') + error; }
 }
 
 async function loadOntologyEdges() {
@@ -1835,7 +1840,7 @@ async function loadOntologyEdges() {
       details.className = 'info-row';
       details.style.cssText = 'display:block;overflow-wrap:anywhere';
       const summary = document.createElement('summary');
-      summary.textContent = `${edge.source_label} · ${edge.relation === 'mentions' ? '在文件中提到' : edge.relation} · ${edge.target_label}`;
+      summary.textContent = `${edge.source_label} · ${edge.relation === 'mentions' ? uiText('在文件中提到') : edge.relation} · ${edge.target_label}`;
       const evidence = document.createElement('div');
       evidence.style.cssText = 'font-size:11px;margin:6px 0;white-space:pre-wrap';
       const review = document.createElement('button');
@@ -1844,7 +1849,7 @@ async function loadOntologyEdges() {
       review.hidden = true;
       let confirmed = edge.confirmed === true;
       const updateReviewLabel = () => {
-        review.textContent = confirmed ? '撤销确认（已确认）' : '确认文件中提到了这项资料';
+        review.textContent = confirmed ? uiText('撤销确认（已确认）') : uiText('确认文件中提到了这项资料');
       };
       updateReviewLabel();
       review.onclick = async () => {
@@ -1856,7 +1861,7 @@ async function loadOntologyEdges() {
           confirmed = !confirmed;
           updateReviewLabel();
         } catch (error) {
-          if (refreshSeq === ontologySpaceRefreshSeq) showToast('关系审核未保存：' + error);
+          if (refreshSeq === ontologySpaceRefreshSeq) showToast(uiText('关系审核未保存：') + error);
         } finally {
           review.disabled = false;
         }
@@ -1865,17 +1870,17 @@ async function loadOntologyEdges() {
       details.ontoggle = async () => {
         if (!details.open || refreshSeq !== ontologySpaceRefreshSeq) return;
         review.hidden = true;
-        if (edge.relation !== 'mentions') { evidence.textContent = '这条关系没有绑定原文。'; return; }
-        evidence.textContent = '正在读取这条关系的原文…';
+        if (edge.relation !== 'mentions') { evidence.textContent = uiText('这条关系没有绑定原文。'); return; }
+        evidence.textContent = uiText('正在读取这条关系的原文…');
         try {
           const source = await invoke('cmd_get_ontology_relation_evidence', { edgeId: edge.id });
           if (refreshSeq !== ontologySpaceRefreshSeq) return;
           evidence.textContent = source
             ? `${source.path}\n${source.excerpt}\n整理时间：${source.indexed_at}`
-            : '没有可读取的原文；资料可能已撤销，或不属于当前空间。';
+            : uiText('没有可读取的原文；资料可能已撤销，或不属于当前空间。');
           review.hidden = !source;
         } catch (error) {
-          if (refreshSeq === ontologySpaceRefreshSeq) evidence.textContent = '关系来源读取失败：' + error;
+          if (refreshSeq === ontologySpaceRefreshSeq) evidence.textContent = uiText('关系来源读取失败：') + error;
         }
       };
       el.append(details);
@@ -1886,28 +1891,28 @@ async function loadOntologyEdges() {
   }
 }
 function nodeKindLabel(k) {
-  return {person:'人物',org:'组织',project:'项目',event:'事件',promise:'承诺',money:'金额',document:'文档',spreadsheet:'表格',image:'图片',video:'视频',folder:'目录',file:'文件',conversation:'会话'}[k] || k;
+  return {person:uiText('人物'),org:uiText('组织'),project:uiText('项目'),event:uiText('事件'),promise:uiText('承诺'),money:uiText('金额'),document:uiText('文档'),spreadsheet:uiText('表格'),image:uiText('图片'),video:uiText('视频'),folder:uiText('目录'),file:uiText('文件'),conversation:uiText('会话')}[k] || k;
 }
 
 async function exportOntology() {
-  const path = prompt('导出到哪个文件？', '~/Desktop/copernicus-brain.json');
+  const path = prompt(uiText('导出到哪个文件？'), '~/Desktop/copernicus-brain.json');
   if (!path) return;
   try {
     const r = await invoke('cmd_export_ontology', { path });
     showToast(r);
-  } catch(e) { showToast('导出失败: ' + e); }
+  } catch(e) { showToast(uiText('导出失败: ') + e); }
 }
 
 async function importOntology() {
-  const path = prompt('输入 Copernicus 本体 JSON 路径：', '~/Desktop/copernicus-brain.json');
+  const path = prompt(uiText('输入 Copernicus 本体 JSON 路径：'), '~/Desktop/copernicus-brain.json');
   if (!path) return;
-  if (!confirm('导入会按 ID 更新同一节点和关系，不会删除当前本体。是否继续？')) return;
+  if (!confirm(uiText('导入会按 ID 更新同一节点和关系，不会删除当前本体。是否继续？'))) return;
   try {
     const result = await invoke('cmd_import_ontology', { path });
     showToast(result);
     await Promise.all([loadOntologyStats(), filterOntology(ontologyFilter), loadOntologyEdges()]);
   } catch (error) {
-    showToast('导入失败：' + error);
+    showToast(uiText('导入失败：') + error);
   }
 }
 
@@ -1928,7 +1933,7 @@ function appendMessage(containerId, role, content, timestamp) {
   const container = document.getElementById(containerId);
   const div = document.createElement('div');
   div.className = 'msg msg-' + role;
-  div.innerHTML = `<div class="msg-bubble">${esc(content)}</div><div class="msg-ts">${sent.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}</div>`;
+  div.innerHTML = `<div class="msg-bubble">${esc(content)}</div><div class="msg-ts">${sent.toLocaleTimeString(document.documentElement?.lang || 'zh-CN',{hour:'2-digit',minute:'2-digit'})}</div>`;
   container.appendChild(div);
   container.scrollTop = container.scrollHeight;
 }
@@ -1961,7 +1966,7 @@ async function sendChat(inputId, containerId, retryMessage = null) {
     bubble.textContent = String(e);
     const retry = document.createElement('button');
     retry.type = 'button';
-    retry.textContent = '重试';
+    retry.textContent = uiText('重试');
     retry.addEventListener('click', () => {
       thinkingDiv.remove();
       sendChat(inputId, containerId, msg);
@@ -1977,10 +1982,10 @@ document.getElementById('chat-input').addEventListener('keydown', e => {
   if (!e.isComposing && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat('chat-input', 'chat-messages'); }
 });
 document.getElementById('chat-clear').addEventListener('click', async () => {
-  if (!confirm('清空当前空间的对话历史？')) return;
+  if (!confirm(uiText('清空当前空间的对话历史？'))) return;
   await invoke('cmd_clear_chat');
   await loadMessages();
-  showToast('对话已清空');
+  showToast(uiText('对话已清空'));
 });
 document.getElementById('fs-chat-send').addEventListener('click', () => sendChat('fs-chat-input', 'fs-chat-messages'));
 document.getElementById('fs-chat-input').addEventListener('keydown', e => {
@@ -1988,29 +1993,6 @@ document.getElementById('fs-chat-input').addEventListener('keydown', e => {
 });
 
 // ── Settings: save keys ────────────────────────────────────────
-async function saveKeys() {
-  const keys = [
-    { name: 'deepseek', api_key: document.getElementById('key-deepseek').value.trim() },
-    { name: 'claude',   api_key: document.getElementById('key-claude').value.trim() },
-    { name: 'openai',   api_key: document.getElementById('key-openai').value.trim() },
-  ];
-  try {
-    await invoke('cmd_set_provider_keys', { keys: keys.filter(k => k.api_key) });
-    keys.forEach(k => { document.getElementById('key-' + k.name).value = ''; });
-    await loadProviderKeys();
-    showToast('已保存填写的密钥；留空项保持不变');
-  } catch(e) { showToast('保存失败：' + e); }
-}
-async function deleteProviderKey(name) {
-  if (!confirm('确定删除 ' + name + ' 的已保存密钥？')) return;
-  try {
-    await invoke('cmd_delete_provider_key', { name });
-    const el = document.getElementById('key-' + name);
-    el.value = ''; el.placeholder = '未配置';
-    showToast('已删除 ' + name + ' 密钥');
-  } catch(e) { showToast('删除失败：' + e); }
-}
-
 // ── Toast ──────────────────────────────────────────────────────
 let toastTimer;
 function showToast(msg) {
@@ -2021,6 +2003,7 @@ function showToast(msg) {
 }
 
 </script>
+<script src="cloud.js"></script>
 <script src="today.js"></script>
 <script>boot();</script>
 </body>

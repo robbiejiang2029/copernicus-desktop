@@ -15,6 +15,7 @@ const deleted = [];
 const notices = [];
 
 const context = vm.createContext({
+  uiText: key => key,
   ontologySpaceRefreshSeq: 0,
   document: {
     getElementById(id) {

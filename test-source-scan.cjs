@@ -21,6 +21,7 @@ const scans = [];
 const root = '/registered/checkpoint';
 const complete = '/registered/complete';
 const context = vm.createContext({
+  uiText: key => key,
   setInterval(callback, delay) {
     assert.equal(delay, 300000);
     context.tick = callback;
