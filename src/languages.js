@@ -1,4 +1,8 @@
 const translations = {
+  "保存为可编辑文稿": ["儲存為可編輯文稿","Save as editable draft","編集可能な原稿として保存","편집 가능한 초안으로 저장","Als bearbeitbaren Entwurf speichern","Enregistrer comme brouillon modifiable","Guardar como borrador editable"],
+  "Copernicus 文稿": ["Copernicus 文稿","Copernicus draft","Copernicus 原稿","Copernicus 초안","Copernicus-Entwurf","Brouillon Copernicus","Borrador de Copernicus"],
+  "文稿已保存到：": ["文稿已儲存至：","Draft saved to: ","原稿の保存先：","초안 저장 위치: ","Entwurf gespeichert unter: ","Brouillon enregistré dans : ","Borrador guardado en: "],
+  "文稿保存失败：": ["文稿儲存失敗：","Could not save draft: ","原稿を保存できません：","초안을 저장하지 못했습니다: ","Entwurf konnte nicht gespeichert werden: ","Impossible d’enregistrer le brouillon : ","No se pudo guardar el borrador: "],
   "生活": ["生活","Life","生活","일상","Privat","Vie privée","Personal"],
   "日常工作": ["日常工作","Work","仕事","업무","Arbeit","Travail","Trabajo"],
   "代码开发": ["代碼開發","Coding","開発","개발","Code","Code","Código"],

@@ -116,6 +116,7 @@ pub fn run() {
             daemon::cmd_chat,
             daemon::cmd_clear_chat,
             daemon::cmd_get_messages,
+            daemon::cmd_export_writing_draft,
             daemon::cmd_list_legacy_messages,
             daemon::cmd_index_directory,
             daemon::cmd_pause_index,

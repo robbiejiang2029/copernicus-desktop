@@ -1530,6 +1530,115 @@ pub async fn cmd_get_messages(app: AppHandle) -> Result<Vec<MessageItem>, String
     Ok(items)
 }
 
+fn writing_draft_file_name(title: &str) -> String {
+    let clean = title
+        .chars()
+        .filter(|character| {
+            !matches!(
+                character,
+                '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
+            )
+        })
+        .take(36)
+        .collect::<String>()
+        .trim()
+        .trim_end_matches('.')
+        .to_string();
+    let clean = if clean.is_empty() {
+        "Copernicus 文稿".to_string()
+    } else {
+        clean
+    };
+    format!("{clean}.md")
+}
+
+fn write_new_writing_draft(
+    path: &std::path::Path,
+    title: &str,
+    content: &str,
+) -> Result<(), String> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                "文件已存在，请换一个名称保存。原文件未改动。".to_string()
+            } else {
+                format!("无法创建文稿：{error}")
+            }
+        })?;
+    if let Err(error) = writeln!(file, "# {}\n\n{}", title.trim(), content.trim()) {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(format!("无法写入文稿：{error}"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod writing_draft_tests {
+    use super::{write_new_writing_draft, writing_draft_file_name};
+
+    #[test]
+    fn draft_filename_removes_windows_reserved_characters() {
+        assert_eq!(writing_draft_file_name("发布稿:第一版?"), "发布稿第一版.md");
+        assert_eq!(writing_draft_file_name("<>:\"/\\|?*"), "Copernicus 文稿.md");
+    }
+
+    #[test]
+    fn draft_export_creates_utf8_markdown_without_overwriting() {
+        let directory =
+            std::env::temp_dir().join(format!("copernicus-draft-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("draft.md");
+        write_new_writing_draft(&path, "发布稿", "第一段\n\n第二段").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "# 发布稿\n\n第一段\n\n第二段\n"
+        );
+        assert!(write_new_writing_draft(&path, "新标题", "新内容")
+            .unwrap_err()
+            .contains("原文件未改动"));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("第一段"));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+}
+
+#[tauri::command]
+pub fn cmd_export_writing_draft(
+    app: AppHandle,
+    title: String,
+    content: String,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    if content.trim().is_empty() {
+        return Err("没有可保存的文稿内容".into());
+    }
+    if content.len() > 1_000_000 {
+        return Err("文稿超过 1 MB，请分段保存".into());
+    }
+    let title = if title.trim().is_empty() {
+        "Copernicus 文稿".to_string()
+    } else {
+        title.trim().chars().take(120).collect()
+    };
+    let Some(path) = app
+        .dialog()
+        .file()
+        .set_title("保存可编辑文稿")
+        .set_file_name(writing_draft_file_name(&title))
+        .add_filter("Markdown 文稿", &["md"])
+        .blocking_save_file()
+        .and_then(|path| path.into_path().ok())
+    else {
+        return Ok(None);
+    };
+    write_new_writing_draft(&path, &title, &content)?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
 #[derive(Serialize)]
 pub struct AppState {
     pub mode: String,

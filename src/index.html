@@ -197,6 +197,9 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
   border-bottom-left-radius: 5px; box-shadow: var(--shadow-1);
 }
 .msg-ts { font-size: 10px; color: var(--faint); margin-top: 4px; padding: 0 4px; }
+.msg-actions { display:flex; gap:6px; margin-top:5px; padding:0 4px; }
+.msg-actions button { border:0; background:transparent; color:var(--accent); padding:2px 0; font-size:11px; cursor:pointer; }
+.msg-actions button:disabled { color:var(--faint); cursor:default; }
 #chat-input-row {
   display: flex; gap: 8px; padding: 14px 16px;
   border-top: 1px solid var(--border); background: var(--surface);
@@ -324,17 +327,17 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
 .report-date { font-size: 11px; color: var(--muted); font-weight: 600; }
 .report-summary { font-size: 13px; font-weight: 500; margin-top: 3px; line-height: 1.5; }
 </style>
-<link rel="stylesheet" href="today.css">
-<link rel="stylesheet" href="appearance.css">
-<script src="languages.js"></script>
-<script src="preferences.js"></script>
+<link rel="stylesheet" href="today.css?v=0.3.5">
+<link rel="stylesheet" href="appearance.css?v=0.3.5">
+<script src="languages.js?v=0.3.5"></script>
+<script src="preferences.js?v=0.3.5"></script>
 </head>
 <body>
 <div id="app">
   <!-- TOP BAR -->
   <div id="topbar">
     <span class="logo">COPERNICUS</span>
-    <select id="work-mode" aria-label="助手模式" title="选择助手模式" onchange="setWorkMode(this.value)">
+    <select id="work-mode" aria-label="助手模式" title="选择助手模式" onchange="changeDraftSpace(this.value); setWorkMode(this.value)">
       <option value="life">生活</option><option value="work">日常工作</option><option value="coding">代码开发</option><option value="video">视频制作</option>
     </select>
     <div class="mode-pill">
@@ -793,6 +796,7 @@ async function boot() {
 async function setWorkMode(mode) {
   try {
     await invoke('cmd_set_work_mode', { mode });
+    changeDraftSpace(mode);
     showToast(uiText('已切换为 ') + modeLabel(mode));
   } catch (e) {
     const state = await invoke('cmd_get_state');
@@ -1934,8 +1938,34 @@ function appendMessage(containerId, role, content, timestamp) {
   const div = document.createElement('div');
   div.className = 'msg msg-' + role;
   div.innerHTML = `<div class="msg-bubble">${esc(content)}</div><div class="msg-ts">${sent.toLocaleTimeString(document.documentElement?.lang || 'zh-CN',{hour:'2-digit',minute:'2-digit'})}</div>`;
+  if (role === 'assistant' && content) addWritingDraftAction(div, content);
   container.appendChild(div);
   container.scrollTop = container.scrollHeight;
+}
+function addWritingDraftAction(message, content) {
+  if (message.querySelector('.msg-actions')) return;
+  const actions = document.createElement('div');
+  actions.className = 'msg-actions';
+  const save = document.createElement('button');
+  save.type = 'button';
+  save.textContent = uiText('保存为可编辑文稿');
+  save.addEventListener('click', async () => {
+    const previous = [...message.parentElement.querySelectorAll('.msg-user .msg-bubble')].pop();
+    save.disabled = true;
+    try {
+      const path = await invoke('cmd_export_writing_draft', {
+        title: previous?.innerText?.trim() || uiText('Copernicus 文稿'),
+        content
+      });
+      if (path) showToast(uiText('文稿已保存到：') + path);
+    } catch (error) {
+      showToast(uiText('文稿保存失败：') + error);
+    } finally {
+      save.disabled = false;
+    }
+  });
+  actions.append(save);
+  message.append(actions);
 }
 function esc(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;').replace(/\n/g,'<br>'); }
 function escAttr(s) { return esc(s).replace(/`/g, '&#96;').replace(/\r/g, '&#13;'); }
@@ -1960,6 +1990,7 @@ async function sendChat(inputId, containerId, retryMessage = null) {
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
     thinkingDiv.querySelector('.msg-bubble').innerHTML = esc(reply);
     thinkingDiv.querySelector('.msg-bubble').style.color = '';
+    addWritingDraftAction(thinkingDiv, reply);
   } catch(e) {
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
     const bubble = thinkingDiv.querySelector('.msg-bubble');
@@ -2003,8 +2034,8 @@ function showToast(msg) {
 }
 
 </script>
-<script src="cloud.js"></script>
-<script src="today.js"></script>
+<script src="cloud.js?v=0.3.5"></script>
+<script src="today.js?v=0.3.5"></script>
 <script>boot();</script>
 </body>
 </html>
