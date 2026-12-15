@@ -751,9 +751,108 @@ pub async fn cmd_list_secretary_draft_reviews(
     Ok(reviews)
 }
 
+#[derive(Serialize, Debug, PartialEq)]
+pub struct ConnectorInsight {
+    pub kind: String,
+    pub title: String,
+    pub detail: String,
+    pub source_path: String,
+    pub warning: Option<String>,
+}
+
+fn connector_field(content: &str, name: &str) -> String {
+    content
+        .lines()
+        .find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            (key.split(';').next()?.eq_ignore_ascii_case(name)).then(|| value.trim().to_string())
+        })
+        .unwrap_or_default()
+}
+
+fn connector_insights(db: &Connection, space: &str) -> Result<Vec<ConnectorInsight>, String> {
+    let mut stmt = db
+        .prepare(
+            "SELECT d.path,d.content FROM indexed_documents d
+             JOIN ontology_nodes n ON json_extract(n.props,'$.path')=d.path
+             WHERE n.space=?1 AND (lower(d.path) LIKE '%.ics' OR lower(d.path) LIKE '%.eml')
+             ORDER BY d.indexed_at DESC LIMIT 100",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = stmt
+        .query_map([space], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(|error| error.to_string())?;
+    let mut insights = Vec::new();
+    let mut event_times = std::collections::HashMap::<String, String>::new();
+    for row in rows {
+        let (path, content) = row.map_err(|error| error.to_string())?;
+        if path.to_ascii_lowercase().ends_with(".ics") {
+            let title = connector_field(&content, "SUMMARY");
+            let start = connector_field(&content, "DTSTART");
+            let end = connector_field(&content, "DTEND");
+            let location = connector_field(&content, "LOCATION");
+            let conflict = event_times
+                .insert(start.clone(), title.clone())
+                .map(|previous| format!("与“{previous}”开始时间相同，请核对冲突"));
+            insights.push(ConnectorInsight {
+                kind: "calendar".into(),
+                title: if title.is_empty() {
+                    "未命名日程".into()
+                } else {
+                    title
+                },
+                detail: [start, end, location]
+                    .into_iter()
+                    .filter(|value| !value.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+                source_path: path,
+                warning: conflict,
+            });
+        } else {
+            let subject = connector_field(&content, "Subject");
+            let sender = connector_field(&content, "From");
+            let date = connector_field(&content, "Date");
+            let body = content
+                .split_once("\n\n")
+                .map(|(_, body)| body)
+                .unwrap_or(&content);
+            let warning = ["请", "需要", "截止", "before", "due"]
+                .iter()
+                .any(|marker| body.to_lowercase().contains(&marker.to_lowercase()))
+                .then(|| "邮件正文可能包含待办或截止要求，请核对原文".into());
+            insights.push(ConnectorInsight {
+                kind: "email".into(),
+                title: if subject.is_empty() {
+                    "无主题邮件".into()
+                } else {
+                    subject
+                },
+                detail: [sender, date]
+                    .into_iter()
+                    .filter(|value| !value.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+                source_path: path,
+                warning,
+            });
+        }
+    }
+    Ok(insights)
+}
+
+#[tauri::command]
+pub async fn cmd_connector_insights(app: AppHandle) -> Result<Vec<ConnectorInsight>, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    connector_insights(&db, &crate::brain::selected_ontology_space(&db))
+}
+
 #[cfg(test)]
 mod secretary_tests {
-    use super::{init_schema, review_secretary_draft};
+    use super::{connector_insights, init_schema, review_secretary_draft};
     use rusqlite::{params, Connection};
 
     #[test]
@@ -790,6 +889,45 @@ mod secretary_tests {
             .unwrap();
         assert_eq!(count, 1);
         assert!(review_secretary_draft(&db, "missing", "ready").is_err());
+    }
+
+    #[test]
+    fn connector_insights_keep_sources_and_find_calendar_conflicts_and_email_actions() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        db.execute_batch("CREATE TABLE indexed_documents(path TEXT PRIMARY KEY,content TEXT,indexed_at TEXT); CREATE TABLE ontology_nodes(id TEXT PRIMARY KEY,kind TEXT,label TEXT,props TEXT,space TEXT DEFAULT 'work');").ok();
+        for (id, path, content) in [
+            (
+                "a",
+                "C:/data/one.ics",
+                "SUMMARY:客户复盘\nDTSTART:20261216T100000\nDTEND:20261216T110000",
+            ),
+            (
+                "b",
+                "C:/data/two.ics",
+                "SUMMARY:团队周会\nDTSTART:20261216T100000\nDTEND:20261216T103000",
+            ),
+            (
+                "c",
+                "C:/data/mail.eml",
+                "From: client@example.com\nSubject: 确认交付\nDate: Tue\n\n请在周五前提交",
+            ),
+        ] {
+            db.execute(
+                "INSERT INTO indexed_documents VALUES(?1,?2,'now')",
+                rusqlite::params![path, content],
+            )
+            .unwrap();
+            db.execute("INSERT INTO ontology_nodes(id,kind,label,props,ts,space) VALUES(?1,'file',?2,json_object('path',?2),'now','work')", rusqlite::params![id,path]).unwrap();
+        }
+        let insights = connector_insights(&db, "work").unwrap();
+        assert_eq!(insights.len(), 3);
+        assert!(insights
+            .iter()
+            .any(|item| item.kind == "calendar" && item.warning.is_some()));
+        assert!(insights.iter().any(|item| item.kind == "email"
+            && item.warning.is_some()
+            && item.source_path.ends_with("mail.eml")));
     }
 }
 
@@ -3487,6 +3625,8 @@ where
                 .as_deref()
             {
                 Some("pdf") | Some("docx") | Some("doc") | Some("txt") | Some("md") => "document",
+                Some("ics") => "event",
+                Some("eml") => "conversation",
                 Some("xlsx") | Some("xls") | Some("csv") => "spreadsheet",
                 Some("png") | Some("jpg") | Some("jpeg") | Some("gif") | Some("webp") => "image",
                 Some("mp4") | Some("mov") | Some("avi") => "video",
@@ -3580,7 +3720,7 @@ fn is_indexable_document(path: &std::path::Path) -> bool {
             .and_then(|extension| extension.to_str())
             .map(str::to_ascii_lowercase)
             .as_deref(),
-        Some("txt" | "md" | "csv" | "docx" | "pdf")
+        Some("txt" | "md" | "csv" | "docx" | "pdf" | "ics" | "eml")
     )
 }
 

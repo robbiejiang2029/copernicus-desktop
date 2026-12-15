@@ -113,6 +113,7 @@ pub fn run() {
             daemon::cmd_list_secretary_drafts,
             daemon::cmd_review_secretary_draft,
             daemon::cmd_list_secretary_draft_reviews,
+            daemon::cmd_connector_insights,
             daemon::cmd_get_morning_report,
             daemon::cmd_chat,
             daemon::cmd_stop_current_chat,

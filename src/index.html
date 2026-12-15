@@ -412,6 +412,8 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         <div class="section-title">延后更新 <span id="deferred-count"></span></div>
         <button class="btn" onclick="ackDeferredUpdates()">全部标记已读</button>
         <div id="deferred-updates"></div>
+        <div class="section-title">连接器成果</div>
+        <div id="connector-insights" aria-live="polite"></div>
         <div class="section-title">邮件与日程草稿</div>
         <select id="secretary-kind" aria-label="草稿类型"><option value="email">邮件草稿</option><option value="schedule">日程建议</option></select>
         <textarea id="secretary-request" maxlength="4000" placeholder="写下收件人和邮件要点，或日程安排需求" style="width:100%;min-height:64px;box-sizing:border-box;margin-top:6px"></textarea>
@@ -934,6 +936,7 @@ async function loadAll() {
     loadOntologySpaceGrants(),
     loadOntologyRejections(),
     loadSecretaryDrafts(),
+    loadConnectorInsights(),
     loadDeferredUpdates(),
     loadIndexedRoots(),
     loadIndexStatus(),
@@ -958,6 +961,40 @@ async function loadDeferredUpdates() {
 async function ackDeferredUpdates() {
   await invoke('cmd_ack_deferred_updates');
   await loadDeferredUpdates();
+}
+
+async function loadConnectorInsights() {
+  const target = document.getElementById('connector-insights');
+  if (!target) return;
+  target.replaceChildren();
+  try {
+    const insights = await invoke('cmd_connector_insights');
+    if (!insights.length) {
+      target.textContent = uiText('连接包含 .ics 日历或 .eml 邮件的文件夹后，这里会显示分析成果。');
+      return;
+    }
+    for (const insight of insights.slice(0, 8)) {
+      const item = document.createElement('article');
+      item.className = 'task-item';
+      const title = document.createElement('strong');
+      title.textContent = `${insight.kind === 'calendar' ? '日历' : '邮件'} · ${insight.title}`;
+      const detail = document.createElement('div');
+      detail.textContent = insight.detail;
+      const source = document.createElement('small');
+      source.textContent = uiText('来源：') + insight.source_path;
+      item.append(title, detail);
+      if (insight.warning) {
+        const warning = document.createElement('div');
+        warning.style.color = 'var(--warning)';
+        warning.textContent = insight.warning;
+        item.append(warning);
+      }
+      item.append(source);
+      target.append(item);
+    }
+  } catch (error) {
+    target.textContent = uiText('连接器成果读取失败：') + error;
+  }
 }
 
 async function createSecretaryDraft() {

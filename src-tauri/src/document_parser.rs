@@ -18,7 +18,7 @@ pub fn extract_text(path: &Path) -> Result<Option<String>, String> {
         .unwrap_or("")
         .to_ascii_lowercase();
     let text = match extension.as_str() {
-        "txt" | "md" | "csv" => {
+        "txt" | "md" | "csv" | "ics" | "eml" => {
             let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
             String::from_utf8_lossy(&bytes).into_owned()
         }
@@ -99,6 +99,32 @@ mod tests {
         assert!(text.contains("Alpha project"));
         assert!(text.contains("Second line"));
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn reads_calendar_and_email_connector_files() {
+        for (extension, content, expected) in [
+            (
+                "ics",
+                "BEGIN:VEVENT\nSUMMARY:客户复盘\nDTSTART:20261216T020000Z\nEND:VEVENT",
+                "客户复盘",
+            ),
+            (
+                "eml",
+                "From: client@example.com\nSubject: 确认交付时间\n\n请在周五前提交。",
+                "周五前提交",
+            ),
+        ] {
+            let path = std::env::temp_dir().join(format!(
+                "copernicus-connector-{}.{}",
+                uuid::Uuid::new_v4(),
+                extension
+            ));
+            std::fs::write(&path, content).unwrap();
+            let text = extract_text(&path).unwrap().unwrap();
+            assert!(text.contains(expected));
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     #[test]
