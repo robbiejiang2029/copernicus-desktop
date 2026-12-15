@@ -46,12 +46,26 @@ test('Today isolates pending requests and restores only same-space drafts', asyn
   assert.equal(input.value, '工作草稿');
   input.focus = () => {};
   input.scrollIntoView = () => {};
-  context.renderProgress([{id:'p', label:'灯塔', result:'第三版', next_step:'核对日期', saved_at:'2026-12-14T10:00:00Z'}]);
+  context.renderProgress([{id:'p', label:'灯塔', result:'第三版', next_step:'核对日期', updated_files:2, saved_at:'2026-12-14T10:00:00Z'}]);
   const card = getElementById('progress-list').children[0];
+  assert.equal(card.children[0].textContent, '灯塔');
+  assert.equal(card.children[1].textContent, '第三版');
+  assert.equal(card.children[2].textContent, '下一步 · 核对日期');
+  assert.equal(card.children[3].children[2].textContent, '2 份资料重新索引');
   const resume = card.children[3].children[0];
   resume.onclick();
   resume.onclick();
   assert.equal(input.value, '工作草稿\n继续「灯塔」\n已完成：第三版\n下一步：核对日期');
   context.changeDraftSpace('life');
   assert.equal(getElementById('progress-list').children.length, 0);
+});
+
+test('Today project progress uses the persisted backend contract', () => {
+  const today = fs.readFileSync(__dirname + '/src/today.js', 'utf8');
+  const commands = fs.readFileSync(__dirname + '/src-tauri/src/lib.rs', 'utf8');
+  assert.match(today, /invoke\('cmd_project_progress'\)/);
+  assert.match(today, /invoke\('cmd_save_project_progress', \{update\}\)/);
+  assert.match(today, /item\.updated_files/);
+  assert.match(commands, /brain::cmd_project_progress/);
+  assert.match(commands, /brain::cmd_save_project_progress/);
 });
