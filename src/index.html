@@ -628,6 +628,24 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       </div>
 
       <div class="settings-section">
+        <h2>连接器</h2>
+        <p>连接你导出的标准日历或邮件文件夹。数据只在本机整理，成果会进入助手与个人本体。</p>
+        <form id="connector-editor">
+          <input type="hidden" id="connector-id">
+          <label>连接器名称<input id="connector-name" maxlength="80" required placeholder="例如：工作日历"></label>
+          <label>数据类型<select id="connector-kind"><option value="calendar_ics">日历 · ICS</option><option value="email_eml">邮箱 · EML</option></select></label>
+          <label>所属空间<select id="connector-space"><option value="work">工作</option><option value="life">生活</option></select></label>
+          <label>数据文件夹
+            <div class="row"><input id="connector-path" required placeholder="选择包含 .ics 或 .eml 的文件夹"><button type="button" class="btn" onclick="chooseConnectorDirectory()">选择…</button></div>
+          </label>
+          <label><input type="checkbox" id="connector-enabled" checked style="width:auto"> 启用此连接器</label>
+          <div class="row"><button class="btn btn-primary" type="submit">保存配置</button><button class="btn" type="button" onclick="clearConnectorEditor()">新建</button></div>
+          <output id="connector-config-result" aria-live="polite"></output>
+        </form>
+        <div id="connector-configs" style="margin-top:12px"></div>
+      </div>
+
+      <div class="settings-section">
         <details id="legacy-chat-archive" ontoggle="toggleLegacyChatArchive(this.open)">
           <summary>旧对话归档（只读）</summary>
           <p>升级前未标记空间的对话只在这里查看，不参与模型问答。</p>
@@ -937,6 +955,7 @@ async function loadAll() {
     loadOntologyRejections(),
     loadSecretaryDrafts(),
     loadConnectorInsights(),
+    loadConnectorConfigs(),
     loadDeferredUpdates(),
     loadIndexedRoots(),
     loadIndexStatus(),
@@ -996,6 +1015,84 @@ async function loadConnectorInsights() {
     target.textContent = uiText('连接器成果读取失败：') + error;
   }
 }
+
+function connectorKindLabel(kind) {
+  return kind === 'calendar_ics' ? uiText('日历 · ICS') : uiText('邮箱 · EML');
+}
+async function chooseConnectorDirectory() {
+  try {
+    const selected = await invoke('cmd_pick_index_directory');
+    if (selected) document.getElementById('connector-path').value = selected;
+  } catch (error) { showToast(uiText('无法打开文件夹选择器：') + error); }
+}
+function clearConnectorEditor() {
+  document.getElementById('connector-id').value = '';
+  document.getElementById('connector-name').value = '';
+  document.getElementById('connector-kind').value = 'calendar_ics';
+  document.getElementById('connector-space').value = document.getElementById('work-mode').value === 'life' ? 'life' : 'work';
+  document.getElementById('connector-path').value = '';
+  document.getElementById('connector-enabled').checked = true;
+  document.getElementById('connector-config-result').textContent = '';
+}
+function editConnectorConfig(config) {
+  document.getElementById('connector-id').value = config.id;
+  document.getElementById('connector-name').value = config.name;
+  document.getElementById('connector-kind').value = config.kind;
+  document.getElementById('connector-space').value = config.space;
+  document.getElementById('connector-path').value = config.path;
+  document.getElementById('connector-enabled').checked = config.enabled;
+  document.getElementById('connector-editor').scrollIntoView({block:'center'});
+}
+async function loadConnectorConfigs() {
+  const target = document.getElementById('connector-configs');
+  if (!target) return;
+  try {
+    const configs = await invoke('cmd_list_connector_configs');
+    target.replaceChildren();
+    if (!configs.length) { target.textContent = uiText('尚未配置连接器'); return; }
+    for (const config of configs) {
+      const card = document.createElement('article'); card.className = 'task-item';
+      const title = document.createElement('strong'); title.textContent = config.name;
+      const status = document.createElement('div');
+      status.textContent = `${connectorKindLabel(config.kind)} · ${config.space === 'life' ? uiText('生活') : uiText('工作')} · ${config.enabled ? uiText('已启用') : uiText('已停用')} · ${config.item_count} 项 · ${config.status}`;
+      const path = document.createElement('small'); path.textContent = config.path;
+      const actions = document.createElement('div'); actions.className = 'row';
+      const button = (label, action) => { const el=document.createElement('button'); el.className='btn'; el.textContent=label; el.onclick=action; actions.append(el); };
+      button(uiText('编辑'), () => editConnectorConfig(config));
+      button(uiText('测试'), async () => { await invoke('cmd_test_connector_config',{id:config.id}); await loadConnectorConfigs(); });
+      button(uiText('同步'), async () => {
+        if (!config.enabled) return showToast(uiText('请先启用此连接器'));
+        await indexDirectory(config.path);
+        await invoke('cmd_mark_connector_synced',{id:config.id});
+        await Promise.all([loadConnectorConfigs(),loadConnectorInsights()]);
+      });
+      button(uiText('删除'), async () => {
+        if (!confirm(uiText('删除此连接器配置？已索引资料可在“我的资料”中单独撤权。'))) return;
+        await invoke('cmd_delete_connector_config',{id:config.id}); await loadConnectorConfigs();
+      });
+      card.append(title,status,path,actions); target.append(card);
+    }
+  } catch (error) { target.textContent = uiText('连接器配置读取失败：') + error; }
+}
+document.getElementById('connector-editor').onsubmit = async event => {
+  event.preventDefault();
+  const result = document.getElementById('connector-config-result');
+  const config = {
+    id:document.getElementById('connector-id').value,
+    name:document.getElementById('connector-name').value,
+    kind:document.getElementById('connector-kind').value,
+    path:document.getElementById('connector-path').value,
+    space:document.getElementById('connector-space').value,
+    enabled:document.getElementById('connector-enabled').checked,
+    status:'not_tested',item_count:0,last_tested_at:null,last_synced_at:null
+  };
+  try {
+    const saved = await invoke('cmd_save_connector_config',{config});
+    result.textContent = uiText('连接器配置已保存');
+    document.getElementById('connector-id').value = saved.id;
+    await loadConnectorConfigs();
+  } catch (error) { result.textContent = String(error); }
+};
 
 async function createSecretaryDraft() {
   const button = document.getElementById('secretary-create');

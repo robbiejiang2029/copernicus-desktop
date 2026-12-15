@@ -435,6 +435,19 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             workspace TEXT NOT NULL,
             enabled INTEGER NOT NULL DEFAULT 1,
             created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS connector_configs (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('calendar_ics','email_eml')),
+            path TEXT NOT NULL,
+            space TEXT NOT NULL CHECK(space IN ('work','life')),
+            enabled INTEGER NOT NULL DEFAULT 1,
+            status TEXT NOT NULL DEFAULT 'not_tested',
+            item_count INTEGER NOT NULL DEFAULT 0,
+            last_tested_at TEXT,
+            last_synced_at TEXT,
+            created_at TEXT NOT NULL
         );",
     )?;
     // Forward-only migrations for databases created by earlier builds.
@@ -850,9 +863,186 @@ pub async fn cmd_connector_insights(app: AppHandle) -> Result<Vec<ConnectorInsig
     connector_insights(&db, &crate::brain::selected_ontology_space(&db))
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct ConnectorConfig {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub path: String,
+    pub space: String,
+    pub enabled: bool,
+    pub status: String,
+    pub item_count: i64,
+    pub last_tested_at: Option<String>,
+    pub last_synced_at: Option<String>,
+}
+
+fn connector_extension(kind: &str) -> Result<&'static str, String> {
+    match kind {
+        "calendar_ics" => Ok("ics"),
+        "email_eml" => Ok("eml"),
+        _ => Err("只支持标准日历或邮件连接器".into()),
+    }
+}
+
+fn count_connector_items(path: &std::path::Path, extension: &str) -> Result<i64, String> {
+    if !path.exists() || !path.is_dir() {
+        return Err("连接器文件夹不存在".into());
+    }
+    let mut count = 0i64;
+    let mut pending = vec![path.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(&directory).map_err(|error| error.to_string())? {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let file_type = entry.file_type().map_err(|error| error.to_string())?;
+            if file_type.is_symlink() {
+                continue;
+            }
+            if file_type.is_dir() {
+                pending.push(entry.path());
+            } else if entry
+                .path()
+                .extension()
+                .and_then(|value| value.to_str())
+                .is_some_and(|value| value.eq_ignore_ascii_case(extension))
+            {
+                count += 1;
+            }
+            if count >= 25_000 {
+                return Ok(count);
+            }
+        }
+    }
+    Ok(count)
+}
+
+fn list_connector_configs(db: &Connection) -> Result<Vec<ConnectorConfig>, String> {
+    let mut stmt = db.prepare("SELECT id,name,kind,path,space,enabled,status,item_count,last_tested_at,last_synced_at FROM connector_configs ORDER BY created_at DESC")
+        .map_err(|error| error.to_string())?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(ConnectorConfig {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                kind: row.get(2)?,
+                path: row.get(3)?,
+                space: row.get(4)?,
+                enabled: row.get::<_, i64>(5)? != 0,
+                status: row.get(6)?,
+                item_count: row.get(7)?,
+                last_tested_at: row.get(8)?,
+                last_synced_at: row.get(9)?,
+            })
+        })
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    Ok(rows)
+}
+
+#[tauri::command]
+pub async fn cmd_list_connector_configs(app: AppHandle) -> Result<Vec<ConnectorConfig>, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    list_connector_configs(&db)
+}
+
+#[tauri::command]
+pub async fn cmd_save_connector_config(
+    app: AppHandle,
+    mut config: ConnectorConfig,
+) -> Result<ConnectorConfig, String> {
+    config.name = config.name.trim().to_string();
+    config.path = config.path.trim().to_string();
+    if config.name.is_empty() || config.name.chars().count() > 80 {
+        return Err("连接器名称需要 1–80 个字符".into());
+    }
+    if !matches!(config.space.as_str(), "work" | "life") {
+        return Err("连接器空间无效".into());
+    }
+    connector_extension(&config.kind)?;
+    let canonical = std::path::Path::new(&config.path)
+        .canonicalize()
+        .map_err(|_| "连接器文件夹不存在".to_string())?;
+    if !canonical.is_dir()
+        || canonical
+            .symlink_metadata()
+            .map_err(|error| error.to_string())?
+            .file_type()
+            .is_symlink()
+    {
+        return Err("连接器必须使用真实文件夹".into());
+    }
+    config.path = canonical.to_string_lossy().into_owned();
+    if config.id.trim().is_empty() {
+        config.id = Uuid::new_v4().to_string();
+    }
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    db.execute("INSERT INTO connector_configs(id,name,kind,path,space,enabled,status,item_count,created_at) VALUES(?1,?2,?3,?4,?5,?6,'not_tested',0,?7)
+        ON CONFLICT(id) DO UPDATE SET name=excluded.name,kind=excluded.kind,path=excluded.path,space=excluded.space,enabled=excluded.enabled,status='not_tested'",
+        rusqlite::params![config.id,config.name,config.kind,config.path,config.space,config.enabled as i64,chrono::Utc::now().to_rfc3339()])
+        .map_err(|error| error.to_string())?;
+    list_connector_configs(&db)?
+        .into_iter()
+        .find(|item| item.id == config.id)
+        .ok_or_else(|| "连接器保存失败".into())
+}
+
+#[tauri::command]
+pub async fn cmd_test_connector_config(
+    app: AppHandle,
+    id: String,
+) -> Result<ConnectorConfig, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    let config = list_connector_configs(&db)?
+        .into_iter()
+        .find(|item| item.id == id)
+        .ok_or_else(|| "连接器不存在".to_string())?;
+    let count = count_connector_items(
+        std::path::Path::new(&config.path),
+        connector_extension(&config.kind)?,
+    )?;
+    let status = if count > 0 { "ready" } else { "empty" };
+    db.execute(
+        "UPDATE connector_configs SET status=?1,item_count=?2,last_tested_at=?3 WHERE id=?4",
+        rusqlite::params![status, count, chrono::Utc::now().to_rfc3339(), config.id],
+    )
+    .map_err(|error| error.to_string())?;
+    list_connector_configs(&db)?
+        .into_iter()
+        .find(|item| item.id == config.id)
+        .ok_or_else(|| "连接器测试失败".into())
+}
+
+#[tauri::command]
+pub async fn cmd_mark_connector_synced(app: AppHandle, id: String) -> Result<(), String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    db.execute(
+        "UPDATE connector_configs SET status='synced',last_synced_at=?1 WHERE id=?2 AND enabled=1",
+        rusqlite::params![chrono::Utc::now().to_rfc3339(), id],
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn cmd_delete_connector_config(app: AppHandle, id: String) -> Result<(), String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    db.execute("DELETE FROM connector_configs WHERE id=?1", [id])
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod secretary_tests {
-    use super::{connector_insights, init_schema, review_secretary_draft};
+    use super::{
+        connector_extension, connector_insights, count_connector_items, init_schema,
+        review_secretary_draft,
+    };
     use rusqlite::{params, Connection};
 
     #[test]
@@ -928,6 +1118,24 @@ mod secretary_tests {
         assert!(insights.iter().any(|item| item.kind == "email"
             && item.warning.is_some()
             && item.source_path.ends_with("mail.eml")));
+    }
+
+    #[test]
+    fn connector_config_counts_only_its_standard_file_type() {
+        let root = std::env::temp_dir().join(format!(
+            "copernicus-connector-config-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(root.join("nested")).unwrap();
+        std::fs::write(root.join("one.ics"), "BEGIN:VCALENDAR").unwrap();
+        std::fs::write(root.join("nested/two.ics"), "BEGIN:VCALENDAR").unwrap();
+        std::fs::write(root.join("mail.eml"), "Subject: test").unwrap();
+        assert_eq!(connector_extension("calendar_ics").unwrap(), "ics");
+        assert_eq!(connector_extension("email_eml").unwrap(), "eml");
+        assert!(connector_extension("unknown").is_err());
+        assert_eq!(count_connector_items(&root, "ics").unwrap(), 2);
+        assert_eq!(count_connector_items(&root, "eml").unwrap(), 1);
+        let _ = std::fs::remove_dir_all(root);
     }
 }
 
@@ -3451,12 +3659,38 @@ fn index_source_space(conn: &Connection, dir: &std::path::Path) -> Result<&'stat
             overlaps.push(space);
         }
     }
+    let has_connector_configs: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='connector_configs')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(false);
+    let configured_space: Option<String> = if has_connector_configs {
+        conn.query_row(
+            "SELECT space FROM connector_configs WHERE path=?1 AND enabled=1 ORDER BY created_at DESC LIMIT 1",
+            [dir.to_string_lossy().as_ref()],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?
+    } else {
+        None
+    };
     let mode: String = conn
         .query_row("SELECT value FROM settings WHERE key='workMode'", [], |r| {
             r.get(0)
         })
         .unwrap_or_else(|_| "work".into());
-    let space = registered.unwrap_or(if mode == "life" { "life" } else { "work" });
+    let space = registered.unwrap_or(
+        if configured_space.as_deref() == Some("life")
+            || (configured_space.is_none() && mode == "life")
+        {
+            "life"
+        } else {
+            "work"
+        },
+    );
     if overlaps.iter().any(|other| other != space) {
         return Err(
             "该目录与另一空间的已索引范围重叠。请选择不重叠的目录，或先撤销旧索引。".into(),
