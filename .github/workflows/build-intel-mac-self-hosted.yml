@@ -1,0 +1,44 @@
+name: Build Intel Mac on self-hosted runner
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_ref:
+        description: Git tag or commit to build
+        required: true
+        default: v0.4.0-rc.1
+
+permissions:
+  contents: read
+
+jobs:
+  intel-mac:
+    runs-on: [self-hosted, macOS, X64]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+      - run: npm ci
+      - run: node --test "test-*.cjs"
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - run: npm run build -- --target x86_64-apple-darwin --bundles dmg
+      - name: Verify Intel executable and disk image
+        run: |
+          cd src-tauri/target/x86_64-apple-darwin/release/bundle
+          lipo -verify_arch x86_64 macos/*.app/Contents/MacOS/copernicus
+          hdiutil verify dmg/*.dmg
+          shasum -a 256 dmg/*.dmg | tee intel-mac-sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Copernicus-0.4.0-Intel-Mac
+          path: |
+            src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg
+            src-tauri/target/x86_64-apple-darwin/release/bundle/intel-mac-sha256.txt
