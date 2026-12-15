@@ -1262,6 +1262,14 @@ pub async fn cmd_chat(
         let daemon = app.state::<Daemon>();
         let router = daemon.router.lock().await;
         let route = router.route_for(&conversation, "L0").to_string();
+        let _ = app.emit(
+            "chat-execution-progress",
+            serde_json::json!({
+                "stage": "model",
+                "route": route,
+                "uses_local_evidence": route == "local" && asks_about_local_knowledge(&message)
+            }),
+        );
         // Indexed files stay on this device. Never attach their contents to a cloud request.
         if route == "local" {
             let mut context = {

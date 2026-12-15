@@ -763,6 +763,14 @@ async function boot() {
     }
   });
   listen('approval-resolved', () => loadAll());
+  listen('chat-execution-progress', e => {
+    if (!activeExecution) return;
+    const progress = e.payload || {};
+    const source = progress.route === 'cloud' ? uiText('云端模型') : uiText('本机 AI');
+    const evidence = progress.uses_local_evidence ? uiText('，正在核对本机资料') : '';
+    document.getElementById('execution-title').textContent = uiText('正在生成结果');
+    document.getElementById('execution-detail').textContent = source + evidence;
+  });
   listen('index-scan-progress', e => {
     const progress = e.payload || {};
     if (!activeScanPath) return;
@@ -1924,6 +1932,7 @@ function appendMessage(containerId, role, content, timestamp) {
   if (role === 'assistant' && content) addWritingDraftAction(div, content);
   container.appendChild(div);
   container.scrollTop = container.scrollHeight;
+  return div;
 }
 function addWritingDraftAction(message, content) {
   if (message.querySelector('.msg-actions')) return;
@@ -1965,9 +1974,11 @@ async function sendChat(inputId, containerId, retryMessage = null) {
   if (!msg) return;
   if (retryMessage === null) {
     input.value = '';
-    appendMessage(containerId, 'user', msg);
+    activeExecution = { inputId, message: msg, action: null, userMessage: appendMessage(containerId, 'user', msg) };
+  } else {
+    activeExecution = { inputId, message: msg, action: null, userMessage: null };
   }
-  beginExecution(inputId, msg);
+  beginExecution(inputId, msg, activeExecution.userMessage);
   const thinkingDiv = document.createElement('div');
   thinkingDiv.className = 'msg msg-assistant';
   thinkingDiv.innerHTML = '<div class="msg-bubble" style="color:var(--muted)">管家思考中…</div>';
@@ -2000,10 +2011,10 @@ async function sendChat(inputId, containerId, retryMessage = null) {
   document.getElementById(containerId).scrollTop = 999999;
 }
 
-function beginExecution(inputId, message) {
-  activeExecution = { inputId, message, action: null };
+function beginExecution(inputId, message, userMessage) {
+  activeExecution = { inputId, message, action: null, userMessage };
   document.getElementById('execution-title').textContent = uiText('正在处理');
-  document.getElementById('execution-detail').textContent = uiText('正在理解目标并选择合适能力');
+  document.getElementById('execution-detail').textContent = uiText('正在理解目标并选择执行路径');
   document.getElementById('execution-overlay').hidden = false;
 }
 
@@ -2021,8 +2032,13 @@ async function controlExecution(action) {
   document.getElementById('execution-pause').disabled = true;
   document.getElementById('execution-stop').disabled = true;
   if (action === 'pause') {
-    const input = document.getElementById(activeExecution.inputId);
+    const originalInput = document.getElementById(activeExecution.inputId);
+    const input = originalInput?.offsetParent === null
+      ? document.getElementById(currentView === 'fullscreen' ? 'fs-chat-input' : 'chat-input')
+      : originalInput;
     if (input && !input.value.trim()) input.value = activeExecution.message;
+    input?.focus();
+    activeExecution.userMessage?.remove();
   }
   try { await invoke('cmd_stop_current_chat'); }
   finally {
