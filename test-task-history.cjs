@@ -49,7 +49,7 @@ vm.runInContext(code, context);
   await context.loadTasks();
   assert.equal(taskList.innerHTML.split('>移除</button>').length - 1, 2);
   assert.match(taskList.innerHTML, /等你确认/);
-  assert.match(taskList.innerHTML, /电脑资料助手/);
+  assert.doesNotMatch(taskList.innerHTML, /电脑资料助手|日程与沟通助手|数字员工/);
 
   let propagationStopped = false;
   allowDelete = false;

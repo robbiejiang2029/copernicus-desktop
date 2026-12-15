@@ -10,7 +10,7 @@ assert.match(html, /invoke\('cmd_export_writing_draft'/);
 assert.match(html, /addWritingDraftAction\(thinkingDiv, reply\)/);
 assert.match(html, /await invoke\('cmd_set_work_mode', \{ mode \}\);\s+changeDraftSpace\(mode\);/);
 assert.match(html, /onchange="changeDraftSpace\(this\.value\); setWorkMode\(this\.value\)"/);
-assert.match(fs.readFileSync(`${__dirname}/src-tauri/tauri.conf.json`, 'utf8'), /index\.html\?v=0\.3\.6/);
+assert.match(fs.readFileSync(`${__dirname}/src-tauri/tauri.conf.json`, 'utf8'), /index\.html\?v=0\.3\.7/);
 assert.match(backend, /\.create_new\(true\)/);
 assert.match(backend, /文件已存在，请换一个名称保存。原文件未改动。/);
 assert.match(commands, /daemon::cmd_export_writing_draft/);

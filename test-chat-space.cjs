@@ -23,11 +23,15 @@ archiveNodes['legacy-chat-query'] = query;
 const context = vm.createContext({
   uiText: key => key,
   ontologySpaceRefreshSeq: 0,
+  activeExecution: null,
+  lastEscapeAt: 0,
   document: {
     getElementById: id => id === 'chat-input' ? input : (archiveNodes[id] || container),
-    createElement: () => ({ ...element(), querySelector: () => bubble })
+    createElement: () => ({ ...element(), querySelector: () => bubble }),
+    addEventListener() {}
   },
   appendMessage: (...args) => rendered.push(args),
+  showToast() {},
   esc: s => s,
   invoke: cmd => new Promise(resolve => pending.set(cmd, resolve))
 });

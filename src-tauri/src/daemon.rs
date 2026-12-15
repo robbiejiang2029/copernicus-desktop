@@ -1,8 +1,6 @@
 use crate::brain::Brain;
 use crate::document_parser;
-use crate::employees::{
-    employee_system_prompt, route_intent, Employee, EmployeeStatus, TaskItem, TaskStatus,
-};
+use crate::employees::{employee_system_prompt, route_intent, TaskItem, TaskStatus};
 use crate::router::{load_provider_key, store_provider_key, Router};
 use crate::ShellMode;
 use rusqlite::{Connection, OptionalExtension};
@@ -187,6 +185,8 @@ pub struct Daemon {
     pub db_path: std::path::PathBuf,
     pub index_scan_running: Arc<AtomicBool>,
     pause_requested: AtomicBool,
+    chat_running: Arc<AtomicBool>,
+    chat_cancel_requested: Arc<AtomicBool>,
     pub router: TokioMutex<Router>,
     pub brain: Mutex<Brain>,
     pub mode: Mutex<ShellMode>,
@@ -240,6 +240,8 @@ impl Daemon {
             db_path,
             index_scan_running: Arc::new(AtomicBool::new(false)),
             pause_requested: AtomicBool::new(false),
+            chat_running: Arc::new(AtomicBool::new(false)),
+            chat_cancel_requested: Arc::new(AtomicBool::new(false)),
             router: TokioMutex::new(router),
             brain: Mutex::new(Brain::default()),
             mode: Mutex::new(ShellMode::default()),
@@ -1183,6 +1185,24 @@ pub async fn cmd_chat(
     message: String,
     retry: Option<bool>,
 ) -> Result<String, String> {
+    let (chat_running, chat_cancel_requested) = {
+        let daemon = app.state::<Daemon>();
+        (
+            daemon.chat_running.clone(),
+            daemon.chat_cancel_requested.clone(),
+        )
+    };
+    if chat_running
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Err("助手正在处理上一项任务，请先暂停或停止。".into());
+    }
+    chat_cancel_requested.store(false, Ordering::Release);
+    let _execution_guard = ChatExecutionGuard {
+        running: chat_running,
+        cancel_requested: chat_cancel_requested.clone(),
+    };
     let now = chrono::Utc::now().to_rfc3339();
     let mut msg_id = Uuid::new_v4().to_string();
     let daemon = app.state::<Daemon>();
@@ -1238,7 +1258,7 @@ pub async fn cmd_chat(
     };
     let mut conversation = vec![("system".to_string(), mode_prompt)];
     conversation.extend(history);
-    let (route, reply) = {
+    let execution = async {
         let daemon = app.state::<Daemon>();
         let router = daemon.router.lock().await;
         let route = router.route_for(&conversation, "L0").to_string();
@@ -1302,9 +1322,26 @@ pub async fn cmd_chat(
         }
         (route, router.chat_with_risk(&conversation, "L0").await)
     };
+    let (route, reply) = tokio::select! {
+        result = execution => result,
+        _ = wait_for_chat_cancel(chat_cancel_requested) => {
+            ("cancelled".into(), Err("已停止当前任务".into()))
+        }
+    };
     let daemon = app.state::<Daemon>();
     record_model_call(&daemon.db.lock().unwrap(), "chat", &route, reply.is_ok());
-    let reply = reply.map_err(|e| format!("模型暂不可用：{e}"))?;
+    let reply = match reply {
+        Err(error) if error == "已停止当前任务" => {
+            let db = daemon.db.lock().unwrap();
+            db.execute(
+                "DELETE FROM messages WHERE id=?1 AND role='user' AND space=?2",
+                rusqlite::params![msg_id, space],
+            )
+            .map_err(|db_error| db_error.to_string())?;
+            return Err(error);
+        }
+        result => result.map_err(|e| format!("模型暂不可用：{e}"))?,
+    };
 
     // Save assistant reply
     {
@@ -1324,6 +1361,52 @@ pub async fn cmd_chat(
     }
 
     Ok(reply)
+}
+
+struct ChatExecutionGuard {
+    running: Arc<AtomicBool>,
+    cancel_requested: Arc<AtomicBool>,
+}
+
+impl Drop for ChatExecutionGuard {
+    fn drop(&mut self) {
+        self.cancel_requested.store(false, Ordering::Release);
+        self.running.store(false, Ordering::Release);
+    }
+}
+
+async fn wait_for_chat_cancel(cancel_requested: Arc<AtomicBool>) {
+    while !cancel_requested.load(Ordering::Acquire) {
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    }
+}
+
+#[tauri::command]
+pub fn cmd_stop_current_chat(app: AppHandle) -> bool {
+    let daemon = app.state::<Daemon>();
+    if !daemon.chat_running.load(Ordering::Acquire) {
+        return false;
+    }
+    daemon.chat_cancel_requested.store(true, Ordering::Release);
+    true
+}
+
+#[cfg(test)]
+mod chat_cancel_tests {
+    use super::{wait_for_chat_cancel, Arc, AtomicBool, Ordering};
+
+    #[tokio::test]
+    async fn cancellation_signal_ends_the_wait_promptly() {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let signal = cancelled.clone();
+        let waiting = tokio::spawn(wait_for_chat_cancel(cancelled));
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        signal.store(true, Ordering::Release);
+        tokio::time::timeout(std::time::Duration::from_millis(150), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+    }
 }
 
 fn chat_history_in_space(db: &Connection, space: &str) -> Result<Vec<(String, String)>, String> {
@@ -1819,33 +1902,6 @@ pub async fn cmd_set_onboarding_dismissed(app: AppHandle) -> Result<(), String> 
         "INSERT INTO settings(key,value) VALUES('onboardingDismissed','1') ON CONFLICT(key) DO UPDATE SET value='1'", []
     ).map_err(|e| e.to_string())?;
     Ok(())
-}
-
-#[tauri::command]
-pub async fn cmd_list_employees(_app: AppHandle) -> Result<Vec<Employee>, String> {
-    Ok(vec![
-        Employee {
-            id: "majordomo".into(),
-            name: "管家".into(),
-            role: "Majordomo".into(),
-            status: EmployeeStatus::Idle,
-            current_task: None,
-        },
-        Employee {
-            id: "secretary".into(),
-            name: "秘书".into(),
-            role: "Secretary".into(),
-            status: EmployeeStatus::Idle,
-            current_task: None,
-        },
-        Employee {
-            id: "it".into(),
-            name: "IT管家".into(),
-            role: "IT Guardian".into(),
-            status: EmployeeStatus::Idle,
-            current_task: None,
-        },
-    ])
 }
 
 #[tauri::command]

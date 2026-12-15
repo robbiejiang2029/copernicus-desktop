@@ -2,24 +2,6 @@ use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct Employee {
-    pub id: String,
-    pub name: String,
-    pub role: String,
-    pub status: EmployeeStatus,
-    pub current_task: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-#[serde(rename_all = "lowercase")]
-pub enum EmployeeStatus {
-    Idle,
-    Running,
-    Waiting,
-    Error,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct TaskItem {
     pub id: String,
     pub title: String,
