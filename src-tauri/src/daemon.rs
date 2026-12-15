@@ -461,6 +461,31 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             last_tested_at TEXT,
             last_error TEXT,
             created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS source_items (
+            id TEXT PRIMARY KEY,
+            source_id TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            remote_id TEXT NOT NULL,
+            item_type TEXT NOT NULL,
+            title TEXT NOT NULL DEFAULT '',
+            content TEXT NOT NULL DEFAULT '',
+            source_uri TEXT NOT NULL DEFAULT '',
+            version TEXT NOT NULL DEFAULT '',
+            deleted INTEGER NOT NULL DEFAULT 0,
+            space TEXT NOT NULL CHECK(space IN ('work','life')),
+            metadata TEXT NOT NULL DEFAULT '{}',
+            updated_at TEXT NOT NULL DEFAULT '',
+            synced_at TEXT NOT NULL,
+            UNIQUE(source_id,remote_id)
+        );
+        CREATE TABLE IF NOT EXISTS source_sync_state (
+            source_id TEXT PRIMARY KEY,
+            cursor TEXT,
+            status TEXT NOT NULL DEFAULT 'idle',
+            last_success_at TEXT,
+            last_error TEXT,
+            updated_at TEXT NOT NULL
         );",
     )?;
     // Forward-only migrations for databases created by earlier builds.
@@ -1075,6 +1100,101 @@ pub struct ChannelConfigInput {
     pub enabled: bool,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct SourceItemInput {
+    pub remote_id: String,
+    pub item_type: String,
+    pub title: String,
+    pub content: String,
+    pub source_uri: String,
+    pub version: String,
+    pub updated_at: String,
+    pub deleted: bool,
+    pub metadata: serde_json::Value,
+}
+
+fn upsert_source_items(
+    db: &Connection,
+    channel_id: &str,
+    items: &[SourceItemInput],
+    cursor: Option<&str>,
+) -> Result<usize, String> {
+    let (provider, space): (String, String) = db
+        .query_row(
+            "SELECT provider,space FROM channel_configs WHERE id=?1 AND enabled=1",
+            [channel_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|_| "通道不存在或已停用".to_string())?;
+    let now = chrono::Utc::now().to_rfc3339();
+    let tx = db
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    for item in items {
+        if item.remote_id.trim().is_empty() || item.item_type.trim().is_empty() {
+            return Err("来源项缺少服务商 ID 或类型".into());
+        }
+        tx.execute(
+            "INSERT INTO source_items(id,source_id,provider,remote_id,item_type,title,content,source_uri,version,deleted,space,metadata,updated_at,synced_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
+             ON CONFLICT(source_id,remote_id) DO UPDATE SET provider=excluded.provider,item_type=excluded.item_type,title=excluded.title,content=excluded.content,source_uri=excluded.source_uri,version=excluded.version,deleted=excluded.deleted,space=excluded.space,metadata=excluded.metadata,updated_at=excluded.updated_at,synced_at=excluded.synced_at",
+            rusqlite::params![Uuid::new_v4().to_string(),channel_id,provider,item.remote_id,item.item_type,item.title,item.content,item.source_uri,item.version,item.deleted as i64,space,item.metadata.to_string(),item.updated_at,now],
+        ).map_err(|error| error.to_string())?;
+    }
+    tx.execute(
+        "INSERT INTO source_sync_state(source_id,cursor,status,last_success_at,last_error,updated_at) VALUES(?1,?2,'synced',?3,NULL,?3)
+         ON CONFLICT(source_id) DO UPDATE SET cursor=excluded.cursor,status='synced',last_success_at=excluded.last_success_at,last_error=NULL,updated_at=excluded.updated_at",
+        rusqlite::params![channel_id,cursor,now],
+    ).map_err(|error| error.to_string())?;
+    tx.commit().map_err(|error| error.to_string())?;
+    Ok(items.len())
+}
+
+#[derive(Serialize)]
+pub struct ChannelSyncSummary {
+    pub channel_id: String,
+    pub cursor: Option<String>,
+    pub status: String,
+    pub last_success_at: Option<String>,
+    pub last_error: Option<String>,
+    pub active_items: i64,
+    pub deleted_items: i64,
+}
+
+#[tauri::command]
+pub async fn cmd_get_channel_sync_summary(
+    app: AppHandle,
+    id: String,
+) -> Result<ChannelSyncSummary, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    let (cursor, status, last_success_at, last_error) = db
+        .query_row(
+            "SELECT cursor,status,last_success_at,last_error FROM source_sync_state WHERE source_id=?1",
+            [&id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?
+        .unwrap_or((None, "not_synced".into(), None, None));
+    let (active_items, deleted_items) = db
+        .query_row(
+            "SELECT COUNT(*) FILTER (WHERE deleted=0),COUNT(*) FILTER (WHERE deleted=1) FROM source_items WHERE source_id=?1",
+            [&id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(ChannelSyncSummary {
+        channel_id: id,
+        cursor,
+        status,
+        last_success_at,
+        last_error,
+        active_items,
+        deleted_items,
+    })
+}
+
 fn list_channel_configs(db: &Connection) -> Result<Vec<ChannelConfig>, String> {
     let mut stmt = db.prepare("SELECT id,name,provider,account_id,credential_ref,space,enabled,status,last_tested_at,last_error FROM channel_configs ORDER BY created_at DESC")
         .map_err(|error| error.to_string())?;
@@ -1247,8 +1367,20 @@ pub async fn cmd_delete_channel_config(app: AppHandle, id: String) -> Result<(),
         )
         .optional()
         .map_err(|error| error.to_string())?;
-    db.execute("DELETE FROM channel_configs WHERE id=?1", [&id])
+    let tx = db
+        .unchecked_transaction()
         .map_err(|error| error.to_string())?;
+    tx.execute("DELETE FROM source_items WHERE source_id=?1", [&id])
+        .map_err(|error| error.to_string())?;
+    tx.execute("DELETE FROM source_sync_state WHERE source_id=?1", [&id])
+        .map_err(|error| error.to_string())?;
+    tx.execute("DELETE FROM channel_configs WHERE id=?1", [&id])
+        .map_err(|error| error.to_string())?;
+    tx.execute(
+        "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'channel_revoked',?2,'L1',?3)",
+        rusqlite::params![Uuid::new_v4().to_string(),format!("source_id={id}; status=revoked"),chrono::Utc::now().to_rfc3339()],
+    ).map_err(|error| error.to_string())?;
+    tx.commit().map_err(|error| error.to_string())?;
     if let Some(credential) = credential {
         store_provider_key(&credential, "")?;
     }
@@ -1259,7 +1391,7 @@ pub async fn cmd_delete_channel_config(app: AppHandle, id: String) -> Result<(),
 mod secretary_tests {
     use super::{
         connector_extension, connector_insights, count_connector_items, init_schema,
-        review_secretary_draft,
+        review_secretary_draft, upsert_source_items, SourceItemInput,
     };
     use rusqlite::{params, Connection};
 
@@ -1354,6 +1486,41 @@ mod secretary_tests {
         assert_eq!(count_connector_items(&root, "ics").unwrap(), 2);
         assert_eq!(count_connector_items(&root, "eml").unwrap(), 1);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn source_items_are_idempotent_and_advance_cursor_after_success() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        db.execute("INSERT INTO channel_configs(id,name,provider,account_id,credential_ref,space,enabled,status,created_at) VALUES('source','Slack','slack','workspace','ref','work',1,'ready','now')", []).unwrap();
+        let mut item = SourceItemInput {
+            remote_id: "message-1".into(),
+            item_type: "message".into(),
+            title: "确认交付".into(),
+            content: "周五前提交".into(),
+            source_uri: "https://example.test/message-1".into(),
+            version: "v1".into(),
+            updated_at: "2026-12-15T10:00:00Z".into(),
+            deleted: false,
+            metadata: serde_json::json!({"thread_id":"thread-1"}),
+        };
+        assert_eq!(
+            upsert_source_items(&db, "source", &[item.clone()], Some("cursor-1")).unwrap(),
+            1
+        );
+        item.version = "v2".into();
+        item.deleted = true;
+        upsert_source_items(&db, "source", &[item], Some("cursor-2")).unwrap();
+        let (count, version, deleted): (i64, String, i64) = db.query_row("SELECT COUNT(*),MAX(version),MAX(deleted) FROM source_items WHERE source_id='source'", [], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).unwrap();
+        assert_eq!((count, version.as_str(), deleted), (1, "v2", 1));
+        let cursor: String = db
+            .query_row(
+                "SELECT cursor FROM source_sync_state WHERE source_id='source'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(cursor, "cursor-2");
     }
 }
 
