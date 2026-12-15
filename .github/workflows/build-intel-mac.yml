@@ -1,0 +1,35 @@
+name: Build Intel Mac test package
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  intel-mac:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm run build -- --target x86_64-apple-darwin --bundles dmg
+      - name: Verify Intel executable and disk image
+        run: |
+          cd src-tauri/target/x86_64-apple-darwin/release/bundle
+          lipo -verify_arch x86_64 macos/*.app/Contents/MacOS/copernicus
+          hdiutil verify dmg/*.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Copernicus-Intel-Mac
+          path: src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg
