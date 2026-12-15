@@ -2293,6 +2293,165 @@ pub struct CliExecutionReport {
     pub timed_out: bool,
 }
 
+#[derive(Debug, Serialize)]
+pub struct CodeProjectReport {
+    pub path: String,
+    pub branch: String,
+    pub status: String,
+    pub diff_stat: String,
+    pub recent_commit: String,
+    pub test_commands: Vec<String>,
+}
+
+fn git_executable() -> Result<std::path::PathBuf, String> {
+    let mut candidates = Vec::new();
+    if let Some(path) = std::env::var_os("PATH") {
+        candidates.extend(
+            std::env::split_paths(&path)
+                .flat_map(|directory| [directory.join("git.exe"), directory.join("git")]),
+        );
+    }
+    if let Some(program_files) = std::env::var_os("ProgramFiles") {
+        candidates.push(std::path::PathBuf::from(program_files).join("Git/cmd/git.exe"));
+    }
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+        candidates.push(std::path::PathBuf::from(local_app_data).join("Programs/Git/cmd/git.exe"));
+    }
+    #[cfg(windows)]
+    for drive in b'C'..=b'Z' {
+        let root = format!("{}:\\", drive as char);
+        candidates.push(std::path::PathBuf::from(&root).join("AITools/MinGit/cmd/git.exe"));
+        candidates.push(std::path::PathBuf::from(&root).join("Program Files/Git/cmd/git.exe"));
+    }
+    candidates.extend(
+        [
+            "/usr/bin/git",
+            "/usr/local/bin/git",
+            "/opt/homebrew/bin/git",
+        ]
+        .map(Into::into),
+    );
+    candidates
+        .into_iter()
+        .find(|path| {
+            path.is_file()
+                && std::process::Command::new(path)
+                    .arg("--version")
+                    .env("GIT_TERMINAL_PROMPT", "0")
+                    .output()
+                    .is_ok_and(|output| output.status.success())
+        })
+        .ok_or_else(|| "未找到 Git，请先安装 Git。".to_string())
+}
+
+fn run_git_read_only(
+    git: &std::path::Path,
+    workspace: &std::path::Path,
+    args: &[&str],
+) -> Result<String, String> {
+    let output = std::process::Command::new(git)
+        .args(["-c", "core.quotepath=false"])
+        .args(args)
+        .current_dir(workspace)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|error| format!("无法运行 Git：{error}"))?;
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if message.is_empty() {
+            "Git 检查失败".into()
+        } else {
+            message
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .chars()
+        .take(32_000)
+        .collect())
+}
+
+fn detect_test_commands(workspace: &std::path::Path) -> Vec<String> {
+    let mut commands = Vec::new();
+    let package = workspace.join("package.json");
+    if let Ok(text) = std::fs::read_to_string(package) {
+        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
+            if let Some(scripts) = json.get("scripts").and_then(|value| value.as_object()) {
+                for name in ["test", "check", "lint"] {
+                    if scripts.contains_key(name) {
+                        commands.push(format!("npm run {name}"));
+                    }
+                }
+            }
+        }
+    }
+    if workspace.join("Cargo.toml").is_file() {
+        commands.push("cargo test".into());
+    }
+    if workspace.join("src-tauri/Cargo.toml").is_file() {
+        commands.push("cargo test --manifest-path src-tauri/Cargo.toml".into());
+    }
+    if workspace.join("pyproject.toml").is_file() || workspace.join("pytest.ini").is_file() {
+        commands.push("pytest".into());
+    }
+    commands
+}
+
+fn inspect_code_project(path: &str, git: &std::path::Path) -> Result<CodeProjectReport, String> {
+    let workspace = canonical_existing_path(path)?;
+    if !workspace.is_dir() {
+        return Err("代码项目必须是已存在的文件夹".into());
+    }
+    let root = run_git_read_only(git, &workspace, &["rev-parse", "--show-toplevel"])?;
+    let root = canonical_existing_path(&root)?;
+    let branch = run_git_read_only(git, &root, &["branch", "--show-current"])?;
+    let status = run_git_read_only(git, &root, &["status", "--short"])?;
+    let diff_stat = run_git_read_only(git, &root, &["diff", "--stat"])?;
+    let recent_commit = run_git_read_only(git, &root, &["log", "-1", "--pretty=%h %s"])?;
+    let display_path = root
+        .to_string_lossy()
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&root.to_string_lossy())
+        .to_string();
+    Ok(CodeProjectReport {
+        path: display_path,
+        branch: if branch.is_empty() {
+            "分离 HEAD".into()
+        } else {
+            branch
+        },
+        status: if status.is_empty() {
+            "工作区干净".into()
+        } else {
+            status
+        },
+        diff_stat: if diff_stat.is_empty() {
+            "没有未暂存差异".into()
+        } else {
+            diff_stat
+        },
+        recent_commit,
+        test_commands: detect_test_commands(&root),
+    })
+}
+
+#[tauri::command]
+pub fn cmd_pick_code_project(app: AppHandle) -> Option<String> {
+    use tauri_plugin_dialog::DialogExt;
+    app.dialog()
+        .file()
+        .set_title("选择代码项目")
+        .blocking_pick_folder()
+        .and_then(|path| path.into_path().ok())
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub fn cmd_inspect_code_project(path: String) -> Result<CodeProjectReport, String> {
+    inspect_code_project(&path, &git_executable()?)
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 struct CliExecutionPayload {
     adapter_id: String,
@@ -2321,7 +2480,10 @@ fn validate_cli_args(args: &[String], allowed: &[String]) -> Result<(), String> 
 
 #[cfg(test)]
 mod cli_adapter_tests {
-    use super::{cli_execution_risk, validate_cli_args, RiskLevel};
+    use super::{
+        cli_execution_risk, detect_test_commands, inspect_code_project, validate_cli_args,
+        RiskLevel,
+    };
 
     #[test]
     fn only_exact_allowlisted_arguments_are_accepted() {
@@ -2342,6 +2504,51 @@ mod cli_adapter_tests {
             cli_execution_risk("执行本机 CLI：tool", "delete file"),
             RiskLevel::L3
         );
+    }
+
+    #[test]
+    fn detects_common_test_entries_without_running_them() {
+        let directory =
+            std::env::temp_dir().join(format!("copernicus-code-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::write(
+            directory.join("package.json"),
+            r#"{"scripts":{"test":"node test.js","lint":"eslint .","build":"vite build"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            directory.join("Cargo.toml"),
+            "[package]\nname='demo'\nversion='0.1.0'",
+        )
+        .unwrap();
+        assert_eq!(
+            detect_test_commands(&directory),
+            vec!["npm run test", "npm run lint", "cargo test"]
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn rejects_a_folder_that_is_not_a_git_repository() {
+        let directory =
+            std::env::temp_dir().join(format!("copernicus-code-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let git = super::git_executable().unwrap();
+        assert!(inspect_code_project(directory.to_str().unwrap(), &git).is_err());
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn discovered_git_can_execute_and_read_the_current_repository() {
+        let git = super::git_executable().unwrap();
+        let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap();
+        let root =
+            super::run_git_read_only(&git, repository, &["rev-parse", "--show-toplevel"]).unwrap();
+        assert!(std::path::Path::new(&root).is_dir());
+        assert!(detect_test_commands(repository)
+            .contains(&"cargo test --manifest-path src-tauri/Cargo.toml".to_string()));
     }
 }
 

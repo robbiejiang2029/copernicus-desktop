@@ -1,4 +1,9 @@
 const translations = {
+  "检查代码项目": ["檢查程式碼項目","Inspect code project","コードプロジェクトを確認","코드 프로젝트 검사","Codeprojekt prüfen","Inspecter le projet de code","Inspeccionar proyecto de código"],
+  "代码项目": ["程式碼項目","Code project","コードプロジェクト","코드 프로젝트","Codeprojekt","Projet de code","Proyecto de código"],
+  "最近提交：": ["最近提交：","Latest commit: ","最新コミット：","최근 커밋: ","Letzter Commit: ","Dernier commit : ","Último commit: "],
+  "未识别到测试入口": ["未識別到測試入口","No test command detected","テストコマンドが見つかりません","테스트 명령을 찾지 못했습니다","Kein Testbefehl erkannt","Aucune commande de test détectée","No se detectó un comando de prueba"],
+  "代码项目检查失败：": ["程式碼項目檢查失敗：","Code project inspection failed: ","コードプロジェクトの確認に失敗：","코드 프로젝트 검사 실패: ","Codeprojektprüfung fehlgeschlagen: ","Échec de l’inspection du projet : ","Falló la inspección del proyecto: "],
   "保存为可编辑文稿": ["儲存為可編輯文稿","Save as editable draft","編集可能な原稿として保存","편집 가능한 초안으로 저장","Als bearbeitbaren Entwurf speichern","Enregistrer comme brouillon modifiable","Guardar como borrador editable"],
   "Copernicus 文稿": ["Copernicus 文稿","Copernicus draft","Copernicus 原稿","Copernicus 초안","Copernicus-Entwurf","Brouillon Copernicus","Borrador de Copernicus"],
   "文稿已保存到：": ["文稿已儲存至：","Draft saved to: ","原稿の保存先：","초안 저장 위치: ","Entwurf gespeichert unter: ","Brouillon enregistré dans : ","Borrador guardado en: "],

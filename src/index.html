@@ -327,10 +327,10 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
 .report-date { font-size: 11px; color: var(--muted); font-weight: 600; }
 .report-summary { font-size: 13px; font-weight: 500; margin-top: 3px; line-height: 1.5; }
 </style>
-<link rel="stylesheet" href="today.css?v=0.3.5">
-<link rel="stylesheet" href="appearance.css?v=0.3.5">
-<script src="languages.js?v=0.3.5"></script>
-<script src="preferences.js?v=0.3.5"></script>
+<link rel="stylesheet" href="today.css?v=0.3.6">
+<link rel="stylesheet" href="appearance.css?v=0.3.6">
+<script src="languages.js?v=0.3.6"></script>
+<script src="preferences.js?v=0.3.6"></script>
 </head>
 <body>
 <div id="app">
@@ -365,9 +365,18 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         <div class="day-tools">
           <button type="button" onclick="openLibrary('sources')">＋ 连接文件夹</button>
           <button type="button" onclick="openLibrary('project')">查看项目 ↗</button>
+          <button type="button" id="inspect-code-project" onclick="inspectCodeProject()" hidden>检查代码项目</button>
           <button type="submit" aria-label="发送" title="发送 (Enter)" id="day-send">↑</button>
         </div>
       </form>
+      <article id="code-project-report" hidden aria-live="polite">
+        <div class="progress-head"><h2 id="code-report-title">代码项目</h2><span id="code-report-branch"></span></div>
+        <p id="code-report-path"></p>
+        <h3>工作区状态</h3><pre id="code-report-status"></pre>
+        <h3>变更摘要</h3><pre id="code-report-diff"></pre>
+        <h3>可用测试入口</h3><pre id="code-report-tests"></pre>
+        <p id="code-report-commit"></p>
+      </article>
       <section class="day-list">
         <div class="progress-head"><h2>接着做</h2><button class="btn" onclick="editProgress()">＋ 记录项目进度</button></div>
         <div id="progress-list"></div>
@@ -711,7 +720,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       <!-- About -->
       <div class="settings-section">
         <h2>关于</h2>
-        <p style="font-size:12px;color:var(--muted)">Copernicus 0.3.2 · 体验预览 · 个人 AI 与本机个人本体</p>
+        <p style="font-size:12px;color:var(--muted)">Copernicus 0.3.6 · 体验预览 · 个人 AI 与本机个人本体</p>
       </div>
     </div>
   </div>
@@ -807,6 +816,29 @@ async function setWorkMode(mode) {
 
 function modeLabel(mode) {
   return {life:uiText('生活'),work:uiText('日常工作'),coding:uiText('代码开发'),video:uiText('视频制作'),focus:uiText('专注')}[mode] || uiText('助手');
+}
+
+async function inspectCodeProject() {
+  const button = document.getElementById('inspect-code-project');
+  button.disabled = true;
+  try {
+    const path = await invoke('cmd_pick_code_project');
+    if (!path) return;
+    const report = await invoke('cmd_inspect_code_project', { path });
+    const tests = report.test_commands.length ? report.test_commands.join('\n') : uiText('未识别到测试入口');
+    document.getElementById('code-report-title').textContent = uiText('代码项目');
+    document.getElementById('code-report-branch').textContent = report.branch;
+    document.getElementById('code-report-path').textContent = report.path;
+    document.getElementById('code-report-status').textContent = report.status;
+    document.getElementById('code-report-diff').textContent = report.diff_stat;
+    document.getElementById('code-report-tests').textContent = tests;
+    document.getElementById('code-report-commit').textContent = uiText('最近提交：') + report.recent_commit;
+    document.getElementById('code-project-report').hidden = false;
+  } catch (error) {
+    showToast(uiText('代码项目检查失败：') + error);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 let ontologySpaceRefreshSeq = 0;
@@ -2034,8 +2066,8 @@ function showToast(msg) {
 }
 
 </script>
-<script src="cloud.js?v=0.3.5"></script>
-<script src="today.js?v=0.3.5"></script>
+<script src="cloud.js?v=0.3.6"></script>
+<script src="today.js?v=0.3.6"></script>
 <script>boot();</script>
 </body>
 </html>

@@ -102,6 +102,8 @@ pub fn run() {
             daemon::cmd_list_cli_adapters,
             daemon::cmd_set_cli_adapter_enabled,
             daemon::cmd_execute_cli_adapter,
+            daemon::cmd_pick_code_project,
+            daemon::cmd_inspect_code_project,
             daemon::cmd_get_shell_mode,
             daemon::cmd_set_shell_mode,
             daemon::cmd_set_work_mode,

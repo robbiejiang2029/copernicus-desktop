@@ -126,6 +126,10 @@ function changeDraftSpace(mode) {
     coding: uiText('想实现什么功能？也可以贴一段报错…'),
     video: uiText('描述你想做的视频，或贴一段旁白…')
   }[mode];
+  const inspectCode = document.getElementById('inspect-code-project');
+  if (inspectCode) inspectCode.hidden = mode !== 'coding';
+  const codeReport = document.getElementById('code-project-report');
+  if (codeReport && mode !== 'coding') codeReport.hidden = true;
 }
 
 function openLibrary(section) {
