@@ -646,6 +646,24 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       </div>
 
       <div class="settings-section">
+        <h2>通道</h2>
+        <p>连接协作与消息服务。密钥只保存在系统凭证库，首版只测试认证与只读权限。</p>
+        <form id="channel-editor">
+          <input type="hidden" id="channel-id">
+          <label>通道名称<input id="channel-name" maxlength="80" required placeholder="例如：公司飞书"></label>
+          <label>服务<select id="channel-provider"><option value="feishu">飞书</option><option value="wecom">企业微信</option><option value="slack">Slack</option></select></label>
+          <label>应用标识<input id="channel-account" required placeholder="飞书 App ID、企业微信 Corp ID；Slack 可填工作区名称"></label>
+          <label>应用密钥或令牌<input id="channel-secret" type="password" autocomplete="new-password" placeholder="留空沿用已保存的凭证"></label>
+          <label>所属空间<select id="channel-space"><option value="work">工作</option><option value="life">生活</option></select></label>
+          <label><input type="checkbox" id="channel-enabled" checked style="width:auto"> 启用此通道</label>
+          <div class="row"><button class="btn btn-primary" type="submit">保存通道</button><button class="btn" type="button" onclick="clearChannelEditor()">新建</button></div>
+          <output id="channel-result" aria-live="polite"></output>
+        </form>
+        <div id="channel-configs" style="margin-top:12px"></div>
+        <p style="font-size:11px;color:var(--muted)">个人微信等待官方开放能力或稳定、可回执的用户控制路径，不使用非官方接口。</p>
+      </div>
+
+      <div class="settings-section">
         <details id="legacy-chat-archive" ontoggle="toggleLegacyChatArchive(this.open)">
           <summary>旧对话归档（只读）</summary>
           <p>升级前未标记空间的对话只在这里查看，不参与模型问答。</p>
@@ -956,6 +974,7 @@ async function loadAll() {
     loadSecretaryDrafts(),
     loadConnectorInsights(),
     loadConnectorConfigs(),
+    loadChannelConfigs(),
     loadDeferredUpdates(),
     loadIndexedRoots(),
     loadIndexStatus(),
@@ -1092,6 +1111,61 @@ document.getElementById('connector-editor').onsubmit = async event => {
     document.getElementById('connector-id').value = saved.id;
     await loadConnectorConfigs();
   } catch (error) { result.textContent = String(error); }
+};
+
+function channelProviderLabel(provider) {
+  return {feishu:uiText('飞书'),wecom:uiText('企业微信'),slack:'Slack'}[provider] || provider;
+}
+function clearChannelEditor() {
+  for (const id of ['channel-id','channel-name','channel-account','channel-secret']) document.getElementById(id).value = '';
+  document.getElementById('channel-provider').value = 'feishu';
+  document.getElementById('channel-space').value = 'work';
+  document.getElementById('channel-enabled').checked = true;
+  document.getElementById('channel-result').textContent = '';
+}
+function editChannelConfig(config) {
+  document.getElementById('channel-id').value = config.id;
+  document.getElementById('channel-name').value = config.name;
+  document.getElementById('channel-provider').value = config.provider;
+  document.getElementById('channel-account').value = config.account_id;
+  document.getElementById('channel-secret').value = '';
+  document.getElementById('channel-space').value = config.space;
+  document.getElementById('channel-enabled').checked = config.enabled;
+  document.getElementById('channel-editor').scrollIntoView({block:'center'});
+}
+async function loadChannelConfigs() {
+  const target = document.getElementById('channel-configs');
+  if (!target) return;
+  try {
+    const configs = await invoke('cmd_list_channel_configs');
+    target.replaceChildren();
+    if (!configs.length) { target.textContent = uiText('尚未配置通道'); return; }
+    for (const config of configs) {
+      const card=document.createElement('article'); card.className='task-item';
+      const title=document.createElement('strong'); title.textContent=config.name;
+      const status=document.createElement('div'); status.textContent=`${channelProviderLabel(config.provider)} · ${config.space === 'life' ? uiText('生活') : uiText('工作')} · ${config.enabled ? uiText('已启用') : uiText('已停用')} · ${config.status}`;
+      const account=document.createElement('small'); account.textContent=config.account_id;
+      const actions=document.createElement('div'); actions.className='row';
+      const button=(label,action)=>{const el=document.createElement('button');el.className='btn';el.textContent=label;el.onclick=action;actions.append(el);};
+      button(uiText('编辑'),()=>editChannelConfig(config));
+      button(uiText('测试认证'),async()=>{try{await invoke('cmd_test_channel_config',{id:config.id});showToast(uiText('通道认证成功'));}catch(error){showToast(String(error));}await loadChannelConfigs();});
+      button(uiText('删除'),async()=>{if(!confirm(uiText('删除此通道配置和系统凭证？')))return;await invoke('cmd_delete_channel_config',{id:config.id});await loadChannelConfigs();});
+      card.append(title,status,account);
+      if(config.last_error){const error=document.createElement('div');error.style.color='var(--danger)';error.textContent=config.last_error;card.append(error);}
+      card.append(actions);target.append(card);
+    }
+  } catch(error) { target.textContent=uiText('通道配置读取失败：')+error; }
+}
+document.getElementById('channel-editor').onsubmit = async event => {
+  event.preventDefault();
+  const input={id:document.getElementById('channel-id').value,name:document.getElementById('channel-name').value,provider:document.getElementById('channel-provider').value,account_id:document.getElementById('channel-account').value,secret:document.getElementById('channel-secret').value,space:document.getElementById('channel-space').value,enabled:document.getElementById('channel-enabled').checked};
+  try {
+    const saved=await invoke('cmd_save_channel_config',{input});
+    document.getElementById('channel-id').value=saved.id;
+    document.getElementById('channel-secret').value='';
+    document.getElementById('channel-result').textContent=uiText('通道配置已保存');
+    await loadChannelConfigs();
+  } catch(error) { document.getElementById('channel-result').textContent=String(error); }
 };
 
 async function createSecretaryDraft() {

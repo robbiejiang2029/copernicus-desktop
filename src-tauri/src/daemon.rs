@@ -448,6 +448,19 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             last_tested_at TEXT,
             last_synced_at TEXT,
             created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS channel_configs (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            provider TEXT NOT NULL CHECK(provider IN ('feishu','wecom','slack')),
+            account_id TEXT NOT NULL,
+            credential_ref TEXT NOT NULL,
+            space TEXT NOT NULL CHECK(space IN ('work','life')),
+            enabled INTEGER NOT NULL DEFAULT 1,
+            status TEXT NOT NULL DEFAULT 'not_tested',
+            last_tested_at TEXT,
+            last_error TEXT,
+            created_at TEXT NOT NULL
         );",
     )?;
     // Forward-only migrations for databases created by earlier builds.
@@ -1034,6 +1047,211 @@ pub async fn cmd_delete_connector_config(app: AppHandle, id: String) -> Result<(
     let db = daemon.db.lock().unwrap();
     db.execute("DELETE FROM connector_configs WHERE id=?1", [id])
         .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+#[derive(Serialize, Debug)]
+pub struct ChannelConfig {
+    pub id: String,
+    pub name: String,
+    pub provider: String,
+    pub account_id: String,
+    pub space: String,
+    pub enabled: bool,
+    pub status: String,
+    pub has_secret: bool,
+    pub last_tested_at: Option<String>,
+    pub last_error: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct ChannelConfigInput {
+    pub id: String,
+    pub name: String,
+    pub provider: String,
+    pub account_id: String,
+    pub secret: String,
+    pub space: String,
+    pub enabled: bool,
+}
+
+fn list_channel_configs(db: &Connection) -> Result<Vec<ChannelConfig>, String> {
+    let mut stmt = db.prepare("SELECT id,name,provider,account_id,credential_ref,space,enabled,status,last_tested_at,last_error FROM channel_configs ORDER BY created_at DESC")
+        .map_err(|error| error.to_string())?;
+    let rows = stmt
+        .query_map([], |row| {
+            let credential: String = row.get(4)?;
+            Ok(ChannelConfig {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                provider: row.get(2)?,
+                account_id: row.get(3)?,
+                space: row.get(5)?,
+                enabled: row.get::<_, i64>(6)? != 0,
+                status: row.get(7)?,
+                has_secret: load_provider_key(&credential).is_some(),
+                last_tested_at: row.get(8)?,
+                last_error: row.get(9)?,
+            })
+        })
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    Ok(rows)
+}
+
+#[tauri::command]
+pub async fn cmd_list_channel_configs(app: AppHandle) -> Result<Vec<ChannelConfig>, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    list_channel_configs(&db)
+}
+
+#[tauri::command]
+pub async fn cmd_save_channel_config(
+    app: AppHandle,
+    mut input: ChannelConfigInput,
+) -> Result<ChannelConfig, String> {
+    input.name = input.name.trim().to_string();
+    input.account_id = input.account_id.trim().to_string();
+    if input.name.is_empty() || input.account_id.is_empty() {
+        return Err("请填写通道名称和应用标识".into());
+    }
+    if !matches!(input.provider.as_str(), "feishu" | "wecom" | "slack") {
+        return Err("暂不支持此通道".into());
+    }
+    if !matches!(input.space.as_str(), "work" | "life") {
+        return Err("通道空间无效".into());
+    }
+    if input.id.trim().is_empty() {
+        input.id = Uuid::new_v4().to_string();
+    }
+    let credential_ref = format!("channel:{}", input.id);
+    if !input.secret.is_empty() {
+        store_provider_key(&credential_ref, &input.secret)?;
+    }
+    if load_provider_key(&credential_ref).is_none() {
+        return Err("请填写通道密钥或令牌".into());
+    }
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    db.execute("INSERT INTO channel_configs(id,name,provider,account_id,credential_ref,space,enabled,status,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,'not_tested',?8)
+        ON CONFLICT(id) DO UPDATE SET name=excluded.name,provider=excluded.provider,account_id=excluded.account_id,space=excluded.space,enabled=excluded.enabled,status='not_tested',last_error=NULL",
+        rusqlite::params![input.id,input.name,input.provider,input.account_id,credential_ref,input.space,input.enabled as i64,chrono::Utc::now().to_rfc3339()]).map_err(|error| error.to_string())?;
+    list_channel_configs(&db)?
+        .into_iter()
+        .find(|item| item.id == input.id)
+        .ok_or_else(|| "通道保存失败".into())
+}
+
+async fn test_channel(provider: &str, account_id: &str, secret: &str) -> Result<(), String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|error| error.to_string())?;
+    let response = match provider {
+        "feishu" => {
+            client
+                .post("https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal")
+                .json(&serde_json::json!({"app_id":account_id,"app_secret":secret}))
+                .send()
+                .await
+        }
+        "wecom" => {
+            client
+                .get("https://qyapi.weixin.qq.com/cgi-bin/gettoken")
+                .query(&[("corpid", account_id), ("corpsecret", secret)])
+                .send()
+                .await
+        }
+        "slack" => {
+            client
+                .post("https://slack.com/api/auth.test")
+                .bearer_auth(secret)
+                .send()
+                .await
+        }
+        _ => return Err("暂不支持此通道".into()),
+    }
+    .map_err(|error| format!("无法连接通道服务：{error}"))?;
+    let status = response.status();
+    let body: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|error| format!("通道返回无法解析：{error}"))?;
+    let success = match provider {
+        "feishu" => body.get("code").and_then(|value| value.as_i64()) == Some(0),
+        "wecom" => body.get("errcode").and_then(|value| value.as_i64()) == Some(0),
+        "slack" => body.get("ok").and_then(|value| value.as_bool()) == Some(true),
+        _ => false,
+    };
+    if success {
+        Ok(())
+    } else {
+        Err(format!(
+            "通道认证失败（HTTP {status}）：{}",
+            body.get("msg")
+                .or_else(|| body.get("errmsg"))
+                .or_else(|| body.get("error"))
+                .and_then(|value| value.as_str())
+                .unwrap_or("请核对应用标识、密钥和权限")
+        ))
+    }
+}
+
+#[tauri::command]
+pub async fn cmd_test_channel_config(app: AppHandle, id: String) -> Result<(), String> {
+    let (provider, account_id, credential_ref) = {
+        let daemon = app.state::<Daemon>();
+        let db = daemon.db.lock().unwrap();
+        db.query_row(
+            "SELECT provider,account_id,credential_ref FROM channel_configs WHERE id=?1",
+            [&id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .map_err(|_| "通道不存在".to_string())?
+    };
+    let secret = load_provider_key(&credential_ref)
+        .ok_or_else(|| "系统凭证库中没有此通道密钥".to_string())?;
+    let result = test_channel(&provider, &account_id, &secret).await;
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    db.execute(
+        "UPDATE channel_configs SET status=?1,last_tested_at=?2,last_error=?3 WHERE id=?4",
+        rusqlite::params![
+            if result.is_ok() { "ready" } else { "error" },
+            chrono::Utc::now().to_rfc3339(),
+            result.as_ref().err(),
+            id
+        ],
+    )
+    .map_err(|error| error.to_string())?;
+    result
+}
+
+#[tauri::command]
+pub async fn cmd_delete_channel_config(app: AppHandle, id: String) -> Result<(), String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    let credential: Option<String> = db
+        .query_row(
+            "SELECT credential_ref FROM channel_configs WHERE id=?1",
+            [&id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    db.execute("DELETE FROM channel_configs WHERE id=?1", [&id])
+        .map_err(|error| error.to_string())?;
+    if let Some(credential) = credential {
+        store_provider_key(&credential, "")?;
+    }
     Ok(())
 }
 
