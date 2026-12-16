@@ -7,7 +7,7 @@
 | 状态 | 进入条件 | 退出条件 |
 | --- | --- | --- |
 | S0 · 冻结开发 | 0.4.0 功能与文档冻结，其他任务暂停 | 版本、测试与文档一致 |
-| S1 · 本地质量门 | 103 项 Rust、12 项前端回归、格式与空白检查通过 | Windows 构建开始 |
+| S1 · 本地质量门 | 104 项 Rust、13 项前端回归、格式与空白检查通过 | Windows 构建开始 |
 | S2 · Windows 构建 | 从冻结提交生成 NSIS | 安装包生成并记录唯一哈希 |
 | S3 · Windows 验收 | 先卸载旧版，再安装 0.4.0，核对版本与核心流程 | 安装、启动和核心流程通过 |
 | S4 · Intel Mac 构建 | 同一提交生成 x86_64 DMG，通过架构和镜像校验 | DMG 与唯一哈希生成 |
@@ -24,7 +24,7 @@
 - S1 已完成。
 - S2 已完成。
 - S3 已完成。Windows 安装版版本为 0.4.0，当前测试包未签名。
-- S4 进行中。GitHub Actions 运行 `49594993693`，Intel Mac 等待 macOS Runner。
+- S4 阻塞。RC2 GitHub Actions 运行 `49757422966` 的 Windows 构建成功，Intel Mac 在执行任何步骤前因 GitHub 标准 macOS Runner 容量不足而取消。Intel larger Runner 又因账户付款失败或 Actions 支出上限无法启动。下一路径是重试标准 Runner，或在用户 Intel Mac 注册自托管 Runner并构建 `v0.4.0-rc.2`。
 - S5 至 S8 未开始。
 
 ## 阻塞规则

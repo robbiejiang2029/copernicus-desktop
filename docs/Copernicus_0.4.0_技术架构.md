@@ -78,7 +78,7 @@ CLI Adapter 只执行已登记程序、精确参数白名单和固定工作目�
 
 ## 十一、测试与质量门
 
-0.4.0 当前质量门包括 103 项 Rust 测试和 12 项 Node 前端或契约回归。Windows 每次构建后执行旧版卸载、新版安装和启动验收。
+0.4.0 当前质量门包括 104 项 Rust 测试和 13 项 Node 前端或契约回归。Windows 每次构建后执行旧版卸载、新版安装和启动验收。
 
 Intel Mac 工作流使用 `x86_64-apple-darwin`，构建 DMG 后运行 `lipo -verify_arch x86_64` 和 `hdiutil verify`。CI 产物仍需在 Intel Mac 原机完成 GUI、TCC、Keychain、Ollama、升级和卸载验收。
 

@@ -17,7 +17,7 @@
 | 平台 | 构建 | 签名 | 原机验收 |
 | --- | --- | --- | --- |
 | Windows x64 | 本机 NSIS 已构建 | 未签名 | 已完成替换安装与核心流程验收 |
-| Intel Mac x86_64 | GitHub Actions 构建中 | 未签名、未公证 | 待用户 Intel Mac 验收 |
+| Intel Mac x86_64 | 托管 Runner 阻塞，自托管流程已准备 | 未签名、未公证 | 待 DMG 与用户 Intel Mac 验收 |
 
 ## 唯一哈希规则
 
@@ -33,3 +33,5 @@ Copernicus 0.4.0 不内置 Ollama 或模型。用户只需安装一次 Ollama，
 ## 当前提交
 
 Windows 与 Intel Mac 必须从同一个 Git 提交构建。发布标签为 `v0.4.0-rc.2`。只有两个平台产物、架构校验和哈希均完成后，才创建统一预发布。
+
+RC2 标签指向功能提交 `5b5029c4d1efbd9cfdb395d3c8ad18460cf8116e`。Windows 安装包由该功能提交对应源码构建。后续仅修改发布文档，不改变 RC2 二进制源码。Intel Mac 必须检出同一 RC2 标签构建。
