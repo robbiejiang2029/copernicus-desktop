@@ -277,6 +277,14 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             status TEXT NOT NULL DEFAULT 'pending',
             result TEXT,
             agent_id TEXT,
+            goal TEXT,
+            plan_steps TEXT,
+            verification TEXT,
+            artifact_path TEXT,
+            artifact_kind TEXT CHECK(artifact_kind IN
+                ('markdown','code','video_materials','calendar_report','email_report')),
+            paused INTEGER NOT NULL DEFAULT 0,
+            device_id TEXT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );
@@ -535,6 +543,17 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
         ),
         ("deferred_updates", "space", "TEXT NOT NULL DEFAULT 'work'"),
         ("tasks", "agent_id", "TEXT"),
+        ("tasks", "goal", "TEXT"),
+        ("tasks", "plan_steps", "TEXT"),
+        ("tasks", "verification", "TEXT"),
+        ("tasks", "artifact_path", "TEXT"),
+        (
+            "tasks",
+            "artifact_kind",
+            "TEXT CHECK(artifact_kind IN ('markdown','code','video_materials','calendar_report','email_report'))",
+        ),
+        ("tasks", "paused", "INTEGER NOT NULL DEFAULT 0"),
+        ("tasks", "device_id", "TEXT"),
         (
             "cli_adapters",
             "work_dir",
@@ -2616,6 +2635,31 @@ fn spawn_task_execution(
     assistant_mode: String,
 ) {
     tokio::spawn(async move {
+        // 设备派发闸门：任务绑定目标设备时，执行前必须过阶段 3 派发闸门；
+        // 离线/已移除/身份丢失的设备一律拒绝执行，不冒充成功。
+        {
+            let daemon = app.state::<Daemon>();
+            let db = daemon.db.lock().unwrap();
+            let now = chrono::Utc::now().to_rfc3339();
+            if let Err(error) = ensure_task_dispatchable(&db, &task_id, &space) {
+                let _ = db.execute(
+                    "UPDATE tasks SET status='failed',result=?1,updated_at=?2 WHERE id=?3 AND space=?4",
+                    rusqlite::params![format!("派发被拒绝：{error}"), now, task_id, space],
+                );
+                write_audit(
+                    &db,
+                    "task_dispatch_rejected",
+                    &format!("task_id={task_id}; {error}"),
+                    &RiskLevel::L1,
+                );
+                app.emit(
+                    "task-updated",
+                    serde_json::json!({"id": task_id, "status": "failed", "space": space, "deferred": false}),
+                )
+                .ok();
+                return;
+            }
+        }
         let sys_prompt = { employee_system_prompt(&employee, &assistant_mode) };
         let (route, result) = {
             let daemon = app.state::<Daemon>();
@@ -3808,7 +3852,7 @@ mod delete_task_tests {
 
 fn tasks_in_space(db: &Connection, space: &str, limit: i64) -> Result<Vec<TaskItem>, String> {
     let mut stmt = db.prepare(
-        "SELECT id,title,employee,status,created_at FROM tasks WHERE space=?1 ORDER BY created_at DESC LIMIT ?2",
+        "SELECT id,title,employee,status,created_at,goal,paused,artifact_path,artifact_kind FROM tasks WHERE space=?1 ORDER BY created_at DESC LIMIT ?2",
     ).map_err(|e| e.to_string())?;
     let items = stmt
         .query_map(rusqlite::params![space, limit], |r| {
@@ -3821,6 +3865,10 @@ fn tasks_in_space(db: &Connection, space: &str, limit: i64) -> Result<Vec<TaskIt
                     .parse()
                     .unwrap_or(TaskStatus::Pending),
                 created_at: r.get(4)?,
+                goal: r.get(5)?,
+                paused: r.get::<_, i64>(6)? != 0,
+                artifact_path: r.get(7)?,
+                artifact_kind: r.get(8)?,
             })
         })
         .map_err(|e| e.to_string())?
@@ -3843,6 +3891,868 @@ fn task_result_in_space(db: &Connection, id: &str, space: &str) -> Result<String
         |r| r.get::<_, String>(0),
     )
     .map_err(|e| e.to_string())
+}
+
+// ── Task loop: goal → plan → execution → verification → artifact → audit ─────
+
+const TASK_ARTIFACT_KINDS: [&str; 5] = [
+    "markdown",
+    "code",
+    "video_materials",
+    "calendar_report",
+    "email_report",
+];
+
+fn task_is_active(status: &str) -> bool {
+    matches!(status, "pending" | "running" | "wait_approval")
+}
+
+struct TaskLoopRow {
+    status: String,
+    paused: bool,
+    device_id: Option<String>,
+    agent_id: Option<String>,
+}
+
+fn load_task_loop_row(db: &Connection, id: &str, space: &str) -> Result<TaskLoopRow, String> {
+    db.query_row(
+        "SELECT status,paused,device_id,agent_id FROM tasks WHERE id=?1 AND space=?2",
+        rusqlite::params![id, space],
+        |r| {
+            Ok(TaskLoopRow {
+                status: r.get(0)?,
+                paused: r.get::<_, i64>(1)? != 0,
+                device_id: r.get(2)?,
+                agent_id: r.get(3)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(|e| e.to_string())?
+    .ok_or_else(|| "找不到当前空间里的这条任务".to_string())
+}
+
+/// 任务派发闸门：任务绑定了目标设备时，执行/恢复前必须过阶段 3 的
+/// `ensure_device_dispatchable`——离线/已移除/身份丢失/未知设备一律拒绝，
+/// 不允许“离线却报成功”。
+fn ensure_task_dispatchable(db: &Connection, id: &str, space: &str) -> Result<(), String> {
+    let row = load_task_loop_row(db, id, space)?;
+    match row.device_id.as_deref() {
+        Some(device_id) => ensure_device_dispatchable(db, device_id),
+        None => Ok(()),
+    }
+}
+
+/// 设置/更新任务目标（真实输入）。计划可选：简单任务无计划是合法的；
+/// 未显式给出计划时保留原计划。
+fn set_task_goal_in_space(
+    db: &Connection,
+    id: &str,
+    goal: &str,
+    plan: Option<Vec<String>>,
+    space: &str,
+) -> Result<(), String> {
+    let goal = goal.trim();
+    if goal.is_empty() {
+        return Err("任务目标不能为空".into());
+    }
+    let plan_json = plan
+        .map(|steps| {
+            let steps: Vec<String> = steps.into_iter().map(|s| s.trim().to_string()).collect();
+            if steps.is_empty() || steps.iter().any(|s| s.is_empty()) {
+                return Err("计划步骤不能为空".to_string());
+            }
+            serde_json::to_string(&steps).map_err(|e| e.to_string())
+        })
+        .transpose()?;
+    let now = chrono::Utc::now().to_rfc3339();
+    let changed = db
+        .execute(
+            "UPDATE tasks SET goal=?1, plan_steps=COALESCE(?2, plan_steps), updated_at=?3
+             WHERE id=?4 AND space=?5",
+            rusqlite::params![goal, plan_json, now, id, space],
+        )
+        .map_err(|e| e.to_string())?;
+    if changed != 1 {
+        return Err("找不到当前空间里的这条任务".into());
+    }
+    write_audit(
+        db,
+        "task_goal_set",
+        &format!("task_id={id}; goal={goal}"),
+        &RiskLevel::L1,
+    );
+    Ok(())
+}
+
+/// 记录验证记录（方法 + 结果 + 时间），追加到任务的 verification JSON 数组。
+fn record_task_verification_in_space(
+    db: &Connection,
+    id: &str,
+    method: &str,
+    result: &str,
+    space: &str,
+) -> Result<(), String> {
+    if method.trim().is_empty() || result.trim().is_empty() {
+        return Err("验证方法和结果都不能为空".into());
+    }
+    load_task_loop_row(db, id, space)?;
+    let existing: Option<String> = db
+        .query_row(
+            "SELECT verification FROM tasks WHERE id=?1 AND space=?2",
+            rusqlite::params![id, space],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let mut records: Vec<serde_json::Value> = existing
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_default();
+    records.push(serde_json::json!({
+        "method": method.trim(),
+        "result": result.trim(),
+        "at": chrono::Utc::now().to_rfc3339(),
+    }));
+    let serialized = serde_json::to_string(&records).map_err(|e| e.to_string())?;
+    db.execute(
+        "UPDATE tasks SET verification=?1, updated_at=?2 WHERE id=?3 AND space=?4",
+        rusqlite::params![serialized, chrono::Utc::now().to_rfc3339(), id, space],
+    )
+    .map_err(|e| e.to_string())?;
+    write_audit(
+        db,
+        "task_verification_recorded",
+        &format!("task_id={id}; method={}", method.trim()),
+        &RiskLevel::L1,
+    );
+    Ok(())
+}
+
+/// 挂接真实成果产物：文件必须真实存在于磁盘且是文件（不是目录），
+/// 类型必须属于四场景成果类别。可打开、可修改的成果才允许进入产品。
+fn attach_task_artifact_in_space(
+    db: &Connection,
+    id: &str,
+    path: &str,
+    kind: &str,
+    space: &str,
+) -> Result<(), String> {
+    let path = path.trim();
+    if !TASK_ARTIFACT_KINDS.contains(&kind) {
+        return Err(format!(
+            "成果类型无效：{kind}（可选 markdown / code / video_materials / calendar_report / email_report）"
+        ));
+    }
+    let metadata =
+        std::fs::metadata(path).map_err(|_| format!("成果文件不存在或不可访问：{path}"))?;
+    if !metadata.is_file() {
+        return Err("成果必须是真实文件，不能是目录".into());
+    }
+    load_task_loop_row(db, id, space)?;
+    db.execute(
+        "UPDATE tasks SET artifact_path=?1, artifact_kind=?2, updated_at=?3 WHERE id=?4 AND space=?5",
+        rusqlite::params![path, kind, chrono::Utc::now().to_rfc3339(), id, space],
+    )
+    .map_err(|e| e.to_string())?;
+    write_audit(
+        db,
+        "task_artifact_attached",
+        &format!("task_id={id}; kind={kind}; path={path}"),
+        &RiskLevel::L1,
+    );
+    Ok(())
+}
+
+/// 暂停：只置暂停位，不改动目标、计划或原指令。
+fn pause_task_in_space(db: &Connection, id: &str, space: &str) -> Result<(), String> {
+    let row = load_task_loop_row(db, id, space)?;
+    if !task_is_active(&row.status) {
+        return Err("已结束的任务不能暂停".into());
+    }
+    if row.paused {
+        return Err("任务已处于暂停状态".into());
+    }
+    db.execute(
+        "UPDATE tasks SET paused=1, updated_at=?1 WHERE id=?2 AND space=?3",
+        rusqlite::params![chrono::Utc::now().to_rfc3339(), id, space],
+    )
+    .map_err(|e| e.to_string())?;
+    write_audit(db, "task_paused", &format!("task_id={id}"), &RiskLevel::L1);
+    Ok(())
+}
+
+/// 恢复：清除暂停位；恢复不改变原指令。任务绑定了目标设备时，
+/// 恢复即重新派发，必须先过设备派发闸门。
+fn resume_task_in_space(db: &Connection, id: &str, space: &str) -> Result<(), String> {
+    let row = load_task_loop_row(db, id, space)?;
+    if !task_is_active(&row.status) {
+        return Err("已结束的任务不能恢复".into());
+    }
+    if !row.paused {
+        return Err("任务不在暂停状态".into());
+    }
+    if let Some(device_id) = row.device_id.as_deref() {
+        ensure_device_dispatchable(db, device_id)?;
+    }
+    db.execute(
+        "UPDATE tasks SET paused=0, updated_at=?1 WHERE id=?2 AND space=?3",
+        rusqlite::params![chrono::Utc::now().to_rfc3339(), id, space],
+    )
+    .map_err(|e| e.to_string())?;
+    write_audit(
+        db,
+        "task_resumed",
+        &format!("task_id={id}; 原指令不变"),
+        &RiskLevel::L1,
+    );
+    Ok(())
+}
+
+/// 停止：任务置 cancelled、清除暂停位并写审计。任务挂链到 Agent 时如实
+/// 标注后端没有单独可取消的进程句柄——进程结果以真实退出为准，任务行
+/// 已取消后不再被执行结果覆盖（见 finish_agent_task 的状态闸门）。
+fn stop_task_in_space(db: &Connection, id: &str, space: &str) -> Result<(), String> {
+    let row = load_task_loop_row(db, id, space)?;
+    if !task_is_active(&row.status) {
+        return Err("已结束的任务不能停止".into());
+    }
+    db.execute(
+        "UPDATE tasks SET status='cancelled', paused=0, result=?1, updated_at=?2 WHERE id=?3 AND space=?4",
+        rusqlite::params![
+            "任务已停止",
+            chrono::Utc::now().to_rfc3339(),
+            id,
+            space
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    let detail = match row.agent_id.as_deref() {
+        Some(agent_id) => format!(
+            "task_id={id}; agent_id={agent_id}; 任务记录已取消；后端无可单独取消的进程句柄，进程结果以真实退出为准"
+        ),
+        None => format!("task_id={id}; 任务记录已取消"),
+    };
+    write_audit(db, "task_stopped", &detail, &RiskLevel::L1);
+    Ok(())
+}
+
+/// 接管：任务转为人工持有（暂停位 + 审计）。状态保持不变——在途的
+/// 后端执行不被打断、其真实结果仍会如实写回，不冒充“已中断”。
+fn takeover_task_in_space(db: &Connection, id: &str, space: &str) -> Result<(), String> {
+    let row = load_task_loop_row(db, id, space)?;
+    if !task_is_active(&row.status) {
+        return Err("已结束的任务无需接管".into());
+    }
+    db.execute(
+        "UPDATE tasks SET paused=1, updated_at=?1 WHERE id=?2 AND space=?3",
+        rusqlite::params![chrono::Utc::now().to_rfc3339(), id, space],
+    )
+    .map_err(|e| e.to_string())?;
+    write_audit(
+        db,
+        "task_taken_over",
+        &format!("task_id={id}; 任务转为人工持有；在途后端执行不中断，结果仍如实写回"),
+        &RiskLevel::L1,
+    );
+    Ok(())
+}
+
+/// 绑定目标设备：绑定前要求设备真实存在；派发闸门在执行/恢复时生效。
+/// 传空字符串解除绑定。
+fn bind_task_device_in_space(
+    db: &Connection,
+    id: &str,
+    device_id: &str,
+    space: &str,
+) -> Result<(), String> {
+    load_task_loop_row(db, id, space)?;
+    let device_id = device_id.trim();
+    if !device_id.is_empty() {
+        let exists: Option<i64> = db
+            .query_row("SELECT 1 FROM devices WHERE id=?1", [device_id], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if exists.is_none() {
+            return Err("设备不存在".into());
+        }
+    }
+    let value = if device_id.is_empty() {
+        None
+    } else {
+        Some(device_id)
+    };
+    db.execute(
+        "UPDATE tasks SET device_id=?1, updated_at=?2 WHERE id=?3 AND space=?4",
+        rusqlite::params![value, chrono::Utc::now().to_rfc3339(), id, space],
+    )
+    .map_err(|e| e.to_string())?;
+    write_audit(
+        db,
+        "task_device_bound",
+        &format!("task_id={id}; device_id={}", device_id.trim()),
+        &RiskLevel::L1,
+    );
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct VerificationRecord {
+    pub method: String,
+    pub result: String,
+    pub at: String,
+}
+
+#[derive(Serialize)]
+pub struct TaskDetail {
+    pub id: String,
+    pub title: String,
+    pub status: String,
+    pub paused: bool,
+    pub goal: Option<String>,
+    pub verification: Vec<VerificationRecord>,
+    pub artifact_path: Option<String>,
+    pub artifact_kind: Option<String>,
+    pub result: String,
+}
+
+fn parse_verification(raw: &str) -> Vec<VerificationRecord> {
+    match serde_json::from_str::<Vec<serde_json::Value>>(raw) {
+        Ok(values) => values
+            .into_iter()
+            .map(|value| VerificationRecord {
+                method: value
+                    .get("method")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("记录")
+                    .to_string(),
+                result: value
+                    .get("result")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                at: value
+                    .get("at")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+            })
+            .collect(),
+        // 历史或损坏数据如实展示原始内容，不丢弃、不伪装成结构化记录。
+        Err(_) => vec![VerificationRecord {
+            method: "原始记录".into(),
+            result: raw.to_string(),
+            at: String::new(),
+        }],
+    }
+}
+
+fn task_detail_in_space(db: &Connection, id: &str, space: &str) -> Result<TaskDetail, String> {
+    db.query_row(
+        "SELECT id,title,status,paused,goal,verification,artifact_path,artifact_kind,COALESCE(result,'')
+         FROM tasks WHERE id=?1 AND space=?2",
+        rusqlite::params![id, space],
+        |r| {
+            let verification_raw: Option<String> = r.get(5)?;
+            Ok(TaskDetail {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                status: r.get(2)?,
+                paused: r.get::<_, i64>(3)? != 0,
+                goal: r.get(4)?,
+                verification: verification_raw
+                    .as_deref()
+                    .map(parse_verification)
+                    .unwrap_or_default(),
+                artifact_path: r.get(6)?,
+                artifact_kind: r.get(7)?,
+                result: r.get(8)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(|e| e.to_string())?
+    .ok_or_else(|| "找不到当前空间里的这条任务".to_string())
+}
+
+#[tauri::command]
+pub async fn cmd_set_task_goal(
+    app: AppHandle,
+    id: String,
+    goal: String,
+    plan: Option<Vec<String>>,
+) -> Result<(), String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    set_task_goal_in_space(
+        &db,
+        &id,
+        &goal,
+        plan,
+        &crate::brain::selected_ontology_space(&db),
+    )
+}
+
+#[tauri::command]
+pub async fn cmd_record_task_verification(
+    app: AppHandle,
+    id: String,
+    method: String,
+    result: String,
+) -> Result<(), String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    record_task_verification_in_space(
+        &db,
+        &id,
+        &method,
+        &result,
+        &crate::brain::selected_ontology_space(&db),
+    )
+}
+
+#[tauri::command]
+pub async fn cmd_attach_task_artifact(
+    app: AppHandle,
+    id: String,
+    path: String,
+    kind: String,
+) -> Result<(), String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    attach_task_artifact_in_space(
+        &db,
+        &id,
+        &path,
+        &kind,
+        &crate::brain::selected_ontology_space(&db),
+    )
+}
+
+#[tauri::command]
+pub async fn cmd_pause_task(app: AppHandle, id: String) -> Result<(), String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    pause_task_in_space(&db, &id, &crate::brain::selected_ontology_space(&db))
+}
+
+#[tauri::command]
+pub async fn cmd_resume_task(app: AppHandle, id: String) -> Result<(), String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    resume_task_in_space(&db, &id, &crate::brain::selected_ontology_space(&db))
+}
+
+#[tauri::command]
+pub async fn cmd_stop_task(app: AppHandle, id: String) -> Result<(), String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    stop_task_in_space(&db, &id, &crate::brain::selected_ontology_space(&db))
+}
+
+#[tauri::command]
+pub async fn cmd_takeover_task(app: AppHandle, id: String) -> Result<(), String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    takeover_task_in_space(&db, &id, &crate::brain::selected_ontology_space(&db))
+}
+
+#[tauri::command]
+pub async fn cmd_bind_task_device(
+    app: AppHandle,
+    id: String,
+    device_id: String,
+) -> Result<(), String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    bind_task_device_in_space(
+        &db,
+        &id,
+        &device_id,
+        &crate::brain::selected_ontology_space(&db),
+    )
+}
+
+#[tauri::command]
+pub async fn cmd_get_task_detail(app: AppHandle, id: String) -> Result<TaskDetail, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    task_detail_in_space(&db, &id, &crate::brain::selected_ontology_space(&db))
+}
+
+#[cfg(test)]
+mod task_loop_tests {
+    use super::{
+        attach_task_artifact_in_space, bind_task_device_in_space, ensure_task_dispatchable,
+        init_schema, pause_task_in_space, record_task_verification_in_space, resume_task_in_space,
+        set_task_goal_in_space, stop_task_in_space, takeover_task_in_space, task_detail_in_space,
+        task_is_active,
+    };
+    use rusqlite::Connection;
+
+    fn task_loop_db() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        db.execute(
+            "INSERT INTO tasks(id,space,assistant_mode,title,employee,status,created_at,updated_at)
+             VALUES('t1','work','work','闭环任务','majordomo','running','now','now')",
+            [],
+        )
+        .unwrap();
+        db
+    }
+
+    fn audit_count(db: &Connection, event: &str) -> i64 {
+        db.query_row(
+            "SELECT COUNT(*) FROM audit_logs WHERE event=?1",
+            [event],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    fn device(db: &Connection, id: &str, is_local: i64, last_seen: &str) {
+        db.execute(
+            "INSERT INTO devices(id,name,platform,arch,is_local,removed,last_seen_at,created_at)
+             VALUES(?1,'设备','windows','x86_64',?2,0,?3,'now')",
+            rusqlite::params![id, is_local, last_seen],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn goal_and_optional_plan_are_recorded_and_audited() {
+        let db = task_loop_db();
+        // 计划可选：不传计划是合法的，plan_steps 保持 NULL。
+        set_task_goal_in_space(&db, "t1", "写一篇发布稿", None, "work").unwrap();
+        let (goal, plan): (String, Option<String>) = db
+            .query_row("SELECT goal,plan_steps FROM tasks WHERE id='t1'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(goal, "写一篇发布稿");
+        assert_eq!(plan, None);
+        // 显式计划以 JSON 数组落库。
+        set_task_goal_in_space(
+            &db,
+            "t1",
+            "写一篇发布稿",
+            Some(vec!["列大纲".to_string(), "成稿".to_string()]),
+            "work",
+        )
+        .unwrap();
+        let plan: String = db
+            .query_row("SELECT plan_steps FROM tasks WHERE id='t1'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(plan, r#"["列大纲","成稿"]"#);
+        assert_eq!(audit_count(&db, "task_goal_set"), 2);
+        // 空目标拒绝。
+        assert!(set_task_goal_in_space(&db, "t1", "  ", None, "work").is_err());
+        // 不存在的任务拒绝。
+        assert!(set_task_goal_in_space(&db, "t-none", "目标", None, "work").is_err());
+    }
+
+    #[test]
+    fn verification_records_append_method_result_and_time() {
+        let db = task_loop_db();
+        record_task_verification_in_space(&db, "t1", "UTF-8 校验", "通过", "work").unwrap();
+        record_task_verification_in_space(&db, "t1", "不覆盖原文", "原文件未改动", "work").unwrap();
+        let detail = task_detail_in_space(&db, "t1", "work").unwrap();
+        assert_eq!(detail.verification.len(), 2);
+        assert_eq!(detail.verification[0].method, "UTF-8 校验");
+        assert_eq!(detail.verification[1].result, "原文件未改动");
+        assert!(detail.verification[0].at.contains('T'), "验证时间应落库");
+        assert_eq!(audit_count(&db, "task_verification_recorded"), 2);
+        assert!(record_task_verification_in_space(&db, "t1", "", "结果", "work").is_err());
+    }
+
+    #[test]
+    fn artifact_attach_requires_real_file() {
+        let db = task_loop_db();
+        let directory =
+            std::env::temp_dir().join(format!("copernicus-loop-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("draft.md");
+        std::fs::write(&path, "# 发布稿").unwrap();
+        // 真实存在的文件可以挂链。
+        attach_task_artifact_in_space(&db, "t1", path.to_str().unwrap(), "markdown", "work")
+            .unwrap();
+        let detail = task_detail_in_space(&db, "t1", "work").unwrap();
+        assert_eq!(
+            detail.artifact_path.as_deref(),
+            Some(path.to_str().unwrap())
+        );
+        assert_eq!(detail.artifact_kind.as_deref(), Some("markdown"));
+        assert_eq!(audit_count(&db, "task_artifact_attached"), 1);
+        // 不存在的路径拒绝。
+        let missing = directory.join("missing.md");
+        assert!(attach_task_artifact_in_space(
+            &db,
+            "t1",
+            missing.to_str().unwrap(),
+            "markdown",
+            "work"
+        )
+        .unwrap_err()
+        .contains("成果文件不存在"));
+        // 目录不能冒充文件成果。
+        assert!(attach_task_artifact_in_space(
+            &db,
+            "t1",
+            directory.to_str().unwrap(),
+            "markdown",
+            "work"
+        )
+        .unwrap_err()
+        .contains("真实文件"));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn artifact_kind_is_validated() {
+        let db = task_loop_db();
+        let directory =
+            std::env::temp_dir().join(format!("copernicus-loop-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("out.bin");
+        std::fs::write(&path, b"x").unwrap();
+        assert!(
+            attach_task_artifact_in_space(&db, "t1", path.to_str().unwrap(), "png", "work")
+                .unwrap_err()
+                .contains("成果类型无效")
+        );
+        for kind in [
+            "markdown",
+            "code",
+            "video_materials",
+            "calendar_report",
+            "email_report",
+        ] {
+            attach_task_artifact_in_space(&db, "t1", path.to_str().unwrap(), kind, "work").unwrap();
+        }
+        let kind: String = db
+            .query_row("SELECT artifact_kind FROM tasks WHERE id='t1'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(kind, "email_report");
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn pause_and_resume_preserve_the_original_instruction() {
+        let db = task_loop_db();
+        set_task_goal_in_space(&db, "t1", "原始目标", None, "work").unwrap();
+        pause_task_in_space(&db, "t1", "work").unwrap();
+        assert_eq!(audit_count(&db, "task_paused"), 1);
+        let (paused, title, goal): (i64, String, String) = db
+            .query_row(
+                "SELECT paused,title,goal FROM tasks WHERE id='t1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (paused, title.as_str(), goal.as_str()),
+            (1, "闭环任务", "原始目标")
+        );
+        // 重复暂停如实拒绝，不刷审计。
+        assert!(pause_task_in_space(&db, "t1", "work").is_err());
+        assert_eq!(audit_count(&db, "task_paused"), 1);
+        // 恢复不改变原指令。
+        resume_task_in_space(&db, "t1", "work").unwrap();
+        let paused: i64 = db
+            .query_row("SELECT paused FROM tasks WHERE id='t1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(paused, 0);
+        let goal: String = db
+            .query_row("SELECT goal FROM tasks WHERE id='t1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(goal, "原始目标");
+        assert_eq!(audit_count(&db, "task_resumed"), 1);
+        // 未暂停时恢复拒绝；已结束任务不能暂停。
+        assert!(resume_task_in_space(&db, "t1", "work").is_err());
+        db.execute("UPDATE tasks SET status='done' WHERE id='t1'", [])
+            .unwrap();
+        assert!(pause_task_in_space(&db, "t1", "work").is_err());
+        assert!(resume_task_in_space(&db, "t1", "work").is_err());
+    }
+
+    #[test]
+    fn stop_task_cancels_with_audit_and_refuses_repeat() {
+        let db = task_loop_db();
+        stop_task_in_space(&db, "t1", "work").unwrap();
+        let (status, result): (String, String) = db
+            .query_row("SELECT status,result FROM tasks WHERE id='t1'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(status, "cancelled");
+        assert!(result.contains("任务已停止"));
+        assert_eq!(audit_count(&db, "task_stopped"), 1);
+        // 已结束的任务再次停止如实拒绝。
+        assert!(stop_task_in_space(&db, "t1", "work").is_err());
+        assert_eq!(audit_count(&db, "task_stopped"), 1);
+    }
+
+    #[test]
+    fn stop_of_agent_task_honestly_notes_no_cancellable_process() {
+        let db = task_loop_db();
+        db.execute("UPDATE tasks SET agent_id='a1' WHERE id='t1'", [])
+            .unwrap();
+        stop_task_in_space(&db, "t1", "work").unwrap();
+        let detail: String = db
+            .query_row(
+                "SELECT detail FROM audit_logs WHERE event='task_stopped'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(detail.contains("agent_id=a1"));
+        assert!(detail.contains("后端无可单独取消的进程句柄"));
+        let paused: i64 = db
+            .query_row("SELECT paused FROM tasks WHERE id='t1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(paused, 0, "停止同时清除暂停位");
+    }
+
+    #[test]
+    fn takeover_marks_manual_hold_without_faking_backend_state() {
+        let db = task_loop_db();
+        takeover_task_in_space(&db, "t1", "work").unwrap();
+        let (status, paused): (String, i64) = db
+            .query_row("SELECT status,paused FROM tasks WHERE id='t1'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        // 状态保持真实：在途执行不被打断，任务转为人工持有（暂停位）。
+        assert_eq!(status, "running");
+        assert_eq!(paused, 1);
+        assert_eq!(audit_count(&db, "task_taken_over"), 1);
+        // 已结束任务无需接管。
+        db.execute("UPDATE tasks SET status='failed' WHERE id='t1'", [])
+            .unwrap();
+        assert!(takeover_task_in_space(&db, "t1", "work").is_err());
+    }
+
+    #[test]
+    fn device_gate_blocks_offline_device_on_dispatch_and_resume() {
+        let db = task_loop_db();
+        let offline = chrono::Utc::now() - chrono::Duration::hours(2);
+        // 本机设备必须有持久化身份，否则闸门如实判定“身份丢失”。
+        db.execute(
+            "INSERT INTO settings(key,value) VALUES('local_device_id','dev-local')",
+            [],
+        )
+        .unwrap();
+        device(&db, "dev-offline", 0, &offline.to_rfc3339());
+        device(&db, "dev-local", 1, &offline.to_rfc3339());
+        // 绑定不存在的设备拒绝。
+        assert!(bind_task_device_in_space(&db, "t1", "dev-none", "work").is_err());
+        bind_task_device_in_space(&db, "t1", "dev-offline", "work").unwrap();
+        // 派发闸门拒绝离线设备，不允许“离线却报成功”。
+        assert_eq!(
+            ensure_task_dispatchable(&db, "t1", "work").unwrap_err(),
+            "设备离线，不能派发任务"
+        );
+        // 恢复同样是派发路径，先暂停再恢复会被闸门拒绝。
+        pause_task_in_space(&db, "t1", "work").unwrap();
+        let error = resume_task_in_space(&db, "t1", "work").unwrap_err();
+        assert_eq!(error, "设备离线，不能派发任务");
+        let paused: i64 = db
+            .query_row("SELECT paused FROM tasks WHERE id='t1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(paused, 1, "被闸门拒绝的恢复不改变任务状态");
+        assert_eq!(audit_count(&db, "task_resumed"), 0);
+        // 换绑到本机设备后闸门放行，恢复成功。
+        bind_task_device_in_space(&db, "t1", "dev-local", "work").unwrap();
+        ensure_task_dispatchable(&db, "t1", "work").unwrap();
+        resume_task_in_space(&db, "t1", "work").unwrap();
+        assert_eq!(audit_count(&db, "task_resumed"), 1);
+        // 未绑定设备时闸门放行。
+        bind_task_device_in_space(&db, "t1", "", "work").unwrap();
+        let bound: Option<String> = db
+            .query_row("SELECT device_id FROM tasks WHERE id='t1'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(bound, None);
+        ensure_task_dispatchable(&db, "t1", "work").unwrap();
+    }
+
+    #[test]
+    fn task_detail_survives_legacy_or_malformed_verification() {
+        let db = task_loop_db();
+        db.execute(
+            "UPDATE tasks SET verification='不是JSON', goal='目标' WHERE id='t1'",
+            [],
+        )
+        .unwrap();
+        let detail = task_detail_in_space(&db, "t1", "work").unwrap();
+        assert_eq!(detail.verification.len(), 1);
+        assert_eq!(detail.verification[0].method, "原始记录");
+        assert_eq!(detail.verification[0].result, "不是JSON");
+        assert!(task_detail_in_space(&db, "t-none", "work").is_err());
+    }
+
+    #[test]
+    fn task_is_active_matches_lifecycle_states() {
+        assert!(task_is_active("pending"));
+        assert!(task_is_active("running"));
+        assert!(task_is_active("wait_approval"));
+        assert!(!task_is_active("done"));
+        assert!(!task_is_active("failed"));
+        assert!(!task_is_active("cancelled"));
+    }
+
+    #[test]
+    fn legacy_tasks_database_gains_loop_columns() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE tasks(
+                id TEXT PRIMARY KEY,
+                space TEXT NOT NULL DEFAULT 'work',
+                assistant_mode TEXT NOT NULL DEFAULT 'work',
+                title TEXT NOT NULL,
+                employee TEXT NOT NULL DEFAULT 'majordomo',
+                status TEXT NOT NULL DEFAULT 'pending',
+                result TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            INSERT INTO tasks(id,title,status,created_at,updated_at)
+            VALUES('old','旧任务','pending','now','now');",
+        )
+        .unwrap();
+        init_schema(&db);
+        let paused: i64 = db
+            .query_row("SELECT paused FROM tasks WHERE id='old'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(paused, 0);
+        let goal: Option<String> = db
+            .query_row("SELECT goal FROM tasks WHERE id='old'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(goal, None);
+        set_task_goal_in_space(&db, "old", "补上目标", None, "work").unwrap();
+        attach_task_artifact_in_space(
+            &db,
+            "old",
+            std::env::temp_dir()
+                .join("copernicus-loop-legacy.md")
+                .to_str()
+                .unwrap(),
+            "markdown",
+            "work",
+        )
+        .unwrap_err(); // 文件不存在应拒绝——旧库行存在但成果必须真实。
+        let goal: String = db
+            .query_row("SELECT goal FROM tasks WHERE id='old'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(goal, "补上目标");
+    }
 }
 
 #[tauri::command]
@@ -4997,7 +5907,9 @@ fn start_agent_task(
 
 fn finish_agent_task(db: &Connection, task_id: &str, status: &str, result: &str) {
     let _ = db.execute(
-        "UPDATE tasks SET status=?1,result=?2,updated_at=?3 WHERE id=?4",
+        // 状态闸门：任务已被用户停止（cancelled）时，迟到的进程结果
+        // 不再覆盖用户可见的停止状态。
+        "UPDATE tasks SET status=?1,result=?2,updated_at=?3 WHERE id=?4 AND status='running'",
         rusqlite::params![status, result, chrono::Utc::now().to_rfc3339(), task_id],
     );
 }
@@ -5661,7 +6573,7 @@ pub async fn cmd_get_morning_report(app: AppHandle) -> Result<MorningReport, Str
             )
             .unwrap_or(0);
         let mut stmt = db.prepare(
-            "SELECT id,title,employee,status,created_at FROM tasks ORDER BY created_at DESC LIMIT 5",
+            "SELECT id,title,employee,status,created_at,goal,paused,artifact_path,artifact_kind FROM tasks ORDER BY created_at DESC LIMIT 5",
         ).map_err(|e| e.to_string())?;
         let recent: Vec<TaskItem> = stmt
             .query_map([], |r| {
@@ -5674,6 +6586,10 @@ pub async fn cmd_get_morning_report(app: AppHandle) -> Result<MorningReport, Str
                         .parse()
                         .unwrap_or(TaskStatus::Pending),
                     created_at: r.get(4)?,
+                    goal: r.get(5)?,
+                    paused: r.get::<_, i64>(6)? != 0,
+                    artifact_path: r.get(7)?,
+                    artifact_kind: r.get(8)?,
                 })
             })
             .map_err(|e| e.to_string())?
@@ -8369,5 +9285,6 @@ fn task_label_cn(s: &TaskStatus) -> &'static str {
         TaskStatus::WaitApproval => "待审批",
         TaskStatus::Done => "完成",
         TaskStatus::Failed => "失败",
+        TaskStatus::Cancelled => "已停止",
     }
 }

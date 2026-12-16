@@ -8,6 +8,10 @@ pub struct TaskItem {
     pub employee: String,
     pub status: TaskStatus,
     pub created_at: String,
+    pub goal: Option<String>,
+    pub paused: bool,
+    pub artifact_path: Option<String>,
+    pub artifact_kind: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -18,6 +22,7 @@ pub enum TaskStatus {
     WaitApproval,
     Done,
     Failed,
+    Cancelled,
 }
 
 impl FromStr for TaskStatus {
@@ -28,6 +33,7 @@ impl FromStr for TaskStatus {
             "wait_approval" => TaskStatus::WaitApproval,
             "done" => TaskStatus::Done,
             "failed" => TaskStatus::Failed,
+            "cancelled" => TaskStatus::Cancelled,
             _ => TaskStatus::Pending,
         })
     }

@@ -1631,23 +1631,66 @@ async function loadTasks() {
   const el = document.getElementById('fs-task-list');
   if (!el) return;
   if (!tasks.length) { el.innerHTML = '<p style="font-size:11px;color:var(--muted)">暂无任务</p>'; return; }
-  el.innerHTML = tasks.map(t => `
+  el.innerHTML = tasks.map(t => {
+    const active = ['pending','running','wait_approval','waitapproval'].includes(t.status);
+    return `
     <div class="task-item" style="cursor:pointer" data-task-id="${escAttr(t.id)}" onclick="showTaskResult(this.dataset.taskId)">
       <div class="row" style="justify-content:space-between">
         <span class="task-title">${esc(t.title)}</span>
-        <span class="tag tag-${taskTagClass(t.status)}">${esc(taskLabel(t.status))}</span>
+        <span>${t.paused ? `<span class="tag tag-idle">${esc(uiText('暂停中'))}</span>` : ''}<span class="tag tag-${taskTagClass(t.status)}">${esc(taskLabel(t.status))}</span></span>
       </div>
+      ${t.goal ? `<div class="task-meta" style="margin-top:4px">${esc(uiText('目标'))}：${esc(t.goal)}</div>` : ''}
       <div class="row" style="justify-content:space-between;margin-top:4px">
         <span class="task-meta">${esc(fmtTime(t.created_at))} · 点击查看</span>
+        ${active ? `<span>
+          <button class="btn btn-ghost" style="padding:2px 7px;font-size:10px" data-paused="${t.paused ? '1' : '0'}" onclick="pauseOrResumeTask(event,this.closest('.task-item').dataset.taskId,this.dataset.paused==='1')">${t.paused ? esc(uiText('恢复')) : esc(uiText('暂停'))}</button>
+          <button class="btn btn-ghost" style="padding:2px 7px;font-size:10px" onclick="stopTask(event,this.closest('.task-item').dataset.taskId)">${esc(uiText('停止'))}</button>
+          <button class="btn btn-ghost" style="padding:2px 7px;font-size:10px" onclick="takeoverTask(event,this.closest('.task-item').dataset.taskId)">${esc(uiText('接管'))}</button>
+        </span>` : ''}
         ${['done','failed'].includes(t.status) ? `<button class="btn btn-ghost" style="padding:2px 7px;font-size:10px" data-task-title="${escAttr(t.title)}" onclick="deleteTask(event,this.closest('.task-item').dataset.taskId,this.dataset.taskTitle)">移除</button>` : ''}
       </div>
-    </div>`).join('');
+    </div>`;
+  }).join('');
 }
 function taskTagClass(s) {
-  return {pending:'idle',running:'running',waitapproval:'waiting',wait_approval:'waiting',done:'ok',failed:'error'}[s] || 'idle';
+  return {pending:'idle',running:'running',waitapproval:'waiting',wait_approval:'waiting',done:'ok',failed:'error',cancelled:'idle'}[s] || 'idle';
 }
 function taskLabel(s) {
-  return {pending:uiText('待处理'),running:uiText('正在处理'),waitapproval:uiText('等你确认'),wait_approval:uiText('等你确认'),done:uiText('已完成'),failed:uiText('未完成')}[s] || s;
+  return {pending:uiText('待处理'),running:uiText('正在处理'),waitapproval:uiText('等你确认'),wait_approval:uiText('等你确认'),done:uiText('已完成'),failed:uiText('未完成'),cancelled:uiText('已停止')}[s] || s;
+}
+async function pauseOrResumeTask(event, id, paused) {
+  event.stopPropagation();
+  try {
+    await invoke(paused ? 'cmd_resume_task' : 'cmd_pause_task', { id });
+    showToast(paused ? uiText('任务已恢复，原指令不变') : uiText('任务已暂停'));
+    await loadTasks();
+  } catch (error) {
+    showToast(String(error));
+  }
+}
+async function stopTask(event, id) {
+  event.stopPropagation();
+  if (!confirm(uiText('确认停止该任务？停止后任务标记为已停止，未完成的消息会被清理。'))) return;
+  try {
+    await invoke('cmd_stop_task', { id });
+    showToast(uiText('任务已停止'));
+    await loadTasks();
+  } catch (error) {
+    showToast(String(error));
+  }
+}
+async function takeoverTask(event, id) {
+  event.stopPropagation();
+  try {
+    await invoke('cmd_takeover_task', { id });
+    showToast(uiText('任务已转为人工接管'));
+    await loadTasks();
+  } catch (error) {
+    showToast(String(error));
+  }
+}
+function taskArtifactKindLabel(kind) {
+  return {markdown:uiText('Markdown 文稿'),code:uiText('代码'),video_materials:uiText('视频制作材料'),calendar_report:uiText('日历报告'),email_report:uiText('邮件报告')}[kind] || kind;
 }
 async function deleteTask(event, id, title) {
   event.stopPropagation();
@@ -1663,9 +1706,21 @@ async function deleteTask(event, id, title) {
 async function showTaskResult(id) {
   const seq = ontologySpaceRefreshSeq;
   try {
-    const result = await invoke('cmd_get_task_result', { id });
+    const detail = await invoke('cmd_get_task_detail', { id });
     if (seq !== ontologySpaceRefreshSeq) return;
-    document.getElementById('task-modal-body').textContent = result || uiText('（暂无结果）');
+    const lines = [];
+    if (detail.goal) lines.push(`${uiText('目标')}：${detail.goal}`);
+    lines.push(detail.result || uiText('（暂无结果）'));
+    // 成果产物只展示真实路径文本：当前前端没有既有的“打开文件/显示在文件夹”执行路径，
+    // 不提供假打开按钮（真实能力才进入产品界面）。
+    if (detail.artifact_path) {
+      lines.push(`${uiText('成果产物')}：${detail.artifact_path}（${taskArtifactKindLabel(detail.artifact_kind)}）`);
+    }
+    if (detail.verification && detail.verification.length) {
+      lines.push(`${uiText('验证记录')}：`);
+      detail.verification.forEach(v => lines.push(`· ${v.method}：${v.result}${v.at ? `（${v.at}）` : ''}`));
+    }
+    document.getElementById('task-modal-body').textContent = lines.join('\n');
     document.getElementById('task-modal').style.display = 'flex';
   } catch(e) {
     showToast(uiText('无法获取任务结果：') + e);
