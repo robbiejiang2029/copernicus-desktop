@@ -138,6 +138,7 @@ pub fn run() {
             daemon::cmd_list_devices,
             daemon::cmd_remove_device,
             daemon::cmd_list_agent_objects,
+            daemon::cmd_detect_installed_agents,
             daemon::cmd_set_cli_adapter_tier,
             daemon::cmd_revoke_cli_adapter,
             daemon::cmd_list_permission_capabilities,

@@ -5295,11 +5295,57 @@ mod cli_adapter_tests {
 #[cfg(test)]
 mod agent_tier_tests {
     use super::{
-        agent_execution_risk, agent_views, ensure_agent_execution_allowed, ensure_budget_available,
-        ensure_targets_within_workspace, init_schema, path_is_within, revoke_cli_adapter_db,
-        set_cli_adapter_tier_db, RiskLevel, AGENT_TIERS,
+        agent_execution_risk, agent_views, detect_installed_agents_in_dirs,
+        ensure_agent_execution_allowed, ensure_budget_available, ensure_targets_within_workspace,
+        init_schema, path_is_within, revoke_cli_adapter_db, set_cli_adapter_tier_db, RiskLevel,
+        AGENT_TIERS,
     };
     use rusqlite::{params, Connection};
+
+    #[test]
+    fn detects_installed_agent_by_filename_probe_only() {
+        let directory =
+            std::env::temp_dir().join(format!("copernicus-agent-detect-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::write(directory.join("codex.exe"), b"stub").unwrap();
+        let detected = super::detect_installed_agents_in_dirs(&[directory.clone()]);
+        assert_eq!(detected.len(), 1);
+        assert_eq!(detected[0].name, "Codex");
+        assert_eq!(
+            detected[0].executable,
+            directory.join("codex.exe").to_string_lossy()
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn agent_detection_misses_directories_and_unknown_names() {
+        let directory =
+            std::env::temp_dir().join(format!("copernicus-agent-miss-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(directory.join("codex.exe")).unwrap(); // 目录不算可执行文件
+        assert!(super::detect_installed_agents_in_dirs(&[directory.clone()]).is_empty());
+        std::fs::write(directory.join("some-other-tool.exe"), b"stub").unwrap();
+        assert!(super::detect_installed_agents_in_dirs(&[directory.clone()]).is_empty());
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn agent_detection_reports_each_candidate_once() {
+        let a = std::env::temp_dir().join(format!("copernicus-agent-a-{}", uuid::Uuid::new_v4()));
+        let b = std::env::temp_dir().join(format!("copernicus-agent-b-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&a).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        std::fs::write(a.join("claude.exe"), b"stub").unwrap();
+        std::fs::write(b.join("claude.cmd"), b"stub").unwrap();
+        let detected = super::detect_installed_agents_in_dirs(&[a.clone(), b]);
+        assert_eq!(detected.len(), 1);
+        // 每个候选只报第一个命中：先按目录顺序扫描，目录内再按候选文件名顺序。
+        assert_eq!(
+            detected[0].executable,
+            a.join("claude.exe").to_string_lossy()
+        );
+        std::fs::remove_dir_all(a).unwrap();
+    }
     use std::path::Path;
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
@@ -6181,6 +6227,71 @@ pub async fn cmd_list_agent_objects(app: AppHandle) -> Result<Vec<AgentObject>, 
     let daemon = app.state::<Daemon>();
     let db = daemon.db.lock().unwrap();
     agent_views(&db)
+}
+
+/// 本机已安装 CLI Agent 的检测结果。只探测文件存在性，绝不运行探测到的程序。
+#[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct DetectedAgent {
+    pub name: String,
+    pub executable: String,
+}
+
+/// 常见 CLI Agent 候选：展示名与可执行文件名。对应 0.5.0 产品定义的连接 Agent 目标；
+/// 检测不到不等于未安装，只说明常见目录里没有按名称命中。
+const AGENT_CANDIDATES: &[(&str, &[&str])] = &[
+    ("Codex", &["codex", "codex.cmd", "codex.exe"]),
+    (
+        "Claude Code",
+        &["claude", "claude.cmd", "claude.exe", "claude-code.exe"],
+    ),
+    (
+        "WorkBuddy",
+        &["workbuddy", "workbuddy.cmd", "workbuddy.exe"],
+    ),
+];
+
+/// 在给定目录里探测候选 Agent 的可执行文件。每个候选只返回第一个命中路径。
+fn detect_installed_agents_in_dirs(dirs: &[std::path::PathBuf]) -> Vec<DetectedAgent> {
+    let mut detected = Vec::new();
+    for (name, filenames) in AGENT_CANDIDATES {
+        for dir in dirs {
+            let hit = filenames.iter().find_map(|filename| {
+                let path = dir.join(filename);
+                (path.is_file()).then_some(path)
+            });
+            if let Some(path) = hit {
+                detected.push(DetectedAgent {
+                    name: (*name).to_string(),
+                    executable: path.to_string_lossy().into_owned(),
+                });
+                break;
+            }
+        }
+    }
+    detected
+}
+
+/// 自动检测结果：发现的 Agent 与系统推荐的默认授权目录（傻瓜化：不给用户抛路径问题）。
+#[derive(serde::Serialize, Debug, Clone)]
+pub struct AgentDetectionReport {
+    pub agents: Vec<DetectedAgent>,
+    pub default_workspace: String,
+}
+
+/// 自动检测本机已安装的常见 CLI Agent（Today §4.4：自动检测已安装应用、Agent、CLI），
+/// 供界面一键以只读档接入。默认授权目录取用户主目录，只读档不执行任何任务，
+/// 升级档位时会要求重新确认目录。
+#[tauri::command]
+pub async fn cmd_detect_installed_agents() -> Result<AgentDetectionReport, String> {
+    let path = std::env::var("PATH").unwrap_or_default();
+    let dirs: Vec<std::path::PathBuf> = std::env::split_paths(&path).collect();
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .unwrap_or_default();
+    Ok(AgentDetectionReport {
+        agents: detect_installed_agents_in_dirs(&dirs),
+        default_workspace: home,
+    })
 }
 
 async fn run_cli_adapter(

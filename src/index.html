@@ -1218,7 +1218,17 @@ async function loadAgents() {
   try {
     const agents = await invoke('cmd_list_agent_objects');
     target.replaceChildren();
-    if (!agents.length) { target.textContent = uiText('尚未接入任何 Agent'); return; }
+    if (!agents.length) {
+      // 傻瓜化空态：直接给出"自动检测已装 Agent"的真实路径（Today §4.4）。
+      const empty = document.createElement('div'); empty.className = 'empty-state';
+      empty.textContent = uiText('尚未接入任何 Agent——点"自动检测已装 Agent"，一键以只读档接入本机已装的 CLI Agent');
+      const detect = document.createElement('button'); detect.className = 'btn';
+      detect.textContent = uiText('自动检测已装 Agent');
+      detect.onclick = () => showDetectedAgents(target);
+      empty.append(document.createElement('br'), detect);
+      target.append(empty);
+      return;
+    }
     for (const agent of agents) {
       const card = document.createElement('article'); card.className = 'task-item';
       const title = document.createElement('strong'); title.textContent = agent.name;
@@ -1285,6 +1295,41 @@ async function loadAgents() {
     }
   } catch (error) { target.textContent = uiText('Agent 清单读取失败：') + error; }
 }
+// Today §4.4：自动检测已安装的常见 CLI Agent，发现后一键以只读档接入（最小权限默认）。
+async function showDetectedAgents(target) {
+  target.replaceChildren();
+  const hint = document.createElement('div'); hint.className = 'empty-state';
+  hint.textContent = uiText('正在检测本机 PATH 中的常见 CLI Agent…');
+  target.append(hint);
+  let report;
+  try { report = await invoke('cmd_detect_installed_agents'); }
+  catch (error) { hint.textContent = uiText('检测失败：') + error; return; }
+  target.replaceChildren();
+  if (!report.agents.length) {
+    hint.textContent = uiText('未在常见位置发现 CLI Agent；仍可在下方手动登记（需要可执行文件路径与工作目录）');
+    target.append(hint); return;
+  }
+  for (const agent of report.agents) {
+    const card = document.createElement('article'); card.className = 'task-item';
+    const title = document.createElement('strong'); title.textContent = `${uiText('发现')}${agent.name}`;
+    const path = document.createElement('small'); path.textContent = agent.executable;
+    const note = document.createElement('small');
+    note.textContent = uiText('将以只读档接入：接入后不会执行任何任务，升级档位时需再次确认目录与权限。');
+    const actions = document.createElement('div'); actions.className = 'row';
+    const add = document.createElement('button'); add.className = 'btn';
+    add.textContent = uiText('一键接入（只读档）');
+    add.onclick = async () => {
+      if (!report.default_workspace) { showToast(uiText('接入失败：') + uiText('无法确定默认工作目录')); return; }
+      try {
+        await invoke('cmd_register_cli_adapter', { name: agent.name, executable: agent.executable, allowedArgs: [], workspace: report.default_workspace });
+        await loadAgents();
+      } catch (error) { showToast(uiText('接入失败：') + error); }
+    };
+    actions.append(add);
+    card.append(title, path, note, actions);
+    target.append(card);
+  }
+}
 async function loadConnectionOverview() {
   const target = document.getElementById('connection-overview');
   if (!target) return;
@@ -1337,7 +1382,7 @@ async function loadConnectorConfigs() {
   try {
     const configs = await invoke('cmd_list_connector_configs');
     target.replaceChildren();
-    if (!configs.length) { target.textContent = uiText('尚未配置连接器'); return; }
+    if (!configs.length) { target.textContent = uiText('尚未配置连接器——从下方预设选择日历（ICS）或邮箱（EML），选好文件夹保存后自动测试接入'); return; }
     for (const config of configs) {
       const card = document.createElement('article'); card.className = 'task-item';
       const title = document.createElement('strong'); title.textContent = config.name;
@@ -1424,9 +1469,16 @@ document.getElementById('connector-editor').onsubmit = async event => {
   };
   try {
     const saved = await invoke('cmd_save_connector_config',{config});
-    result.textContent = uiText('连接器配置已保存');
+    result.textContent = uiText('已保存，正在自动测试…');
     document.getElementById('connector-id').value = saved.id;
-    await loadConnectorConfigs();
+    // Today §4.2：保存即自动测试，不用用户自己找测试按钮；结果如实展示。
+    try {
+      await invoke('cmd_test_connector_config',{id:saved.id});
+      result.textContent = uiText('已保存并自动测试通过');
+    } catch (testError) {
+      result.textContent = `${uiText('已保存，但自动测试失败：')}${testError}`;
+    }
+    await Promise.all([loadConnectorConfigs(), loadConnectionOverview()]);
   } catch (error) { result.textContent = String(error); }
 };
 
@@ -1456,7 +1508,7 @@ async function loadChannelConfigs() {
   try {
     const configs = await invoke('cmd_list_channel_configs');
     target.replaceChildren();
-    if (!configs.length) { target.textContent = uiText('尚未配置通道'); return; }
+    if (!configs.length) { target.textContent = uiText('尚未配置通道——选择飞书 / 企业微信 / Slack，填入账号密钥保存后自动测试认证'); return; }
     for (const config of configs) {
       const card=document.createElement('article'); card.className='task-item';
       const title=document.createElement('strong'); title.textContent=config.name;
@@ -1480,8 +1532,15 @@ document.getElementById('channel-editor').onsubmit = async event => {
     const saved=await invoke('cmd_save_channel_config',{input});
     document.getElementById('channel-id').value=saved.id;
     document.getElementById('channel-secret').value='';
-    document.getElementById('channel-result').textContent=uiText('通道配置已保存');
-    await loadChannelConfigs();
+    document.getElementById('channel-result').textContent=uiText('已保存，正在自动测试认证…');
+    // Today §4.2：保存即自动测试认证；失败原因直接给出，不让用户自己排查。
+    try {
+      await invoke('cmd_test_channel_config',{id:saved.id});
+      document.getElementById('channel-result').textContent=uiText('已保存并自动测试认证通过');
+    } catch (testError) {
+      document.getElementById('channel-result').textContent=`${uiText('已保存，但自动测试认证失败：')}${testError}`;
+    }
+    await Promise.all([loadChannelConfigs(), loadConnectionOverview()]);
   } catch(error) { document.getElementById('channel-result').textContent=String(error); }
 };
 window.addEventListener('languagechange-ui', renderConnectorPresets);

@@ -112,10 +112,15 @@ vm.runInContext(code, context);
   assert.match(revoked.children[1].textContent, /已断开/);
   assert.ok(!revoked.children.some(el => el.children && el.children.length && el.className === 'row'), '撤权卡片不应有动作按钮');
 
-  // 空态文案。
+  // 空态：傻瓜化指引 + "自动检测已装 Agent"按钮（Today §4.4）。
   agents.length = 0;
   await context.loadAgents();
-  assert.equal(target.textContent, '尚未接入任何 Agent');
+  const emptyPanel = target.children[0];
+  assert.match(emptyPanel.textContent, /尚未接入任何 Agent/);
+  assert.ok(
+    emptyPanel.children.some(el => el.textContent === '自动检测已装 Agent'),
+    '空态应提供自动检测按钮'
+  );
 
   console.log('test-agent-objects: all assertions passed');
 })().catch(error => { console.error(error); process.exit(1); });
