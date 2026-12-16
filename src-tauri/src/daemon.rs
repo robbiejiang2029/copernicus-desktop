@@ -4386,8 +4386,8 @@ mod task_loop_tests {
     use super::{
         attach_task_artifact_in_space, bind_task_device_in_space, ensure_task_dispatchable,
         init_schema, pause_task_in_space, record_task_verification_in_space, resume_task_in_space,
-        set_task_goal_in_space, stop_task_in_space, takeover_task_in_space, task_detail_in_space,
-        task_is_active,
+        set_task_goal_in_space, start_agent_task, stop_task_in_space, takeover_task_in_space,
+        task_detail_in_space, task_is_active, validate_task_goal,
     };
     use rusqlite::Connection;
 
@@ -4453,6 +4453,69 @@ mod task_loop_tests {
         assert!(set_task_goal_in_space(&db, "t1", "  ", None, "work").is_err());
         // 不存在的任务拒绝。
         assert!(set_task_goal_in_space(&db, "t-none", "目标", None, "work").is_err());
+    }
+
+    #[test]
+    fn agent_task_registration_persists_user_goal() {
+        let db = task_loop_db();
+        // 一句话派活：goal 随任务落库，可核对。
+        let task_id = start_agent_task(
+            &db,
+            "adapter-1",
+            "执行本机 CLI：demo",
+            "work",
+            "work",
+            Some("把会议记录整理成待办清单"),
+            "now",
+        )
+        .unwrap();
+        let (goal, agent_id, status): (String, String, String) = db
+            .query_row(
+                "SELECT goal,agent_id,status FROM tasks WHERE id=?1",
+                [&task_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(goal, "把会议记录整理成待办清单");
+        assert_eq!(agent_id, "adapter-1");
+        assert_eq!(status, "running");
+        // 直接执行（无目标）：goal 保持 NULL，不伪造目标。
+        let plain_id = start_agent_task(
+            &db,
+            "adapter-1",
+            "执行本机 CLI：demo",
+            "work",
+            "work",
+            None,
+            "now",
+        )
+        .unwrap();
+        let goal: Option<String> = db
+            .query_row("SELECT goal FROM tasks WHERE id=?1", [&plain_id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(goal, None);
+    }
+
+    #[test]
+    fn task_goal_validation_rejects_blank_and_overlong() {
+        // 空白目标拒绝，并给出傻瓜化恢复提示。
+        assert_eq!(
+            validate_task_goal("   ").unwrap_err(),
+            "请先用一句话说明目标，再交给 Agent 执行"
+        );
+        // 首尾空白被清洗。
+        assert_eq!(
+            validate_task_goal("  整理会议记录 ").unwrap(),
+            "整理会议记录"
+        );
+        // 超长目标拒绝。
+        let long_goal = "长".repeat(501);
+        assert!(validate_task_goal(&long_goal).is_err());
+        // 恰好 500 字合法。
+        let max_goal = "长".repeat(500);
+        assert!(validate_task_goal(&max_goal).is_ok());
     }
 
     #[test]
@@ -4912,7 +4975,13 @@ pub async fn cmd_resolve_approval(
         let payload: CliExecutionPayload =
             serde_json::from_str(approval_payload.as_deref().unwrap_or("{}"))
                 .map_err(|e| format!("审批参数损坏：{e}"))?;
-        let report = run_cli_adapter(&app, &payload.adapter_id, payload.args).await?;
+        let report = run_cli_adapter(
+            &app,
+            &payload.adapter_id,
+            payload.args,
+            payload.goal.as_deref(),
+        )
+        .await?;
         app.emit(
             "cli-execution-finished",
             serde_json::to_value(report).unwrap_or_default(),
@@ -5196,6 +5265,22 @@ pub fn cmd_inspect_code_project(path: String) -> Result<CodeProjectReport, Strin
 struct CliExecutionPayload {
     adapter_id: String,
     args: Vec<String>,
+    /// 用户派活时的一句话目标；审批通过重放时随 payload 带回，不丢失。
+    #[serde(default)]
+    goal: Option<String>,
+}
+
+/// 派活目标校验：一句话目标必填，空白目标一律拒绝。
+/// 独立成函数以便单元测试覆盖，不依赖 Tauri 运行时。
+fn validate_task_goal(goal: &str) -> Result<String, String> {
+    let trimmed = goal.trim();
+    if trimmed.is_empty() {
+        return Err("请先用一句话说明目标，再交给 Agent 执行".into());
+    }
+    if trimmed.chars().count() > 500 {
+        return Err("目标说明过长（上限 500 字）；请精简后重试".into());
+    }
+    Ok(trimmed.to_string())
 }
 
 fn canonical_existing_path(path: &str) -> Result<std::path::PathBuf, String> {
@@ -5826,7 +5911,21 @@ pub async fn cmd_execute_cli_adapter(
     id: String,
     args: Vec<String>,
 ) -> Result<CliExecutionReport, String> {
-    run_cli_adapter(&app, &id, args).await
+    run_cli_adapter(&app, &id, args, None).await
+}
+
+/// Pachat 式一句话派活：用户给出目标，执行入口自动登记带 goal 的任务，
+/// 全部既有闸门（授权位、档位、白名单、目录、预算、审批）不变。
+/// goal 在这里校验并清洗；审批分支把 goal 随 payload 带回，审批通过重放不丢失。
+#[tauri::command]
+pub async fn cmd_run_agent_task(
+    app: AppHandle,
+    id: String,
+    goal: String,
+    args: Vec<String>,
+) -> Result<CliExecutionReport, String> {
+    let goal = validate_task_goal(&goal)?;
+    run_cli_adapter(&app, &id, args, Some(&goal)).await
 }
 
 /// 命令行与自动化的授权位闸门：只有用户在基础能力中明确授权后才允许执行。
@@ -5933,19 +6032,21 @@ fn ensure_targets_within_workspace(
 }
 
 /// 任务生命周期：执行前登记 running 任务并挂到 agent_id 上，保留可核对记录。
+/// goal 是用户派活时的一句话目标；直接执行（无目标）时保持 NULL，不伪造目标。
 fn start_agent_task(
     db: &Connection,
     adapter_id: &str,
     title: &str,
     space: &str,
     assistant_mode: &str,
+    goal: Option<&str>,
     now: &str,
 ) -> Result<String, String> {
     let id = Uuid::new_v4().to_string();
     db.execute(
-        "INSERT INTO tasks(id,space,assistant_mode,title,employee,status,agent_id,created_at,updated_at)
-         VALUES(?1,?2,?3,?4,'agent','running',?5,?6,?6)",
-        rusqlite::params![id, space, assistant_mode, title, adapter_id, now],
+        "INSERT INTO tasks(id,space,assistant_mode,title,employee,status,agent_id,goal,created_at,updated_at)
+         VALUES(?1,?2,?3,?4,'agent','running',?5,?6,?7,?7)",
+        rusqlite::params![id, space, assistant_mode, title, adapter_id, goal, now],
     )
     .map_err(|e| e.to_string())?;
     Ok(id)
@@ -6109,6 +6210,8 @@ pub struct AgentObject {
     pub budget_used: i64,
     pub budget_calls: Option<i64>,
     pub latest_task: Option<AgentTaskSummary>,
+    /// 白名单参数：派活时展示真实可选项，不让用户凭记忆输入。
+    pub allowed_args: Vec<String>,
     /// 健康说明稳定键（版本探测未实现时如实标注）。
     pub health_note_key: String,
     pub disabled: bool,
@@ -6125,6 +6228,7 @@ struct AgentRow {
     budget_used: i64,
     budget_calls: Option<i64>,
     disabled: bool,
+    allowed_args: String,
 }
 
 fn latest_agent_task(
@@ -6184,6 +6288,7 @@ fn agent_object_from_row(row: AgentRow, latest_task: Option<AgentTaskSummary>) -
         budget_used: row.budget_used,
         budget_calls: row.budget_calls,
         latest_task,
+        allowed_args: serde_json::from_str(&row.allowed_args).unwrap_or_default(),
         health_note_key: health_note_key.into(),
         disabled: row.disabled,
     }
@@ -6192,7 +6297,7 @@ fn agent_object_from_row(row: AgentRow, latest_task: Option<AgentTaskSummary>) -
 fn agent_views(db: &Connection) -> Result<Vec<AgentObject>, String> {
     let mut stmt = db
         .prepare(
-            "SELECT id,name,executable,workspace,enabled,work_dir,permission_tier,budget_used,budget_calls,disabled
+            "SELECT id,name,executable,workspace,enabled,work_dir,permission_tier,budget_used,budget_calls,disabled,allowed_args
              FROM cli_adapters ORDER BY created_at DESC",
         )
         .map_err(|error| error.to_string())?;
@@ -6209,6 +6314,7 @@ fn agent_views(db: &Connection) -> Result<Vec<AgentObject>, String> {
                 budget_used: row.get(7)?,
                 budget_calls: row.get(8)?,
                 disabled: row.get::<_, i64>(9)? != 0,
+                allowed_args: row.get(10)?,
             })
         })
         .map_err(|error| error.to_string())?;
@@ -6298,6 +6404,7 @@ async fn run_cli_adapter(
     app: &AppHandle,
     id: &str,
     args: Vec<String>,
+    goal: Option<&str>,
 ) -> Result<CliExecutionReport, String> {
     use tokio::process::Command;
     use tokio::time::{timeout, Duration};
@@ -6394,6 +6501,7 @@ async fn run_cli_adapter(
         let payload = serde_json::to_string(&CliExecutionPayload {
             adapter_id: id.to_string(),
             args: args.clone(),
+            goal: goal.map(str::to_string),
         })
         .map_err(|e| e.to_string())?;
         let daemon = app.state::<Daemon>();
@@ -6432,6 +6540,7 @@ async fn run_cli_adapter(
             &action,
             &space,
             &assistant_mode,
+            goal,
             &chrono::Utc::now().to_rfc3339(),
         )?
     };

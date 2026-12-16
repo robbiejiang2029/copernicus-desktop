@@ -1290,10 +1290,39 @@ async function loadAgents() {
           actions.append(el);
         }
       }
+      // Pachat 式派活：一句话目标 + 白名单参数，走既有全部闸门（授权位/档位/目录/预算/审批）。
+      // 需要审批时如实显示审批编号，不假装已在执行。
+      if (['workspace', 'full_access'].includes(agent.tier)) {
+        const dispatch = document.createElement('button'); dispatch.className = 'btn btn-primary';
+        dispatch.textContent = uiText('派活');
+        dispatch.onclick = async () => {
+          const goal = prompt(uiText('用一句话告诉它要做什么（必填）：'));
+          if (goal === null) return;
+          if (!goal.trim()) { showToast(uiText('请先用一句话说明目标，再交给 Agent 执行')); return; }
+          const args = agent.allowed_args.length
+            ? await pickWhitelistedArg(agent)
+            : [];
+          if (args === null) return;
+          try {
+            const result = await invoke('cmd_run_agent_task', { id: agent.id, goal, args });
+            showToast(uiText('任务已完成：') + (result.stdout || result.stderr || uiText('（无标准输出）')));
+          } catch (error) { showToast(uiText('执行未完成：') + error); }
+        };
+        actions.append(dispatch);
+      }
       if (actions.children.length) card.append(actions);
       target.append(card);
     }
   } catch (error) { target.textContent = uiText('Agent 清单读取失败：') + error; }
+}
+// 派活参数选择：只有一个白名单参数时直接使用不让用户选；多个时列出全部供点选；取消返回 null。
+// 空字符串白名单项表示"仅无参数调用"，展开为空参数数组。
+async function pickWhitelistedArg(agent) {
+  const clean = arg => arg && arg.trim() ? arg.trim().split(/\s+/) : [];
+  if (agent.allowed_args.length === 1) return clean(agent.allowed_args[0]);
+  const selected = prompt(uiText('选择一个白名单参数（可留空）：') + '\n' + agent.allowed_args.join('\n'));
+  if (selected === null) return null;
+  return clean(selected);
 }
 // Today §4.4：自动检测已安装的常见 CLI Agent，发现后一键以只读档接入（最小权限默认）。
 async function showDetectedAgents(target) {
