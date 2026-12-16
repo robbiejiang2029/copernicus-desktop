@@ -6,6 +6,7 @@
 
 1. [`docs/Copernicus_设计哲学_12条.md`](docs/Copernicus_设计哲学_12条.md) — 12 条设计哲学完整版（2026-12-17，最高准绳）
 2. [`docs/AI_Shell_6.3_设计哲学.md`](docs/AI_Shell_6.3_设计哲学.md) — 目标优先原则详细展开
+3. [`docs/Copernicus_开发协作手册.md`](docs/Copernicus_开发协作手册.md) — 环境工具链、推送通道、质量门、代码惯例、已知坑、当前状态
 
 核心：薄系统强模型 · 模型负责方法系统负责边界副作用 · 目标优先 · 能不让用户动手就不动手 · 只追问会改变结果的问题 · 复杂度留在系统内部 · 真实能力才进界面 · 以成果验收。
 
@@ -16,6 +17,7 @@
 - 推送前必须通过质量门：`cargo fmt --check`、`cargo test --locked`（src-tauri/ 下）、全部 `node test-*.cjs`。
 - 诚实边界：未做的验收不得写成已做；模拟数据不得冒充真实交付；失败状态如实展示。
 - `HANDOFF.md` 为本地工作日志（未跟踪），不在 git 中；跨 Agent 的状态与结论以 `docs/` 正式文档与提交信息为准。
+- Windows 开发机实操细节（工具链路径、本地代理端口、token 获取方式、构建命令）见协作手册 §1-§2；本文件不重复，也不落任何凭据。
 - Windows 优先；Intel Mac 必须 x86_64 DMG + 原机验收，Windows 结果不替代。
 - 本机 Rust 工具链在 `~/.cargo/bin`（不在 PATH）。
 
