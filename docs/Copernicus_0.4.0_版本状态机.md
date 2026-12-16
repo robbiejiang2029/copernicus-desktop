@@ -24,7 +24,7 @@
 - S1 已完成。
 - S2 已完成。
 - S3 已完成。Windows 安装版版本为 0.4.0，当前测试包未签名。
-- S4 阻塞。RC2 GitHub Actions 运行 `49757422966` 的 Windows 构建成功，Intel Mac 在执行任何步骤前因 GitHub 标准 macOS Runner 容量不足而取消。Intel larger Runner 又因账户付款失败或 Actions 支出上限无法启动。下一路径是重试标准 Runner，或在用户 Intel Mac 注册自托管 Runner并构建 `v0.4.0-rc.2`。
+- S4 阻塞。RC2 GitHub Actions 运行 `49757422966` 的 Windows 构建成功，Intel Mac 在执行任何步骤前因 GitHub 标准 macOS Runner 容量不足而取消。Intel larger Runner 因账户付款失败或 Actions 支出上限无法启动。`macos-14` 已退役并被映射到不受支持的 ARM 配置。下一路径是在用户 Intel Mac 注册自托管 Runner并构建 `v0.4.0-rc.2`，或先修复 GitHub Billing 后使用 larger Runner。
 - S5 至 S8 未开始。
 
 ## 阻塞规则
