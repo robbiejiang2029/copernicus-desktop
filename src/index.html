@@ -629,6 +629,12 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       </div>
 
       <div class="settings-section">
+        <h2>连接总览</h2>
+        <p>这里汇总已配置的连接应用。状态由真实凭证与最近测试结果推导，未经验证的连接不会显示为已连接。</p>
+        <div id="connection-overview" aria-live="polite"></div>
+      </div>
+
+      <div class="settings-section">
         <h2>连接器</h2>
         <p>连接你导出的标准日历或邮件文件夹。数据只在本机整理，成果会进入助手与个人本体。</p>
         <div id="connector-preset-catalog" class="preset-catalog" aria-live="polite"></div>
@@ -978,6 +984,7 @@ async function loadAll() {
     loadConnectorInsights(),
     loadConnectorConfigs(),
     loadChannelConfigs(),
+    loadConnectionOverview(),
     loadDeferredUpdates(),
     loadIndexedRoots(),
     loadIndexStatus(),
@@ -1064,6 +1071,72 @@ function editConnectorConfig(config) {
   document.getElementById('connector-path').value = config.path;
   document.getElementById('connector-enabled').checked = config.enabled;
   document.getElementById('connector-editor').scrollIntoView({block:'center'});
+}
+const CONNECTION_STATE_LABELS = {
+  not_detected: '未检测',
+  connectable: '可连接',
+  awaiting_authorization: '等待完成授权',
+  authorized: '已授权，待测试',
+  permission_limited: '权限受限',
+  connected: '已连接',
+  syncing: '同步中',
+  device_offline: '目标设备离线',
+  authorization_expired: '授权已过期',
+  permission_changed: '权限已变化',
+  temporarily_failed: '暂时失败',
+  system_restricted: '系统限制',
+  unsupported_platform: '当前平台不支持',
+  disconnected: '已断开'
+};
+const CONNECTION_PRESET_LABELS = {
+  local_ics: () => uiText('日历 · ICS'),
+  local_eml: () => uiText('邮箱 · EML'),
+  custom: () => uiText('自定义'),
+  feishu: () => '飞书',
+  wecom: () => '企业微信',
+  slack: () => 'Slack'
+};
+async function loadConnectionOverview() {
+  const target = document.getElementById('connection-overview');
+  if (!target) return;
+  try {
+    const [objects, connectors, channels] = await Promise.all([
+      invoke('cmd_list_connection_objects'),
+      invoke('cmd_list_connector_configs'),
+      invoke('cmd_list_channel_configs')
+    ]);
+    target.replaceChildren();
+    if (!objects.length) { target.textContent = uiText('尚未连接任何应用'); return; }
+    for (const object of objects) {
+      const card = document.createElement('article'); card.className = 'task-item';
+      const title = document.createElement('strong'); title.textContent = object.name;
+      const state = document.createElement('div');
+      const label = CONNECTION_PRESET_LABELS[object.preset_id]?.() || object.preset_id;
+      state.textContent = `${label} · ${object.space === 'life' ? uiText('生活') : uiText('工作')} · ${object.enabled ? uiText('已启用') : uiText('已停用')} · ${uiText(CONNECTION_STATE_LABELS[object.state] || object.state)}`;
+      card.append(title, state);
+      if (object.detail) {
+        const detail = document.createElement('small'); detail.textContent = object.detail;
+        card.append(detail);
+      }
+      // 恢复动作只接真实执行路径；没有路径的状态（已连接/同步中/平台不支持）不渲染按钮。
+      const actions = document.createElement('div'); actions.className = 'row';
+      const button = (text, action) => { const el = document.createElement('button'); el.className = 'btn'; el.textContent = text; el.onclick = action; actions.append(el); };
+      const isConnector = ['local_ics', 'local_eml', 'custom'].includes(object.preset_id);
+      const connectorConfig = isConnector ? connectors.find(c => c.id === object.id) : undefined;
+      const channelConfig = !isConnector ? channels.find(c => c.id === object.id) : undefined;
+      if (connectorConfig && ['authorized', 'temporarily_failed'].includes(object.state)) {
+        button(uiText('测试'), async () => { await invoke('cmd_test_connector_config', { id: connectorConfig.id }); await Promise.all([loadConnectionOverview(), loadConnectorConfigs()]); });
+      } else if (connectorConfig && ['connectable', 'disconnected', 'not_detected'].includes(object.state)) {
+        button(uiText('编辑'), () => editConnectorConfig(connectorConfig));
+      } else if (channelConfig && ['authorized', 'temporarily_failed'].includes(object.state)) {
+        button(uiText('测试认证'), async () => { try { await invoke('cmd_test_channel_config', { id: channelConfig.id }); showToast(uiText('通道认证成功')); } catch (error) { showToast(String(error)); } await Promise.all([loadConnectionOverview(), loadChannelConfigs()]); });
+      } else if (channelConfig && ['awaiting_authorization', 'connectable', 'disconnected', 'not_detected'].includes(object.state)) {
+        button(uiText('编辑'), () => editChannelConfig(channelConfig));
+      }
+      if (actions.children.length) card.append(actions);
+      target.append(card);
+    }
+  } catch (error) { target.textContent = uiText('连接总览读取失败：') + error; }
 }
 async function loadConnectorConfigs() {
   const target = document.getElementById('connector-configs');
