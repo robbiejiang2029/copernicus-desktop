@@ -3,6 +3,7 @@ pub mod connection;
 pub mod daemon;
 pub mod document_parser;
 pub mod employees;
+pub mod permissions;
 pub mod privacy;
 pub mod router;
 pub mod semantic;
@@ -125,6 +126,8 @@ pub fn run() {
             daemon::cmd_test_channel_config,
             daemon::cmd_delete_channel_config,
             daemon::cmd_list_connection_objects,
+            daemon::cmd_list_permission_capabilities,
+            daemon::cmd_set_permission_grant,
             daemon::cmd_get_channel_sync_summary,
             daemon::cmd_get_morning_report,
             daemon::cmd_chat,

@@ -462,6 +462,12 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             last_error TEXT,
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS permission_grants (
+            capability_id TEXT PRIMARY KEY,
+            decision TEXT NOT NULL CHECK(decision IN ('granted','skipped','revoked')),
+            note TEXT,
+            updated_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS source_items (
             id TEXT PRIMARY KEY,
             source_id TEXT NOT NULL,
@@ -1526,6 +1532,217 @@ pub async fn cmd_list_connection_objects(app: AppHandle) -> Result<Vec<Connectio
     let daemon = app.state::<Daemon>();
     let db = daemon.db.lock().unwrap();
     connection_objects(&db)
+}
+
+/// 基础能力清单视图：稳定键名交给 UI 本地化，状态由授权位与真实信号推导。
+#[derive(Serialize)]
+pub struct PermissionCapabilityView {
+    pub capability_id: String,
+    pub kind: String,
+    pub title_key: String,
+    pub purpose_key: String,
+    pub scope_key: String,
+    pub state: String,
+    pub recovery_action: Option<String>,
+    pub detail_key: Option<String>,
+}
+
+fn load_grant(
+    db: &Connection,
+    capability_id: &str,
+) -> Result<Option<crate::permissions::GrantRecord>, String> {
+    let decision: Option<String> = db
+        .query_row(
+            "SELECT decision FROM permission_grants WHERE capability_id=?1",
+            [capability_id],
+            |row| row.get(0),
+        )
+        .map(Some)
+        .or_else(|error| match error {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            other => Err(other.to_string()),
+        })?;
+    Ok(decision.map(|decision| crate::permissions::GrantRecord { decision }))
+}
+
+fn folder_exists_for(
+    capability: &crate::permissions::PermissionCapability,
+    home: Option<&std::path::Path>,
+) -> bool {
+    match capability.default_relative_path {
+        None => true,
+        Some(relative) => home
+            .map(|home| home.join(relative).is_dir())
+            .unwrap_or(false),
+    }
+}
+
+fn capability_views(db: &Connection) -> Result<Vec<PermissionCapabilityView>, String> {
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .ok()
+        .map(std::path::PathBuf::from);
+    capability_views_with_home(db, home.as_deref())
+}
+
+fn capability_views_with_home(
+    db: &Connection,
+    home: Option<&std::path::Path>,
+) -> Result<Vec<PermissionCapabilityView>, String> {
+    let mut views = Vec::new();
+    for capability in crate::permissions::CAPABILITIES {
+        let grant = load_grant(db, capability.capability_id)?;
+        let folder_ok = folder_exists_for(capability, home);
+        let (state, detail_key) =
+            crate::permissions::derive_capability_state(capability, grant.as_ref(), folder_ok);
+        views.push(PermissionCapabilityView {
+            capability_id: capability.capability_id.to_string(),
+            kind: capability.kind.to_string(),
+            title_key: capability.title_key.to_string(),
+            purpose_key: capability.purpose_key.to_string(),
+            scope_key: capability.scope_key.to_string(),
+            state: state.as_str().to_string(),
+            recovery_action: state
+                .recovery_action()
+                .map(|action| action.as_str().to_string()),
+            detail_key: detail_key.map(|key| key.to_string()),
+        });
+    }
+    Ok(views)
+}
+
+#[tauri::command]
+pub async fn cmd_list_permission_capabilities(
+    app: AppHandle,
+) -> Result<Vec<PermissionCapabilityView>, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    capability_views(&db)
+}
+
+/// 记录授权决定。文件夹授权只记录授权位，不自动扫描（空间选择属于用户决定）；
+/// 已索引目录的撤权与派生数据清理仍走"我的资料"的既有真实路径。
+/// 没有真实执行路径的能力（屏幕捕获）拒绝授权。
+#[tauri::command]
+pub async fn cmd_set_permission_grant(
+    app: AppHandle,
+    capability_id: String,
+    decision: String,
+) -> Result<(), String> {
+    if !crate::permissions::valid_decision(&decision) {
+        return Err("授权决定只能是 granted、skipped 或 revoked".into());
+    }
+    let capability = crate::permissions::find_capability(&capability_id)
+        .ok_or_else(|| format!("未知能力：{capability_id}"))?;
+    if !capability.grantable {
+        return Err("该能力当前没有执行路径，不能授权".into());
+    }
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    db.execute(
+        "INSERT INTO permission_grants(capability_id,decision,note,updated_at) VALUES(?1,?2,NULL,datetime('now'))
+         ON CONFLICT(capability_id) DO UPDATE SET decision=excluded.decision, updated_at=excluded.updated_at",
+        rusqlite::params![capability.capability_id, decision],
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod permission_capability_tests {
+    use super::{capability_views_with_home, init_schema};
+    use crate::permissions::{
+        valid_decision, DETAIL_FOLDER_MISSING, DETAIL_GRANTED, DETAIL_REVOKED,
+    };
+    use rusqlite::Connection;
+    use std::path::PathBuf;
+
+    fn fake_home_with_desktop() -> PathBuf {
+        let home = std::env::temp_dir().join(format!("copernicus-home-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(home.join("Desktop")).unwrap();
+        home
+    }
+
+    fn set_grant(db: &Connection, capability_id: &str, decision: &str) {
+        db.execute(
+            "INSERT INTO permission_grants(capability_id,decision,note,updated_at) VALUES(?1,?2,NULL,datetime('now'))
+             ON CONFLICT(capability_id) DO UPDATE SET decision=excluded.decision, updated_at=excluded.updated_at",
+            rusqlite::params![capability_id, decision],
+        )
+        .unwrap();
+    }
+
+    fn view_state(
+        views: &[super::PermissionCapabilityView],
+        capability_id: &str,
+    ) -> (String, Option<String>) {
+        let view = views
+            .iter()
+            .find(|view| view.capability_id == capability_id)
+            .unwrap();
+        (view.state.clone(), view.detail_key.clone())
+    }
+
+    #[test]
+    fn capability_views_derive_from_grants() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        let home = fake_home_with_desktop();
+        // 未决定：可连接，默认不授权。
+        let views = capability_views_with_home(&db, Some(&home)).unwrap();
+        assert_eq!(views.len(), 6);
+        assert_eq!(view_state(&views, "local.desktop").0, "connectable");
+        assert_eq!(
+            view_state(&views, "capture.screen").0,
+            "unsupported_platform"
+        );
+        // 授权 → 已连接（授权位真实存在）。
+        set_grant(&db, "local.desktop", "granted");
+        let views = capability_views_with_home(&db, Some(&home)).unwrap();
+        let (state, detail) = view_state(&views, "local.desktop");
+        assert_eq!(state, "connected");
+        assert_eq!(detail.as_deref(), Some(DETAIL_GRANTED));
+        // 撤销 → 已断开。
+        set_grant(&db, "local.desktop", "revoked");
+        let views = capability_views_with_home(&db, Some(&home)).unwrap();
+        let (state, detail) = view_state(&views, "local.desktop");
+        assert_eq!(state, "disconnected");
+        assert_eq!(detail.as_deref(), Some(DETAIL_REVOKED));
+    }
+
+    #[test]
+    fn folder_grant_without_existing_path_stays_connectable() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        set_grant(&db, "local.desktop", "granted");
+        // 注入不存在的主目录，模拟默认文件夹缺失。
+        let missing_home =
+            std::env::temp_dir().join(format!("copernicus-missing-home-{}", uuid::Uuid::new_v4()));
+        let views = capability_views_with_home(&db, Some(&missing_home)).unwrap();
+        let (state, detail) = view_state(&views, "local.desktop");
+        assert_eq!(state, "connectable");
+        assert_eq!(detail.as_deref(), Some(DETAIL_FOLDER_MISSING));
+    }
+
+    #[test]
+    fn command_line_grant_is_independent_of_folder_signal() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        let home = fake_home_with_desktop();
+        set_grant(&db, "automation.command_line", "granted");
+        let views = capability_views_with_home(&db, Some(&home)).unwrap();
+        let (state, detail) = view_state(&views, "automation.command_line");
+        assert_eq!(state, "connected");
+        assert_eq!(detail.as_deref(), Some(DETAIL_GRANTED));
+    }
+
+    #[test]
+    fn only_valid_decisions_accepted() {
+        assert!(valid_decision("granted"));
+        assert!(valid_decision("skipped"));
+        assert!(valid_decision("revoked"));
+        assert!(!valid_decision("yes"));
+    }
 }
 
 #[cfg(test)]
