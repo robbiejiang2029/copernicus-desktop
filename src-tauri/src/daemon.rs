@@ -276,6 +276,7 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             employee TEXT NOT NULL DEFAULT 'majordomo',
             status TEXT NOT NULL DEFAULT 'pending',
             result TEXT,
+            agent_id TEXT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );
@@ -444,6 +445,12 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             executable TEXT NOT NULL,
             allowed_args TEXT NOT NULL DEFAULT '[]',
             workspace TEXT NOT NULL,
+            work_dir TEXT,
+            permission_tier TEXT NOT NULL DEFAULT 'read_only'
+                CHECK(permission_tier IN ('read_only','workspace','full_access')),
+            budget_calls INTEGER,
+            budget_used INTEGER NOT NULL DEFAULT 0,
+            disabled INTEGER NOT NULL DEFAULT 0,
             enabled INTEGER NOT NULL DEFAULT 1,
             created_at TEXT NOT NULL
         );
@@ -527,6 +534,20 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             "TEXT NOT NULL DEFAULT 'work'",
         ),
         ("deferred_updates", "space", "TEXT NOT NULL DEFAULT 'work'"),
+        ("tasks", "agent_id", "TEXT"),
+        (
+            "cli_adapters",
+            "work_dir",
+            "TEXT",
+        ),
+        (
+            "cli_adapters",
+            "permission_tier",
+            "TEXT NOT NULL DEFAULT 'read_only' CHECK(permission_tier IN ('read_only','workspace','full_access'))",
+        ),
+        ("cli_adapters", "budget_calls", "INTEGER"),
+        ("cli_adapters", "budget_used", "INTEGER NOT NULL DEFAULT 0"),
+        ("cli_adapters", "disabled", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         let has_column: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)",
@@ -4079,6 +4100,16 @@ pub struct CliAdapter {
     pub executable: String,
     pub allowed_args: Vec<String>,
     pub workspace: String,
+    /// 绑定的授权目录（绝对路径）；NULL 表示尚未绑定。
+    pub work_dir: Option<String>,
+    /// 三档权限：read_only / workspace / full_access。
+    pub permission_tier: String,
+    /// 执行次数预算上限（NULL 表示未设置）。
+    pub budget_calls: Option<i64>,
+    /// 已执行的次数。
+    pub budget_used: i64,
+    /// 撤权/停用位：撤权后拒绝一切执行。
+    pub disabled: bool,
     pub enabled: bool,
     pub created_at: String,
 }
@@ -4351,6 +4382,364 @@ mod cli_adapter_tests {
     }
 }
 
+#[cfg(test)]
+mod agent_tier_tests {
+    use super::{
+        agent_execution_risk, agent_views, ensure_agent_execution_allowed, ensure_budget_available,
+        ensure_targets_within_workspace, init_schema, path_is_within, revoke_cli_adapter_db,
+        set_cli_adapter_tier_db, RiskLevel, AGENT_TIERS,
+    };
+    use rusqlite::{params, Connection};
+    use std::path::Path;
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("copernicus-agent-{}-{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn insert_adapter(db: &Connection, id: &str, executable: &str, workspace: &str) {
+        db.execute(
+            "INSERT INTO cli_adapters(id,name,executable,allowed_args,workspace,enabled,created_at)
+             VALUES(?1,'演示工具',?2,'[]',?3,1,'2026-12-17T00:00:00+08:00')",
+            params![id, executable, workspace],
+        )
+        .unwrap();
+    }
+
+    fn insert_task(db: &Connection, id: &str, agent_id: &str, status: &str) {
+        db.execute(
+            "INSERT INTO tasks(id,space,assistant_mode,title,employee,status,agent_id,created_at,updated_at)
+             VALUES(?1,'work','work','演示任务','agent',?2,?3,'2026-12-17T00:00:00+08:00','2026-12-17T00:00:00+08:00')",
+            params![id, status, agent_id],
+        )
+        .unwrap();
+    }
+
+    fn audit_count(db: &Connection, event: &str) -> i64 {
+        db.query_row(
+            "SELECT COUNT(*) FROM audit_logs WHERE event=?1",
+            [event],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn read_only_and_revoked_agents_reject_execution() {
+        assert!(AGENT_TIERS.contains(&"read_only"));
+        let error = ensure_agent_execution_allowed("read_only", false, true).unwrap_err();
+        assert!(error.contains("只读"), "错误信息应说明当前档位：{error}");
+        let error = ensure_agent_execution_allowed("workspace", true, true).unwrap_err();
+        assert!(error.contains("撤权"));
+        assert!(ensure_agent_execution_allowed("workspace", false, false).is_err());
+        assert!(ensure_agent_execution_allowed("workspace", false, true).is_ok());
+        assert!(ensure_agent_execution_allowed("full_access", false, true).is_ok());
+    }
+
+    #[test]
+    fn full_access_tier_forces_l3_double_confirm() {
+        assert_eq!(
+            agent_execution_risk("full_access", RiskLevel::L0),
+            RiskLevel::L3
+        );
+        assert_eq!(
+            agent_execution_risk("full_access", RiskLevel::L2),
+            RiskLevel::L3
+        );
+        // 非 full_access 档位保持既有风险分级，不越权抬高。
+        assert_eq!(
+            agent_execution_risk("workspace", RiskLevel::L0),
+            RiskLevel::L0
+        );
+        assert!(RiskLevel::L3.needs_pre_approval() && RiskLevel::L3.needs_double_confirm());
+    }
+
+    #[test]
+    fn workspace_tier_rejects_targets_outside_directory() {
+        let root = temp_dir("outside");
+        let inside = root.join("workspace-dir");
+        let outside = root.join("elsewhere-dir");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let work = std::fs::canonicalize(&inside).unwrap();
+        let external = std::fs::canonicalize(&outside).unwrap();
+        let error = ensure_targets_within_workspace(
+            "workspace",
+            Some(work.to_str().unwrap()),
+            &[external.to_string_lossy().into_owned()],
+        )
+        .unwrap_err();
+        assert!(error.contains("目标在授权目录之外"), "{error}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn workspace_tier_allows_targets_inside_directory_and_non_paths() {
+        let root = temp_dir("inside");
+        let inside = root.join("workspace-dir");
+        std::fs::create_dir_all(&inside).unwrap();
+        let file = inside.join("notes.txt");
+        std::fs::write(&file, "demo").unwrap();
+        let work = std::fs::canonicalize(&inside).unwrap();
+        assert!(ensure_targets_within_workspace(
+            "workspace",
+            Some(work.to_str().unwrap()),
+            &[file.to_string_lossy().into_owned(), "--version".into()]
+        )
+        .is_ok());
+        // 未绑定目录的 workspace 档位在执行入口拒绝。
+        assert!(ensure_targets_within_workspace("workspace", None, &[]).is_err());
+        // read_only / full_access 不做路径限制。
+        assert!(
+            ensure_targets_within_workspace("read_only", None, &["/anywhere/x".into()]).is_ok()
+        );
+        assert!(
+            ensure_targets_within_workspace("full_access", None, &["/anywhere/x".into()]).is_ok()
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn path_containment_is_component_wise() {
+        if cfg!(windows) {
+            assert!(path_is_within(
+                Path::new(r"\\?\C:\a\barbaz\file.txt"),
+                Path::new(r"\\?\C:\A\BarBaz")
+            ));
+            assert!(!path_is_within(
+                Path::new(r"\\?\C:\a\barbaz-other"),
+                Path::new(r"\\?\C:\a\bar")
+            ));
+        } else {
+            assert!(path_is_within(Path::new("/a/bar/baz"), Path::new("/a/bar")));
+            assert!(!path_is_within(Path::new("/a/barbaz"), Path::new("/a/bar")));
+            assert!(!path_is_within(
+                Path::new("/a/bar"),
+                Path::new("/a/bar/baz")
+            ));
+        }
+    }
+
+    #[test]
+    fn exhausted_budget_rejects_execution() {
+        let error = ensure_budget_available(5, Some(5)).unwrap_err();
+        assert!(error.contains("预算已用尽"), "{error}");
+        assert!(ensure_budget_available(6, Some(5)).is_err());
+        assert!(ensure_budget_available(4, Some(5)).is_ok());
+        assert!(ensure_budget_available(100, None).is_ok());
+    }
+
+    #[test]
+    fn revocation_stops_unfinished_tasks_and_keeps_history() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        insert_adapter(&db, "a1", "/nonexistent/tool", "/tmp");
+        insert_task(&db, "t-running", "a1", "running");
+        insert_task(&db, "t-wait", "a1", "wait_approval");
+        insert_task(&db, "t-done", "a1", "done");
+        revoke_cli_adapter_db(&db, "a1").unwrap();
+        let disabled: i64 = db
+            .query_row("SELECT disabled FROM cli_adapters WHERE id='a1'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(disabled, 1);
+        let work_dir: Option<String> = db
+            .query_row("SELECT work_dir FROM cli_adapters WHERE id='a1'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(work_dir.is_none(), "撤权应清除授权目录");
+        for (task, status) in [("t-running", "cancelled"), ("t-wait", "cancelled")] {
+            let actual: String = db
+                .query_row("SELECT status FROM tasks WHERE id=?1", params![task], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(actual, status);
+        }
+        // 已完成任务不受影响，且历史记录保留可核对（不删除任务行）。
+        let done: String = db
+            .query_row("SELECT status FROM tasks WHERE id='t-done'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(done, "done");
+        let total: i64 = db
+            .query_row("SELECT COUNT(*) FROM tasks WHERE agent_id='a1'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(total, 3);
+        assert_eq!(audit_count(&db, "agent_revoked"), 1);
+        assert_eq!(audit_count(&db, "agent_task_stopped"), 1);
+        assert!(revoke_cli_adapter_db(&db, "missing").is_err());
+    }
+
+    #[test]
+    fn tier_change_stops_unfinished_tasks_and_requires_directory_for_workspace() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        insert_adapter(&db, "a2", "/nonexistent/tool", "/tmp");
+        insert_task(&db, "t2", "a2", "running");
+        // workspace 档位必须绑定真实存在的目录。
+        assert!(set_cli_adapter_tier_db(&db, "a2", "workspace", None).is_err());
+        let root = temp_dir("tier");
+        let dir = std::fs::canonicalize(&root).unwrap();
+        set_cli_adapter_tier_db(&db, "a2", "workspace", Some(dir.to_str().unwrap())).unwrap();
+        let (tier, work_dir): (String, String) = db
+            .query_row(
+                "SELECT permission_tier,work_dir FROM cli_adapters WHERE id='a2'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(tier, "workspace");
+        assert_eq!(std::fs::canonicalize(Path::new(&work_dir)).unwrap(), dir);
+        let status: String = db
+            .query_row("SELECT status FROM tasks WHERE id='t2'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(status, "cancelled", "切换档位应停止未完成任务");
+        assert_eq!(audit_count(&db, "agent_tier_changed"), 1);
+        // 无效档位被拒绝。
+        assert!(set_cli_adapter_tier_db(&db, "a2", "root", None).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn agent_view_derives_states_from_real_signals() {
+        let root = temp_dir("view");
+        let workspace = root.join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let executable = root.join("tool.exe");
+        std::fs::write(&executable, "binary").unwrap();
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        insert_adapter(
+            &db,
+            "ready",
+            executable.to_str().unwrap(),
+            workspace.to_str().unwrap(),
+        );
+        insert_adapter(
+            &db,
+            "unbound",
+            executable.to_str().unwrap(),
+            workspace.to_str().unwrap(),
+        );
+        // 未绑定目录的只读 Agent：等待授权（恢复动作=授权）。
+        let unbound = &agent_views(&db).unwrap()[1];
+        assert_eq!(unbound.state, "awaiting_authorization");
+        assert_eq!(
+            unbound.recovery_action.as_deref(),
+            Some("finish_authorization")
+        );
+        assert_eq!(
+            unbound.health_note_key,
+            "detail_agent_version_probe_unimplemented"
+        );
+        // 绑定目录的健康 Agent：已连接，只读档位如实展示。
+        set_cli_adapter_tier_db(
+            &db,
+            "ready",
+            "workspace",
+            Some(std::fs::canonicalize(&workspace).unwrap().to_str().unwrap()),
+        )
+        .unwrap();
+        let views = agent_views(&db).unwrap();
+        let ready = views.iter().find(|a| a.id == "ready").unwrap();
+        assert_eq!(ready.state, "connected");
+        assert_eq!(ready.tier, "workspace");
+        assert!(ready.work_dir.is_some());
+        assert_eq!(ready.role_key, "agent_role_cli_adapter");
+        // 程序失效：暂时失败，不假报已连接。
+        std::fs::remove_file(&executable).unwrap();
+        insert_adapter(
+            &db,
+            "broken",
+            "/nonexistent/tool",
+            workspace.to_str().unwrap(),
+        );
+        let views = agent_views(&db).unwrap();
+        let broken = views.iter().find(|a| a.id == "broken").unwrap();
+        assert_eq!(broken.state, "temporarily_failed");
+        assert_eq!(broken.recovery_action.as_deref(), Some("retry"));
+        // 撤权：已断开。
+        revoke_cli_adapter_db(&db, "ready").unwrap();
+        let views = agent_views(&db).unwrap();
+        let revoked = views.iter().find(|a| a.id == "ready").unwrap();
+        assert_eq!(revoked.state, "disconnected");
+        assert!(revoked.disabled);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn agent_view_carries_budget_and_latest_task() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        insert_adapter(&db, "a3", "/nonexistent/tool", "/tmp");
+        super::record_agent_run(&db, "a3");
+        super::record_agent_run(&db, "a3");
+        insert_task(&db, "t3", "a3", "cancelled");
+        let views = agent_views(&db).unwrap();
+        let agent = &views[0];
+        assert_eq!(agent.budget_used, 2);
+        assert!(agent.budget_calls.is_none(), "未设置预算应如实为空");
+        let latest = agent.latest_task.as_ref().unwrap();
+        assert_eq!(latest.id, "t3");
+        assert_eq!(latest.status, "cancelled");
+        assert_eq!(latest.title, "演示任务");
+    }
+
+    #[test]
+    fn migration_backfills_tier_columns_on_legacy_databases() {
+        let db = Connection::open_in_memory().unwrap();
+        // 0.4.0 旧库：没有 work_dir/permission_tier/budget/disabled 列。
+        db.execute_batch(
+            "CREATE TABLE cli_adapters (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                executable TEXT NOT NULL,
+                allowed_args TEXT NOT NULL DEFAULT '[]',
+                workspace TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE tasks (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            INSERT INTO cli_adapters(id,name,executable,workspace,created_at)
+            VALUES('legacy','旧工具','/bin/ls','/tmp','2026-12-01T00:00:00Z');",
+        )
+        .unwrap();
+        init_schema(&db);
+        let (tier, budget_used, disabled): (String, i64, i64) = db
+            .query_row(
+                "SELECT permission_tier,budget_used,disabled FROM cli_adapters WHERE id='legacy'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(tier, "read_only");
+        assert_eq!((budget_used, disabled), (0, 0));
+        let work_dir: Option<String> = db
+            .query_row(
+                "SELECT work_dir FROM cli_adapters WHERE id='legacy'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(work_dir.is_none(), "旧库迁移后授权目录为空，等待重新授权");
+    }
+}
+
 #[tauri::command]
 pub async fn cmd_register_cli_adapter(
     app: AppHandle,
@@ -4393,14 +4782,20 @@ pub async fn cmd_register_cli_adapter(
         executable: executable.to_string_lossy().into_owned(),
         allowed_args,
         workspace: workspace.to_string_lossy().into_owned(),
+        // 登记时把用户选定的工作目录绑定为授权目录；默认档位只读，升级档位后才可执行。
+        work_dir: Some(workspace.to_string_lossy().into_owned()),
+        permission_tier: "read_only".into(),
+        budget_calls: None,
+        budget_used: 0,
+        disabled: false,
         enabled: true,
         created_at,
     };
     let daemon = app.state::<Daemon>();
     let db = daemon.db.lock().unwrap();
     db.execute(
-        "INSERT INTO cli_adapters(id,name,executable,allowed_args,workspace,enabled,created_at) VALUES(?1,?2,?3,?4,?5,1,?6)",
-        rusqlite::params![adapter.id, adapter.name, adapter.executable, serde_json::to_string(&adapter.allowed_args).map_err(|e| e.to_string())?, adapter.workspace, adapter.created_at],
+        "INSERT INTO cli_adapters(id,name,executable,allowed_args,workspace,work_dir,permission_tier,budget_calls,budget_used,disabled,enabled,created_at) VALUES(?1,?2,?3,?4,?5,?6,'read_only',NULL,0,0,1,?7)",
+        rusqlite::params![adapter.id, adapter.name, adapter.executable, serde_json::to_string(&adapter.allowed_args).map_err(|e| e.to_string())?, adapter.workspace, adapter.work_dir, adapter.created_at],
     ).map_err(|e| e.to_string())?;
     write_audit(
         &db,
@@ -4415,7 +4810,7 @@ pub async fn cmd_register_cli_adapter(
 pub async fn cmd_list_cli_adapters(app: AppHandle) -> Result<Vec<CliAdapter>, String> {
     let daemon = app.state::<Daemon>();
     let db = daemon.db.lock().unwrap();
-    let mut stmt = db.prepare("SELECT id,name,executable,allowed_args,workspace,enabled,created_at FROM cli_adapters ORDER BY created_at DESC").map_err(|e| e.to_string())?;
+    let mut stmt = db.prepare("SELECT id,name,executable,allowed_args,workspace,work_dir,permission_tier,budget_calls,budget_used,disabled,enabled,created_at FROM cli_adapters ORDER BY created_at DESC").map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |row| {
             let allowed: String = row.get(3)?;
@@ -4425,8 +4820,13 @@ pub async fn cmd_list_cli_adapters(app: AppHandle) -> Result<Vec<CliAdapter>, St
                 executable: row.get(2)?,
                 allowed_args: serde_json::from_str(&allowed).unwrap_or_default(),
                 workspace: row.get(4)?,
-                enabled: row.get::<_, i64>(5)? != 0,
-                created_at: row.get(6)?,
+                work_dir: row.get(5)?,
+                permission_tier: row.get(6)?,
+                budget_calls: row.get(7)?,
+                budget_used: row.get(8)?,
+                disabled: row.get::<_, i64>(9)? != 0,
+                enabled: row.get::<_, i64>(10)? != 0,
+                created_at: row.get(11)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -4483,6 +4883,394 @@ fn ensure_cli_capability_granted(decision: Option<&str>) -> Result<(), String> {
     }
 }
 
+// ── 连接 Agent：三档权限、预算、撤权与统一视图（0.5.0 阶段 4） ───────────────
+
+/// Agent 三档权限的稳定键名，UI 负责本地化。
+pub const AGENT_TIERS: [&str; 3] = ["read_only", "workspace", "full_access"];
+
+/// 执行入口闸门：撤权、停用或只读档位一律拒绝执行任务。
+/// read_only 档位的 Agent 只能被列出与健康检测。
+fn ensure_agent_execution_allowed(tier: &str, disabled: bool, enabled: bool) -> Result<(), String> {
+    if disabled {
+        return Err("该 Agent 已被撤权，不能执行任务；重新设置档位与授权目录后才能继续".into());
+    }
+    if !enabled {
+        return Err("CLI 适配器已停用".into());
+    }
+    if tier == "read_only" {
+        return Err(
+            "当前权限档位为只读，只能查看与健康检测，不能执行任务；请在设置的 Agent 区块调整档位"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// 完全访问档位的强化确认：风险一律升到 L3（needs_pre_approval + needs_double_confirm），
+/// 复用既有审批闸门而不是另起体系。
+fn agent_execution_risk(tier: &str, base: RiskLevel) -> RiskLevel {
+    if tier == "full_access" {
+        RiskLevel::L3
+    } else {
+        base
+    }
+}
+
+/// 预算闸门：已设置上限且已用尽时拒绝执行。
+/// model_calls 只记录来源/路由/成败，没有 token 计量；预算按真实可核对的执行次数计。
+fn ensure_budget_available(budget_used: i64, budget_calls: Option<i64>) -> Result<(), String> {
+    if let Some(limit) = budget_calls {
+        if budget_used >= limit {
+            return Err(format!(
+                "预算已用尽（已执行 {budget_used}/{limit} 次）；请调整预算上限后重试"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// 组件级目录包含判断（不做字符串前缀比较，避免 /a/barbaz 被误判在 /a/bar 内；
+/// Windows 路径大小写不敏感）。
+fn path_is_within(child: &std::path::Path, parent: &std::path::Path) -> bool {
+    let normalize = |path: &std::path::Path| -> Vec<String> {
+        path.components()
+            .map(|component| component.as_os_str().to_string_lossy().into_owned())
+            .map(|part| {
+                if cfg!(windows) {
+                    part.to_lowercase()
+                } else {
+                    part
+                }
+            })
+            .collect()
+    };
+    let (child_parts, parent_parts) = (normalize(child), normalize(parent));
+    if parent_parts.is_empty() || parent_parts.len() > child_parts.len() {
+        return false;
+    }
+    child_parts[..parent_parts.len()] == parent_parts
+}
+
+/// workspace 档位的目录校验：参数中真实存在的目标路径必须落在授权目录内。
+/// 不存在的参数（如 --version）跳过路径判定，参数本身仍受白名单约束。
+fn ensure_targets_within_workspace(
+    tier: &str,
+    work_dir: Option<&str>,
+    args: &[String],
+) -> Result<(), String> {
+    if tier != "workspace" {
+        return Ok(());
+    }
+    let Some(work_dir) = work_dir.filter(|dir| !dir.trim().is_empty()) else {
+        return Err("workspace 档位未绑定授权目录；请先在设置的 Agent 区块绑定目录".into());
+    };
+    let parent = std::path::Path::new(work_dir);
+    for arg in args {
+        let Ok(candidate) = std::fs::canonicalize(arg) else {
+            continue;
+        };
+        if !path_is_within(&candidate, parent) {
+            return Err(format!("目标在授权目录之外：{arg}"));
+        }
+    }
+    Ok(())
+}
+
+/// 任务生命周期：执行前登记 running 任务并挂到 agent_id 上，保留可核对记录。
+fn start_agent_task(
+    db: &Connection,
+    adapter_id: &str,
+    title: &str,
+    space: &str,
+    assistant_mode: &str,
+    now: &str,
+) -> Result<String, String> {
+    let id = Uuid::new_v4().to_string();
+    db.execute(
+        "INSERT INTO tasks(id,space,assistant_mode,title,employee,status,agent_id,created_at,updated_at)
+         VALUES(?1,?2,?3,?4,'agent','running',?5,?6,?6)",
+        rusqlite::params![id, space, assistant_mode, title, adapter_id, now],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(id)
+}
+
+fn finish_agent_task(db: &Connection, task_id: &str, status: &str, result: &str) {
+    let _ = db.execute(
+        "UPDATE tasks SET status=?1,result=?2,updated_at=?3 WHERE id=?4",
+        rusqlite::params![status, result, chrono::Utc::now().to_rfc3339(), task_id],
+    );
+}
+
+/// 撤权/降档时停止该 Agent 全部未完成任务：置为 cancelled 并写审计，不删除任务行。
+fn stop_agent_tasks(db: &Connection, adapter_id: &str, reason: &str) -> Result<u32, String> {
+    let now = chrono::Utc::now().to_rfc3339();
+    let stopped = db
+        .execute(
+            "UPDATE tasks SET status='cancelled',result=?2,updated_at=?3 WHERE agent_id=?1 AND status IN ('pending','running','wait_approval')",
+            rusqlite::params![adapter_id, format!("任务已停止：{reason}"), now],
+        )
+        .map_err(|e| e.to_string())?;
+    if stopped > 0 {
+        write_audit(
+            db,
+            "agent_task_stopped",
+            &format!("adapter_id={adapter_id}; reason={reason}; stopped={stopped}"),
+            &RiskLevel::L1,
+        );
+    }
+    Ok(stopped as u32)
+}
+
+/// 预算累加：只在进程真实运行过之后调用。
+fn record_agent_run(db: &Connection, adapter_id: &str) {
+    let _ = db.execute(
+        "UPDATE cli_adapters SET budget_used = budget_used + 1 WHERE id=?1",
+        [adapter_id],
+    );
+}
+
+fn canonical_agent_work_dir(work_dir: Option<&str>) -> Result<Option<String>, String> {
+    match work_dir.map(str::trim).filter(|dir| !dir.is_empty()) {
+        Some(dir) => {
+            let path = canonical_existing_path(dir)?;
+            if !path.is_dir() {
+                return Err("授权目录必须是已存在的目录".into());
+            }
+            Ok(Some(path.to_string_lossy().into_owned()))
+        }
+        None => Ok(None),
+    }
+}
+
+/// 切换权限档位：workspace 必须绑定真实存在的授权目录；切换即停止未完成任务并写审计。
+fn set_cli_adapter_tier_db(
+    db: &Connection,
+    id: &str,
+    tier: &str,
+    work_dir: Option<&str>,
+) -> Result<(), String> {
+    if !AGENT_TIERS.contains(&tier) {
+        return Err(format!(
+            "权限档位无效：{tier}（可选 read_only / workspace / full_access）"
+        ));
+    }
+    let current: Option<(Option<String>,)> = db
+        .query_row(
+            "SELECT work_dir FROM cli_adapters WHERE id=?1",
+            [id],
+            |row| Ok((row.get(0)?,)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((current_work_dir,)) = current else {
+        return Err("未找到 CLI 适配器".into());
+    };
+    let resolved = canonical_agent_work_dir(work_dir)?;
+    let final_work_dir = resolved.or(current_work_dir);
+    if tier == "workspace" && final_work_dir.as_deref().unwrap_or("").trim().is_empty() {
+        return Err("workspace 档位必须绑定授权目录".into());
+    }
+    db.execute(
+        "UPDATE cli_adapters SET permission_tier=?1, work_dir=?2 WHERE id=?3",
+        rusqlite::params![tier, final_work_dir, id],
+    )
+    .map_err(|e| e.to_string())?;
+    let stopped = stop_agent_tasks(db, id, "权限档位切换")?;
+    write_audit(
+        db,
+        "agent_tier_changed",
+        &format!(
+            "adapter_id={id}; tier={tier}; work_dir={}; stopped_tasks={stopped}",
+            final_work_dir.as_deref().unwrap_or("")
+        ),
+        &RiskLevel::L1,
+    );
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn cmd_set_cli_adapter_tier(
+    app: AppHandle,
+    id: String,
+    tier: String,
+    work_dir: Option<String>,
+) -> Result<(), String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    set_cli_adapter_tier_db(&db, &id, &tier, work_dir.as_deref())
+}
+
+/// 撤权：置 disabled、清授权目录、停止未完成任务并写审计；任务与审计记录保留可核对。
+fn revoke_cli_adapter_db(db: &Connection, id: &str) -> Result<(), String> {
+    let changed = db
+        .execute(
+            "UPDATE cli_adapters SET disabled=1, work_dir=NULL WHERE id=?1",
+            [id],
+        )
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err("未找到 CLI 适配器".into());
+    }
+    let stopped = stop_agent_tasks(db, id, "撤权")?;
+    write_audit(
+        db,
+        "agent_revoked",
+        &format!("adapter_id={id}; stopped_tasks={stopped}"),
+        &RiskLevel::L2,
+    );
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn cmd_revoke_cli_adapter(app: AppHandle, id: String) -> Result<(), String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    revoke_cli_adapter_db(&db, &id)
+}
+
+#[derive(Debug, Serialize)]
+pub struct AgentTaskSummary {
+    pub id: String,
+    pub title: String,
+    pub status: String,
+    pub updated_at: String,
+}
+
+/// 连接 Agent 统一视图：CLI Adapter 按 connection.rs 状态机映射为 Agent 连接对象。
+#[derive(Debug, Serialize)]
+pub struct AgentObject {
+    pub id: String,
+    pub name: String,
+    /// 职责说明稳定键，UI 负责本地化。
+    pub role_key: String,
+    pub state: String,
+    pub recovery_action: Option<String>,
+    pub tier: String,
+    pub work_dir: Option<String>,
+    pub budget_used: i64,
+    pub budget_calls: Option<i64>,
+    pub latest_task: Option<AgentTaskSummary>,
+    /// 健康说明稳定键（版本探测未实现时如实标注）。
+    pub health_note_key: String,
+    pub disabled: bool,
+}
+
+struct AgentRow {
+    id: String,
+    name: String,
+    executable: String,
+    workspace: String,
+    enabled: bool,
+    work_dir: Option<String>,
+    tier: String,
+    budget_used: i64,
+    budget_calls: Option<i64>,
+    disabled: bool,
+}
+
+fn latest_agent_task(
+    db: &Connection,
+    adapter_id: &str,
+) -> Result<Option<AgentTaskSummary>, String> {
+    db.query_row(
+        "SELECT id,title,status,updated_at FROM tasks WHERE agent_id=?1 ORDER BY updated_at DESC LIMIT 1",
+        [adapter_id],
+        |row| {
+            Ok(AgentTaskSummary {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                status: row.get(2)?,
+                updated_at: row.get(3)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
+fn agent_object_from_row(row: AgentRow, latest_task: Option<AgentTaskSummary>) -> AgentObject {
+    let work_dir = row.work_dir.filter(|dir| !dir.trim().is_empty());
+    let executable_ok = std::path::Path::new(&row.executable).is_file();
+    let workspace_ok = std::path::Path::new(&row.workspace).is_dir();
+    let revoked = row.disabled || !row.enabled;
+    let health_ok = executable_ok && workspace_ok;
+    // 只读且未绑定目录 = 执行授权尚未完成（等待授权）；绑定后或更高档位才算已授权。
+    let awaiting_authorization = row.tier == "read_only" && work_dir.is_none();
+    let signals = crate::connection::ConnectionSignals {
+        platform_supported: true,
+        // 停用或撤权都视为已断开（derive_state 优先级最高的可恢复分支）。
+        enabled: !revoked,
+        authorized: health_ok && !awaiting_authorization,
+        tested_ok: Some(health_ok),
+        awaiting_authorization,
+        ..Default::default()
+    };
+    let state = crate::connection::derive_state(&signals);
+    let health_note_key = if !executable_ok {
+        "detail_agent_executable_missing"
+    } else if !workspace_ok {
+        "detail_agent_workspace_missing"
+    } else {
+        // 诚实边界：现有健康检测只校验程序与目录存在性，没有版本探测。
+        "detail_agent_version_probe_unimplemented"
+    };
+    AgentObject {
+        id: row.id,
+        name: row.name,
+        role_key: "agent_role_cli_adapter".into(),
+        state: state.as_str().into(),
+        recovery_action: state.recovery_action().map(|action| action.as_str().into()),
+        tier: row.tier,
+        work_dir,
+        budget_used: row.budget_used,
+        budget_calls: row.budget_calls,
+        latest_task,
+        health_note_key: health_note_key.into(),
+        disabled: row.disabled,
+    }
+}
+
+fn agent_views(db: &Connection) -> Result<Vec<AgentObject>, String> {
+    let mut stmt = db
+        .prepare(
+            "SELECT id,name,executable,workspace,enabled,work_dir,permission_tier,budget_used,budget_calls,disabled
+             FROM cli_adapters ORDER BY created_at DESC",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(AgentRow {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                executable: row.get(2)?,
+                workspace: row.get(3)?,
+                enabled: row.get::<_, i64>(4)? != 0,
+                work_dir: row.get(5)?,
+                tier: row.get(6)?,
+                budget_used: row.get(7)?,
+                budget_calls: row.get(8)?,
+                disabled: row.get::<_, i64>(9)? != 0,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    let mut objects = Vec::new();
+    for row in rows {
+        let row = row.map_err(|error| error.to_string())?;
+        let latest_task = latest_agent_task(db, &row.id)?;
+        objects.push(agent_object_from_row(row, latest_task));
+    }
+    Ok(objects)
+}
+
+/// 连接 Agent 清单：把已登记的 CLI 适配器映射为统一连接对象，状态由真实信号推导。
+#[tauri::command]
+pub async fn cmd_list_agent_objects(app: AppHandle) -> Result<Vec<AgentObject>, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    agent_views(&db)
+}
+
 async fn run_cli_adapter(
     app: &AppHandle,
     id: &str,
@@ -4510,7 +5298,7 @@ async fn run_cli_adapter(
         let daemon = app.state::<Daemon>();
         let db = daemon.db.lock().unwrap();
         db.query_row(
-            "SELECT name,executable,allowed_args,workspace,enabled FROM cli_adapters WHERE id=?1",
+            "SELECT name,executable,allowed_args,workspace,enabled,work_dir,permission_tier,budget_used,budget_calls,disabled FROM cli_adapters WHERE id=?1",
             rusqlite::params![id],
             |row| {
                 let allowed: String = row.get(2)?;
@@ -4520,12 +5308,28 @@ async fn run_cli_adapter(
                     allowed,
                     row.get::<_, String>(3)?,
                     row.get::<_, i64>(4)? != 0,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, i64>(7)?,
+                    row.get::<_, Option<i64>>(8)?,
+                    row.get::<_, i64>(9)? != 0,
                 ))
             },
         )
         .map_err(|_| "未找到 CLI 适配器".to_string())?
     };
-    let (name, executable, allowed_json, workspace, enabled) = adapter;
+    let (
+        name,
+        executable,
+        allowed_json,
+        workspace,
+        enabled,
+        work_dir,
+        tier,
+        budget_used,
+        budget_calls,
+        disabled,
+    ) = adapter;
     if !enabled {
         return Err("CLI 适配器已停用".into());
     }
@@ -4536,14 +5340,31 @@ async fn run_cli_adapter(
     if !executable.is_file() || !workspace.is_dir() {
         return Err("适配器程序或工作区已失效，请重新登记".into());
     }
-    let action = format!("执行本机 CLI：{name}");
+    // 三档权限闸门（哲学⑥：档位/撤权/预算在执行入口统一拦截，不依赖模型自觉）。
+    ensure_agent_execution_allowed(&tier, disabled, enabled)?;
+    ensure_budget_available(budget_used, budget_calls)?;
+    ensure_targets_within_workspace(&tier, work_dir.as_deref(), &args)?;
+    let mut action = format!("执行本机 CLI：{name}");
     let detail = format!(
         "程序={} 参数={:?} 工作区={}",
         executable.display(),
         args,
         workspace.display()
     );
-    let risk = cli_execution_risk(&action, &detail);
+    let mut risk = cli_execution_risk(&action, &detail);
+    if tier == "full_access" {
+        // 完全访问档位：不限制路径，但每次执行强制升到 L3（强化确认）并写专门审计。
+        risk = agent_execution_risk(&tier, risk);
+        action = format!("完全访问执行本机 CLI：{name}");
+        let daemon = app.state::<Daemon>();
+        let db = daemon.db.lock().unwrap();
+        write_audit(
+            &db,
+            "agent_full_access",
+            &format!("adapter_id={id}; {detail}"),
+            &risk,
+        );
+    }
     if risk.needs_pre_approval() {
         let approval_id = Uuid::new_v4().to_string();
         let now = chrono::Utc::now().to_rfc3339();
@@ -4577,6 +5398,20 @@ async fn run_cli_adapter(
         app.emit("approval-needed", serde_json::json!({"id":approval_id,"risk":risk.as_str(),"action":action,"needs_double_confirm":risk.needs_double_confirm()})).ok();
         return Err(format!("此操作需要审批，审批编号：{approval_id}"));
     }
+    // 任务生命周期：执行前登记 running 任务，结束时写回结果，预算按真实执行累加。
+    let task_id = {
+        let daemon = app.state::<Daemon>();
+        let db = daemon.db.lock().unwrap();
+        let (space, assistant_mode) = current_action_context(&db);
+        start_agent_task(
+            &db,
+            id,
+            &action,
+            &space,
+            &assistant_mode,
+            &chrono::Utc::now().to_rfc3339(),
+        )?
+    };
     let output = timeout(
         Duration::from_secs(30),
         Command::new(&executable)
@@ -4595,7 +5430,12 @@ async fn run_cli_adapter(
             out.status.code(),
             false,
         ),
-        Ok(Err(e)) => return Err(format!("启动 CLI 失败：{e}")),
+        Ok(Err(e)) => {
+            let daemon = app.state::<Daemon>();
+            let db = daemon.db.lock().unwrap();
+            finish_agent_task(&db, &task_id, "cancelled", &format!("启动 CLI 失败：{e}"));
+            return Err(format!("启动 CLI 失败：{e}"));
+        }
         Err(_) => (
             String::new(),
             "执行超过 30 秒，进程已终止".into(),
@@ -4605,6 +5445,24 @@ async fn run_cli_adapter(
     };
     let daemon = app.state::<Daemon>();
     let db = daemon.db.lock().unwrap();
+    // 进程真实运行过才计入预算；超时同样消耗预算（进程确实被启动过）。
+    record_agent_run(&db, id);
+    let (task_status, task_result) = if timed_out {
+        ("cancelled", "执行超过 30 秒，进程已终止".to_string())
+    } else {
+        (
+            "completed",
+            format!(
+                "退出码 {exit_code:?}\n{}",
+                if stdout.is_empty() {
+                    stderr.clone()
+                } else {
+                    stdout.clone()
+                }
+            ),
+        )
+    };
+    finish_agent_task(&db, &task_id, task_status, &task_result);
     write_audit(
         &db,
         "cli_execution_finished",

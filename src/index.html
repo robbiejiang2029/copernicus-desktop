@@ -641,6 +641,12 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       </div>
 
       <div class="settings-section">
+        <h2>Agent</h2>
+        <p>这里显示接入的连接 Agent（本机命令行工具适配器）。权限分三档：只读（仅列出与健康检测）、授权目录内协作（目标必须在授权目录内）、完全访问（每次执行强制强化确认）。</p>
+        <div id="agent-list" aria-live="polite"></div>
+      </div>
+
+      <div class="settings-section">
         <h2>连接总览</h2>
         <p>这里汇总已配置的连接应用。状态由真实凭证与最近测试结果推导，未经验证的连接不会显示为已连接。</p>
         <div id="connection-overview" aria-live="polite"></div>
@@ -999,6 +1005,7 @@ async function loadAll() {
     loadConnectionOverview(),
     loadPermissionCapabilities(),
     loadDevices(),
+    loadAgents(),
     loadDeferredUpdates(),
     loadIndexedRoots(),
     loadIndexStatus(),
@@ -1197,6 +1204,86 @@ async function loadDevices() {
       target.append(card);
     }
   } catch (error) { target.textContent = uiText('设备清单读取失败：') + error; }
+}
+// Agent 三档权限稳定键 → 界面文案；职责与告警为稳定键，由 uiText 本地化。
+const AGENT_TIER_LABELS = { read_only: '只读', workspace: '授权目录内协作', full_access: '完全访问' };
+const AGENT_DETAIL_KEYS = {
+  detail_agent_executable_missing: '适配器程序已失效，请重新登记；重新登记后可再次检测',
+  detail_agent_workspace_missing: '工作区目录已失效，请重新登记；重新登记后可再次检测',
+  detail_agent_version_probe_unimplemented: '健康检测仅校验程序与工作目录存在性；版本探测未实现，不伪造版本信息'
+};
+async function loadAgents() {
+  const target = document.getElementById('agent-list');
+  if (!target) return;
+  try {
+    const agents = await invoke('cmd_list_agent_objects');
+    target.replaceChildren();
+    if (!agents.length) { target.textContent = uiText('尚未接入任何 Agent'); return; }
+    for (const agent of agents) {
+      const card = document.createElement('article'); card.className = 'task-item';
+      const title = document.createElement('strong'); title.textContent = agent.name;
+      const meta = document.createElement('div');
+      meta.textContent = `${uiText(CONNECTION_STATE_LABELS[agent.state] || agent.state)} · ${uiText(AGENT_TIER_LABELS[agent.tier] || agent.tier)}${agent.work_dir ? ' · ' + agent.work_dir : ''}`;
+      card.append(title, meta);
+      const role = document.createElement('div');
+      role.textContent = uiText(agent.role_key);
+      card.append(role);
+      const budget = document.createElement('div');
+      budget.textContent = `${uiText('预算（执行次数）：')}${agent.budget_used}${agent.budget_calls == null ? uiText(' / 未设置上限') : ' / ' + agent.budget_calls}`;
+      card.append(budget);
+      if (agent.latest_task) {
+        const latest = document.createElement('small');
+        latest.textContent = `${uiText('最近任务：')}${agent.latest_task.title} · ${agent.latest_task.status}`;
+        card.append(latest);
+      }
+      const detailKey = AGENT_DETAIL_KEYS[agent.health_note_key];
+      if (detailKey) {
+        const detail = document.createElement('small'); detail.textContent = uiText(detailKey);
+        card.append(detail);
+      }
+      // 诚实警示：完全访问档位如实标注本地进程无 OS 级沙箱隔离。
+      if (agent.tier === 'full_access') {
+        const warning = document.createElement('small');
+        warning.style.color = 'var(--danger)';
+        warning.textContent = uiText('完全访问警示：本地进程没有操作系统级沙箱隔离，不提供任意磁盘与网络隔离；安全边界依赖审批闸门（每次执行强制强化确认）与参数白名单。');
+        card.append(warning);
+      }
+      const actions = document.createElement('div'); actions.className = 'row';
+      // 撤权只接真实命令：置 disabled、清目录、停止未完成任务并写审计。
+      if (agent.state === 'connected') {
+        const revoke = document.createElement('button'); revoke.className = 'btn';
+        revoke.textContent = uiText('撤权');
+        revoke.onclick = async () => {
+          if (!confirm(uiText('撤权将停用该 Agent、清除授权目录并停止其未完成任务；任务记录保留可核对。继续？'))) return;
+          try { await invoke('cmd_revoke_cli_adapter', { id: agent.id }); await loadAgents(); }
+          catch (error) { showToast(uiText('更新失败：') + error); }
+        };
+        actions.append(revoke);
+      }
+      // 档位切换接真实命令 cmd_set_cli_adapter_tier；workspace 档位缺目录时先索要路径。
+      if (['connected', 'awaiting_authorization'].includes(agent.state)) {
+        const switchTier = (tier) => async () => {
+          let workDir = agent.work_dir || undefined;
+          if (tier === 'workspace' && !workDir) {
+            const input = prompt(uiText('输入授权目录的绝对路径'));
+            if (!input || !input.trim()) return;
+            workDir = input.trim();
+          }
+          try { await invoke('cmd_set_cli_adapter_tier', { id: agent.id, tier, workDir }); await loadAgents(); }
+          catch (error) { showToast(uiText('更新失败：') + error); }
+        };
+        for (const tier of Object.keys(AGENT_TIER_LABELS)) {
+          if (tier === agent.tier) continue;
+          const el = document.createElement('button'); el.className = 'btn';
+          el.textContent = uiText(AGENT_TIER_LABELS[tier]);
+          el.onclick = switchTier(tier);
+          actions.append(el);
+        }
+      }
+      if (actions.children.length) card.append(actions);
+      target.append(card);
+    }
+  } catch (error) { target.textContent = uiText('Agent 清单读取失败：') + error; }
 }
 async function loadConnectionOverview() {
   const target = document.getElementById('connection-overview');
