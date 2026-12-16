@@ -52,3 +52,19 @@ RC2 标签指向功能提交 `5b5029c4d1efbd9cfdb395d3c8ad18460cf8116e`。Window
 Windows 仍为优先平台。Intel Mac x86_64 必须生成 DMG 并在用户 Intel Mac 原机完成验收，Windows 不代替 Intel Mac 发行验证。
 
 0.5.0 一句话派活与首次完整构建（2026-12-17，提交 8d9302c 已推 origin/main）：Pachat 式派活落地——Agent 卡片（workspace/full_access 档位）新增“派活”入口，用户一句话目标经 cmd_run_agent_task 校验后随任务落库（tasks.goal），审批重放经 payload 携带 goal 不丢失，白名单参数只有一个时自动选用；质量门 Rust 163 项、Node 18 项、cargo fmt/check 全绿。同提交源码完成 0.5.0 首次完整构建（tauri build，Windows x64）：`src-tauri/target/release/bundle/msi/Copernicus_0.5.0_x64_en-US.msi`（SHA-256 `7718327967cc54ae7c74dc4f0fd30bcad2176665f7daa3f9285404cb30bc2611`，4.42 MiB）与 `src-tauri/target/release/bundle/nsis/Copernicus_0.5.0_x64-setup.exe`（SHA-256 `f294b2e3a4e067d2d3b2e1cf7b45feeae857ab603a882f5d2603b0eac0b48551`，3.25 MiB）。诚实边界：0.5.0 尚未正式发布，RC2 仍是唯一公开安装包；上述 0.5.0 产物为开发构建，仅供 Windows 实机验收（安装前先停止并卸载旧版）；真实账号端到端验收、Intel Mac x86_64 DMG 原机验收未做。
+
+## 0.5.0 正式发布（2026-12-17）
+
+0.5.0 已按用户指令完成自测并正式发布：GitHub Release `v0.5.0`（https://github.com/robbiejiang2029/copernicus-desktop/releases/tag/v0.5.0），标签指向提交 `a682352`。
+
+发布前自测结果：Rust 168 项、Node 回归 19 项、cargo fmt/check 全绿；Windows 实机启动测试通过（进程响应、窗口句柄有效、WebView2 激活、真实数据库迁移逐项核对——31 张表与全部 0.5.0 新列就位）。
+
+当前 0.5.0 Windows x64 产物（替换本文件上方所有 0.5.0 开发构建哈希，以上传至 Release 的最终构建为准）：
+- `Copernicus_0.5.0_x64-setup.exe` SHA-256 `fad8c23503ce69cad7daacc915acbe4da9f2ecfd66293c7a98751f3250815945`
+- `Copernicus_0.5.0_x64_en-US.msi` SHA-256 `f554864b307a990b0084c40ee5aa5fbe082a812715374a170481b7ae1c5be62b`
+
+发布内容：统一连接状态机、连接总览（保存即自动测试）、基础能力授权（其他本地文件夹走系统对话框真实选路径）、连接设备（离线不误报成功）、连接 Agent（一键检测、三档权限、预算、撤权）、单智能体任务闭环（目标/计划/验证/成果/暂停/停止/接管）、Pachat 式一句话派活，8 语言全量。
+
+诚实边界：Windows 安装包未做代码签名；Intel Mac x86_64 DMG 与原机验收未做；在线服务真实账号端到端验收由用户完成；Agent 版本探测未实现（如实标注）。
+
+0.4.0 RC2 的历史事实与哈希记录保持不变。
