@@ -21,6 +21,17 @@ GitHub 标准 macOS Runner 多次因容量限制取消，`macos-15-large` 因账
 
 注册令牌是临时敏感凭证，只在 Intel Mac 终端使用，不发送到聊天、文档或仓库。
 
+## 无 Runner 的本机一键构建
+
+如果暂时不注册 GitHub Runner，可以在 Intel Mac 下载仓库后直接执行：
+
+```bash
+chmod +x scripts/build-intel-mac-0.4.0.sh
+./scripts/build-intel-mac-0.4.0.sh
+```
+
+脚本固定检出 `v0.4.0-rc.2`，拒绝在非 Intel Mac 上运行，执行前端与 Rust 全量测试，构建并验证 x86_64 DMG，最后写入 `~/AI-Output/codex/Copernicus-0.4.0-RC2/`。
+
 ## 触发构建
 
 Runner 在线后，在 GitHub Actions 运行 `Build Intel Mac on self-hosted runner`，参数保持 `v0.4.0-rc.1`。
