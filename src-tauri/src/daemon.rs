@@ -2159,7 +2159,35 @@ fn chat_history_in_space(db: &Connection, space: &str) -> Result<Vec<(String, St
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
     history.reverse();
-    Ok(history)
+    Ok(compact_chat_history(history, 5200))
+}
+
+fn compact_chat_history(
+    history: Vec<(String, String)>,
+    char_budget: usize,
+) -> Vec<(String, String)> {
+    let mut selected = Vec::new();
+    let mut used = 0usize;
+    let mut last = None::<(String, String)>;
+    for (role, content) in history.into_iter().rev() {
+        let content: String = content.chars().take(char_budget.min(1200)).collect();
+        if content.trim().is_empty()
+            || last
+                .as_ref()
+                .is_some_and(|item| item.0 == role && item.1 == content)
+        {
+            continue;
+        }
+        let length = content.chars().count();
+        if !selected.is_empty() && used + length > char_budget {
+            continue;
+        }
+        used += length;
+        last = Some((role.clone(), content.clone()));
+        selected.push((role, content));
+    }
+    selected.reverse();
+    selected
 }
 
 fn asks_about_local_knowledge(message: &str) -> bool {
@@ -2226,6 +2254,32 @@ fn chat_history_excludes_other_spaces_and_untagged_legacy_messages() {
             .get::<_, String>(0))
             .unwrap(),
         "el"
+    );
+}
+
+#[test]
+fn chat_history_compaction_keeps_recent_context_within_budget() {
+    let history = vec![
+        ("user".into(), "旧背景".repeat(1000)),
+        ("assistant".into(), "旧回复".repeat(1000)),
+        ("user".into(), "当前目标".into()),
+        ("user".into(), "当前目标".into()),
+        ("assistant".into(), "最近结论".into()),
+    ];
+    let compact = compact_chat_history(history, 100);
+    assert_eq!(
+        compact,
+        vec![
+            ("user".into(), "当前目标".into()),
+            ("assistant".into(), "最近结论".into())
+        ]
+    );
+    assert!(
+        compact
+            .iter()
+            .map(|item| item.1.chars().count())
+            .sum::<usize>()
+            <= 100
     );
 }
 

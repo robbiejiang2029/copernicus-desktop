@@ -331,6 +331,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
 <link rel="stylesheet" href="appearance.css?v=0.4.0">
 <script src="languages.js?v=0.4.0"></script>
 <script src="preferences.js?v=0.4.0"></script>
+<script src="connector-presets.js?v=0.4.0"></script>
 </head>
 <body>
 <div id="app">
@@ -630,6 +631,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       <div class="settings-section">
         <h2>连接器</h2>
         <p>连接你导出的标准日历或邮件文件夹。数据只在本机整理，成果会进入助手与个人本体。</p>
+        <div id="connector-preset-catalog" class="preset-catalog" aria-live="polite"></div>
         <form id="connector-editor">
           <input type="hidden" id="connector-id">
           <label>连接器名称<input id="connector-name" maxlength="80" required placeholder="例如：工作日历"></label>
@@ -960,6 +962,7 @@ async function selectMode(mode) {
 // ── Load all data ──────────────────────────────────────────────
 async function loadAll() {
   if (currentView === 'today') refreshToday();
+  renderConnectorPresets();
   await Promise.all([
     loadApprovals(),
     loadTasks(),
@@ -1093,6 +1096,54 @@ async function loadConnectorConfigs() {
     }
   } catch (error) { target.textContent = uiText('连接器配置读取失败：') + error; }
 }
+function presetStatusLabel(status) {
+  return {
+    available: uiText('现在可用'),
+    authentication_ready: uiText('可配置认证'),
+    planned: uiText('正在接入'),
+    limited: uiText('受服务能力限制')
+  }[status] || status;
+}
+function renderConnectorPresets() {
+  const target = document.getElementById('connector-preset-catalog');
+  if (!target || !globalThis.CopernicusConnectorPresets) return;
+  const presets = globalThis.CopernicusConnectorPresets.list(document.documentElement.lang);
+  target.replaceChildren();
+  for (const preset of presets) {
+    const card = document.createElement('article');
+    card.className = 'task-item preset-card';
+    const title = document.createElement('strong');
+    title.textContent = preset.name;
+    const description = document.createElement('div');
+    description.textContent = preset.description;
+    const status = document.createElement('small');
+    status.textContent = presetStatusLabel(preset.status);
+    card.append(title, description, status);
+    if (preset.status === 'available' || preset.status === 'authentication_ready') {
+      const configure = document.createElement('button');
+      configure.className = 'btn';
+      configure.textContent = uiText('配置');
+      configure.onclick = () => applyConnectorPreset(preset);
+      card.append(configure);
+    }
+    target.append(card);
+  }
+}
+function applyConnectorPreset(preset) {
+  if (preset.configMode === 'local_folder') {
+    document.getElementById('connector-kind').value = preset.id === 'local_ics' ? 'calendar_ics' : 'email_eml';
+    document.getElementById('connector-name').value = preset.name;
+    document.getElementById('connector-editor').scrollIntoView({block:'center'});
+    document.getElementById('connector-path').focus();
+    return;
+  }
+  if (preset.configMode === 'app_credentials') {
+    document.getElementById('channel-provider').value = preset.id;
+    document.getElementById('channel-name').value = preset.name;
+    document.getElementById('channel-editor').scrollIntoView({block:'center'});
+    document.getElementById('channel-account').focus();
+  }
+}
 document.getElementById('connector-editor').onsubmit = async event => {
   event.preventDefault();
   const result = document.getElementById('connector-config-result');
@@ -1167,6 +1218,7 @@ document.getElementById('channel-editor').onsubmit = async event => {
     await loadChannelConfigs();
   } catch(error) { document.getElementById('channel-result').textContent=String(error); }
 };
+window.addEventListener('languagechange-ui', renderConnectorPresets);
 
 async function createSecretaryDraft() {
   const button = document.getElementById('secretary-create');

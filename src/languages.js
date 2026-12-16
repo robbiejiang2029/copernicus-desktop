@@ -452,5 +452,10 @@ const translations = {
   "连接成功": ["連接成功","Connected","接続成功","연결됨","Verbunden","Connecté","Conectado"],
   "已保存": ["已保存","Saved","保存済み","저장됨","Gespeichert","Enregistré","Guardado"],
   "测试会发送一条固定短句，可能产生费用。": ["測試會發送一條固定短句，可能產生費用。","Testing sends a short sample and may incur charges.","テストでは短い例文を送信します。料金が発生する場合があります。","테스트 메시지 전송 시 비용이 발생할 수 있습니다.","Eine Testanfrage kann Kosten verursachen.","Le message de test peut être facturé.","El mensaje de prueba puede tener coste."],
+  "现在可用": ["現在可用","Available now","現在利用可能","지금 사용 가능","Jetzt verfügbar","Disponible maintenant","Disponible ahora"],
+  "可配置认证": ["可設定認證","Authentication ready","認証を設定可能","인증 설정 가능","Authentifizierung bereit","Authentification configurable","Autenticación disponible"],
+  "正在接入": ["正在接入","Coming soon","接続準備中","연결 준비 중","In Vorbereitung","Intégration en cours","Integración en curso"],
+  "受服务能力限制": ["受服務能力限制","Limited by service capabilities","サービス機能による制限","서비스 기능 제한","Durch Dienst eingeschränkt","Limité par le service","Limitado por el servicio"],
+  "配置": ["設定","Configure","設定","구성","Konfigurieren","Configurer","Configurar"],
   "选择云端模型后，普通对话会发送到该服务。敏感请求仅在本机处理。": ["選擇雲端模型後，普通對話會發送到該服務。敏感請求僅在本機處理。","Regular chats use your selected service. Sensitive requests stay local.","通常の会話は選択したサービスへ送信されます。機密情報は端末で処理します。","일반 대화는 선택한 서비스로 전송되며 민감한 요청은 로컬에서 처리됩니다.","Normale Chats gehen an den gewählten Dienst. Sensible Anfragen bleiben lokal.","Les discussions utilisent le service choisi. Les demandes sensibles restent locales.","El chat usa el servicio elegido. Las solicitudes sensibles se procesan localmente."]
 };
