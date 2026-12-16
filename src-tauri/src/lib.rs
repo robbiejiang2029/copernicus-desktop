@@ -1,4 +1,5 @@
 pub mod brain;
+pub mod connection;
 pub mod daemon;
 pub mod document_parser;
 pub mod employees;
