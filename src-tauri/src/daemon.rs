@@ -137,6 +137,17 @@ mod risk_tests {
     }
 
     #[test]
+    fn cli_execution_requires_explicit_capability_grant() {
+        use super::ensure_cli_capability_granted;
+        // 未授权、跳过、撤销都拒绝执行。
+        assert!(ensure_cli_capability_granted(None).is_err());
+        assert!(ensure_cli_capability_granted(Some("skipped")).is_err());
+        assert!(ensure_cli_capability_granted(Some("revoked")).is_err());
+        // 明确授权才放行；执行仍受审批门控制。
+        assert!(ensure_cli_capability_granted(Some("granted")).is_ok());
+    }
+
+    #[test]
     fn risk_override_can_raise_but_never_lower_the_classified_level() {
         assert_eq!(
             effective_action_risk("删除文件", "旧文件", Some("L0")),
@@ -4028,6 +4039,16 @@ pub async fn cmd_execute_cli_adapter(
     run_cli_adapter(&app, &id, args).await
 }
 
+/// 命令行与自动化的授权位闸门：只有用户在基础能力中明确授权后才允许执行。
+/// 授权位之外，每次执行仍受既有风险分级与 L2/L3 审批控制。
+fn ensure_cli_capability_granted(decision: Option<&str>) -> Result<(), String> {
+    if decision == Some("granted") {
+        Ok(())
+    } else {
+        Err("命令行与自动化能力未授权；请先在设置的基础能力中授权".into())
+    }
+}
+
 async fn run_cli_adapter(
     app: &AppHandle,
     id: &str,
@@ -4035,6 +4056,22 @@ async fn run_cli_adapter(
 ) -> Result<CliExecutionReport, String> {
     use tokio::process::Command;
     use tokio::time::{timeout, Duration};
+    {
+        let daemon = app.state::<Daemon>();
+        let db = daemon.db.lock().unwrap();
+        let decision: Option<String> = db
+            .query_row(
+                "SELECT decision FROM permission_grants WHERE capability_id='automation.command_line'",
+                [],
+                |row| row.get(0),
+            )
+            .map(Some)
+            .or_else(|error| match error {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                other => Err(other.to_string()),
+            })?;
+        ensure_cli_capability_granted(decision.as_deref())?;
+    }
     let adapter = {
         let daemon = app.state::<Daemon>();
         let db = daemon.db.lock().unwrap();

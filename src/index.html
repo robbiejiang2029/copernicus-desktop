@@ -629,6 +629,12 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       </div>
 
       <div class="settings-section">
+        <h2>基础能力授权</h2>
+        <p>按项授权系统在本机完成工作所需的基础能力，可跳过，默认不访问整台电脑。</p>
+        <div id="permission-capabilities" aria-live="polite"></div>
+      </div>
+
+      <div class="settings-section">
         <h2>连接总览</h2>
         <p>这里汇总已配置的连接应用。状态由真实凭证与最近测试结果推导，未经验证的连接不会显示为已连接。</p>
         <div id="connection-overview" aria-live="polite"></div>
@@ -985,6 +991,7 @@ async function loadAll() {
     loadConnectorConfigs(),
     loadChannelConfigs(),
     loadConnectionOverview(),
+    loadPermissionCapabilities(),
     loadDeferredUpdates(),
     loadIndexedRoots(),
     loadIndexStatus(),
@@ -1096,6 +1103,46 @@ const CONNECTION_PRESET_LABELS = {
   wecom: () => '企业微信',
   slack: () => 'Slack'
 };
+// 权限能力稳定键 → 界面文案（键名由后端 permissions.rs 提供，UI 负责本地化）。
+const PERMISSION_DETAIL_KEYS = {
+  detail_permission_granted: '已授权。撤销后立即失去对应能力；已索引数据可在“我的资料”单独撤权',
+  detail_permission_skipped: '你选择跳过。之后可随时在设置中授权',
+  detail_permission_revoked: '已撤销。对应能力立即停用；已索引数据可在“我的资料”单独撤权',
+  detail_permission_folder_missing: '默认文件夹当前不可用，可改用“其他本地文件夹”授权',
+  detail_permission_not_grantable: '当前版本没有此能力，不提供授权入口'
+};
+async function loadPermissionCapabilities() {
+  const target = document.getElementById('permission-capabilities');
+  if (!target) return;
+  try {
+    const capabilities = await invoke('cmd_list_permission_capabilities');
+    target.replaceChildren();
+    if (!capabilities.length) return;
+    for (const capability of capabilities) {
+      const card = document.createElement('article'); card.className = 'task-item';
+      const title = document.createElement('strong'); title.textContent = uiText(capability.title_key);
+      const meta = document.createElement('div');
+      meta.textContent = `${uiText(capability.purpose_key)} · ${uiText(capability.scope_key)} · ${uiText(CONNECTION_STATE_LABELS[capability.state] || capability.state)}`;
+      card.append(title, meta);
+      const detailKey = PERMISSION_DETAIL_KEYS[capability.detail_key];
+      if (detailKey) {
+        const detail = document.createElement('small'); detail.textContent = uiText(detailKey);
+        card.append(detail);
+      }
+      // 动作只接真实路径：授权/跳过/撤销写授权位；不可授权能力（屏幕捕获）不渲染按钮。
+      const actions = document.createElement('div'); actions.className = 'row';
+      const button = (text, decision) => { const el = document.createElement('button'); el.className = 'btn'; el.textContent = text; el.onclick = async () => { await invoke('cmd_set_permission_grant', { capabilityId: capability.capability_id, decision }); await loadPermissionCapabilities(); }; actions.append(el); };
+      if (['connectable', 'disconnected'].includes(capability.state)) {
+        button(uiText('授权'), 'granted');
+        button(uiText('跳过'), 'skipped');
+      } else if (capability.state === 'connected') {
+        button(uiText('撤销'), 'revoked');
+      }
+      if (actions.children.length) card.append(actions);
+      target.append(card);
+    }
+  } catch (error) { target.textContent = uiText('基础能力清单读取失败：') + error; }
+}
 async function loadConnectionOverview() {
   const target = document.getElementById('connection-overview');
   if (!target) return;
