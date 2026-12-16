@@ -124,6 +124,7 @@ pub fn run() {
             daemon::cmd_save_channel_config,
             daemon::cmd_test_channel_config,
             daemon::cmd_delete_channel_config,
+            daemon::cmd_list_connection_objects,
             daemon::cmd_get_channel_sync_summary,
             daemon::cmd_get_morning_report,
             daemon::cmd_chat,

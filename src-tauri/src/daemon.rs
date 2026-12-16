@@ -1387,6 +1387,294 @@ pub async fn cmd_delete_channel_config(app: AppHandle, id: String) -> Result<(),
     Ok(())
 }
 
+// ── 连接应用对象（0.5.0 阶段 1）─────────────────────────────────────────────
+
+/// 统一连接应用对象：把既有本机连接器与在线通道映射为同一对象模型。
+/// `state` 与 `recovery_action` 是稳定键名（来自 `crate::connection`），
+/// 文案由前端按八种语言渲染；规划中能力不进入本列表。
+#[derive(Serialize, Debug)]
+pub struct ConnectionObject {
+    pub id: String,
+    pub kind: String,
+    pub preset_id: String,
+    pub name: String,
+    pub space: String,
+    pub enabled: bool,
+    pub state: String,
+    pub recovery_action: Option<String>,
+    pub detail: Option<String>,
+}
+
+fn connector_preset_id(kind: &str) -> &'static str {
+    match kind {
+        "calendar_ics" => "local_ics",
+        "email_eml" => "local_eml",
+        _ => "custom",
+    }
+}
+
+/// 本机连接器信号：目录真实存在视为已授权；测试状态映射为最近测试结果。
+fn connector_signals(
+    enabled: bool,
+    status: &str,
+    path_ok: bool,
+) -> crate::connection::ConnectionSignals {
+    crate::connection::ConnectionSignals {
+        platform_supported: true,
+        enabled,
+        authorized: path_ok,
+        tested_ok: match status {
+            "ready" | "empty" | "synced" => Some(true),
+            "error" => Some(false),
+            _ => None,
+        },
+        ..Default::default()
+    }
+}
+
+/// 在线通道信号：系统凭证库存在密钥视为已授权；缺失密钥表示等待用户完成授权，
+/// 此时测试状态不参与推导。
+fn channel_signals(
+    enabled: bool,
+    status: &str,
+    has_secret: bool,
+) -> crate::connection::ConnectionSignals {
+    crate::connection::ConnectionSignals {
+        platform_supported: true,
+        enabled,
+        authorized: has_secret,
+        awaiting_authorization: !has_secret,
+        tested_ok: if has_secret {
+            match status {
+                "ready" => Some(true),
+                "error" => Some(false),
+                _ => None,
+            }
+        } else {
+            None
+        },
+        ..Default::default()
+    }
+}
+
+fn local_connector_path_ok(path: &str) -> Result<bool, String> {
+    let path = std::path::Path::new(path);
+    if !path.is_dir() {
+        return Ok(false);
+    }
+    let symlink = path
+        .symlink_metadata()
+        .map_err(|error| error.to_string())?
+        .file_type()
+        .is_symlink();
+    Ok(!symlink)
+}
+
+fn connection_object_from_connector(config: ConnectorConfig) -> Result<ConnectionObject, String> {
+    let path_ok = local_connector_path_ok(&config.path)?;
+    let state = crate::connection::derive_state(&connector_signals(
+        config.enabled,
+        &config.status,
+        path_ok,
+    ));
+    let detail = (config.status == "empty").then(|| "文件夹中没有匹配的日历或邮件文件".to_string());
+    Ok(ConnectionObject {
+        id: config.id,
+        kind: "application".into(),
+        preset_id: connector_preset_id(&config.kind).into(),
+        name: config.name,
+        space: config.space,
+        enabled: config.enabled,
+        state: state.as_str().into(),
+        recovery_action: state.recovery_action().map(|action| action.as_str().into()),
+        detail,
+    })
+}
+
+fn connection_object_from_channel(config: ChannelConfig) -> ConnectionObject {
+    let state = crate::connection::derive_state(&channel_signals(
+        config.enabled,
+        &config.status,
+        config.has_secret,
+    ));
+    ConnectionObject {
+        id: config.id,
+        kind: "application".into(),
+        preset_id: config.provider,
+        name: config.name,
+        space: config.space,
+        enabled: config.enabled,
+        state: state.as_str().into(),
+        recovery_action: state.recovery_action().map(|action| action.as_str().into()),
+        detail: config.last_error,
+    }
+}
+
+fn connection_objects(db: &Connection) -> Result<Vec<ConnectionObject>, String> {
+    let mut objects = Vec::new();
+    for config in list_connector_configs(db)? {
+        objects.push(connection_object_from_connector(config)?);
+    }
+    for config in list_channel_configs(db)? {
+        objects.push(connection_object_from_channel(config));
+    }
+    Ok(objects)
+}
+
+#[tauri::command]
+pub async fn cmd_list_connection_objects(app: AppHandle) -> Result<Vec<ConnectionObject>, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    connection_objects(&db)
+}
+
+#[cfg(test)]
+mod connection_object_tests {
+    use super::{
+        channel_signals, connection_object_from_channel, connection_object_from_connector,
+        connection_objects, connector_signals, init_schema, ChannelConfig, ConnectorConfig,
+    };
+    use crate::connection::{derive_state, ConnectionState};
+    use rusqlite::{params, Connection};
+    use std::path::PathBuf;
+
+    fn temp_connector_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "copernicus-connection-test-{tag}-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn connector_signals_follow_test_status_and_directory() {
+        // 已测试且有内容 → 已连接。
+        assert_eq!(
+            derive_state(&connector_signals(true, "ready", true)),
+            ConnectionState::Connected
+        );
+        // 未测试 → 已授权待测试。
+        assert_eq!(
+            derive_state(&connector_signals(true, "not_tested", true)),
+            ConnectionState::Authorized
+        );
+        // 目录丢失 → 可连接（重新选择文件夹）。
+        assert_eq!(
+            derive_state(&connector_signals(true, "ready", false)),
+            ConnectionState::Connectable
+        );
+        // 停用 → 已断开。
+        assert_eq!(
+            derive_state(&connector_signals(false, "ready", true)),
+            ConnectionState::Disconnected
+        );
+    }
+
+    #[test]
+    fn channel_signals_follow_secret_and_test_status() {
+        // 无凭证 → 等待授权，测试状态不参与推导。
+        assert_eq!(
+            derive_state(&channel_signals(true, "error", false)),
+            ConnectionState::AwaitingAuthorization
+        );
+        // 有凭证且测试通过 → 已连接。
+        assert_eq!(
+            derive_state(&channel_signals(true, "ready", true)),
+            ConnectionState::Connected
+        );
+        // 有凭证但测试失败 → 暂时失败。
+        assert_eq!(
+            derive_state(&channel_signals(true, "error", true)),
+            ConnectionState::TemporarilyFailed
+        );
+    }
+
+    #[test]
+    fn connector_object_maps_preset_state_and_empty_detail() {
+        let dir = temp_connector_dir("connector");
+        let mut config = ConnectorConfig {
+            id: "c1".into(),
+            name: "项目日历".into(),
+            kind: "calendar_ics".into(),
+            path: dir.to_string_lossy().into_owned(),
+            space: "work".into(),
+            enabled: true,
+            status: "ready".into(),
+            item_count: 3,
+            last_tested_at: None,
+            last_synced_at: None,
+        };
+        let object = connection_object_from_connector(config.clone()).unwrap();
+        assert_eq!(object.kind, "application");
+        assert_eq!(object.preset_id, "local_ics");
+        assert_eq!(object.state, "connected");
+        assert_eq!(object.recovery_action.as_deref(), Some("open_results"));
+        assert!(object.detail.is_none());
+
+        config.status = "empty".into();
+        let empty = connection_object_from_connector(config).unwrap();
+        assert_eq!(empty.state, "connected");
+        assert_eq!(
+            empty.detail.as_deref(),
+            Some("文件夹中没有匹配的日历或邮件文件")
+        );
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn channel_object_keeps_provider_as_preset_and_error_detail() {
+        let config = ChannelConfig {
+            id: "ch1".into(),
+            name: "团队 Slack".into(),
+            provider: "slack".into(),
+            account_id: "workspace".into(),
+            space: "work".into(),
+            enabled: true,
+            status: "error".into(),
+            has_secret: true,
+            last_tested_at: None,
+            last_error: Some("通道认证失败".into()),
+        };
+        let object = connection_object_from_channel(config);
+        assert_eq!(object.preset_id, "slack");
+        assert_eq!(object.state, "temporarily_failed");
+        assert_eq!(object.recovery_action.as_deref(), Some("retry"));
+        assert_eq!(object.detail.as_deref(), Some("通道认证失败"));
+    }
+
+    #[test]
+    fn connection_objects_reads_both_tables() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        let dir = temp_connector_dir("aggregate");
+        db.execute(
+            "INSERT INTO connector_configs(id,name,kind,path,space,enabled,status,item_count,created_at)
+             VALUES('conn','工作日历','calendar_ics',?1,'work',1,'ready',2,'2026-12-17')",
+            params![dir.to_string_lossy().into_owned()],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO channel_configs(id,name,provider,account_id,credential_ref,space,enabled,status,created_at)
+             VALUES('chan','团队飞书','feishu','app','test-missing-credential','work',1,'not_tested','2026-12-17')",
+            [],
+        )
+        .unwrap();
+        let objects = connection_objects(&db).unwrap();
+        assert_eq!(objects.len(), 2);
+        assert_eq!(objects[0].preset_id, "local_ics");
+        assert_eq!(objects[0].state, "connected");
+        assert_eq!(objects[1].preset_id, "feishu");
+        assert_eq!(objects[1].state, "awaiting_authorization");
+        assert_eq!(
+            objects[1].recovery_action.as_deref(),
+            Some("finish_authorization")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 #[cfg(test)]
 mod secretary_tests {
     use super::{

@@ -43,6 +43,8 @@ RC2 标签指向功能提交 `5b5029c4d1efbd9cfdb395d3c8ad18460cf8116e`。Window
 
 该决策不改变 0.4.0 的任何发行事实：0.4.0 RC2 仍是当前唯一公开版本，版本状态机仍停在 S4 · Intel Mac 构建，Windows 唯一哈希与 RC2 标签均保持不变。
 
-仓库版本号已升为 0.5.0（`package.json`、`Cargo.toml`、`tauri.conf.json` 及前端缓存参数），用于 0.5.0 开发。此版本号变更不影响已发布的 0.4.0 RC2 安装包：RC2 的哈希与标签对应历史提交 `5b5029c4d1efbd9cfdb395d3c8ad18460cf8116e`， Intel Mac 仍必须检出该标签构建。阶段 0（统一连接状态机 `src-tauri/src/connection.rs`，14 状态 + 唯一恢复动作 + 配置信号推导）已完成并通过质量门：Rust 110 项测试、12 项 Node 回归全绿。0.5.0 功能尚未全部交付，新构建安装包不应描述为 0.5.0 正式版。
+仓库版本号已升为 0.5.0（`package.json`、`Cargo.toml`、`tauri.conf.json` 及前端缓存参数），用于 0.5.0 开发。此版本号变更不影响已发布的 0.4.0 RC2 安装包：RC2 的哈希与标签对应历史提交 `5b5029c4d1efbd9cfdb395d3c8ad18460cf8116e`， Intel Mac 仍必须检出该标签构建。
+
+0.5.0 实施进度：阶段 0（统一连接状态机 `src-tauri/src/connection.rs`，14 状态 + 唯一恢复动作 + 合法转换表 + 配置信号推导）已完成。阶段 1 连接应用映射的后端已落地：`cmd_list_connection_objects` 把既有 ICS/EML 连接器与飞书/企业微信/Slack 通道映射为统一连接应用对象，`preset_id` 对齐前端预设目录，状态由配置、系统凭证与最近测试结果推导。质量门：Rust 115 项测试、12 项 Node 回归全绿。阶段 1 的界面展示与真实账号端到端验收（最小 scope、令牌过期、限流、撤权、来源回溯）尚未完成，完成前不得宣称连接应用已全部接入。0.5.0 功能尚未全部交付，新构建安装包不应描述为 0.5.0 正式版。
 
 Windows 仍为优先平台。Intel Mac x86_64 必须生成 DMG 并在用户 Intel Mac 原机完成验收，Windows 不代替 Intel Mac 发行验证。
