@@ -635,6 +635,12 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       </div>
 
       <div class="settings-section">
+        <h2>设备</h2>
+        <p>这里显示能够替你执行任务的设备。本机应用正在运行即在线；远端设备按最近在线时间判断，离线或已移除的设备不会被派发任务。</p>
+        <div id="device-list" aria-live="polite"></div>
+      </div>
+
+      <div class="settings-section">
         <h2>连接总览</h2>
         <p>这里汇总已配置的连接应用。状态由真实凭证与最近测试结果推导，未经验证的连接不会显示为已连接。</p>
         <div id="connection-overview" aria-live="polite"></div>
@@ -992,6 +998,7 @@ async function loadAll() {
     loadChannelConfigs(),
     loadConnectionOverview(),
     loadPermissionCapabilities(),
+    loadDevices(),
     loadDeferredUpdates(),
     loadIndexedRoots(),
     loadIndexStatus(),
@@ -1143,6 +1150,54 @@ async function loadPermissionCapabilities() {
     }
   } catch (error) { target.textContent = uiText('基础能力清单读取失败：') + error; }
 }
+// 设备 detail 稳定键 → 界面文案；身份丢失与普通离线分开提示。
+const DEVICE_DETAIL_KEYS = {
+  detail_device_removed: '设备已移除，相关能力已失效；重新登录后可恢复',
+  detail_device_identity_lost: '设备身份信息丢失，请在该设备重新登录后再派发任务'
+};
+async function loadDevices() {
+  const target = document.getElementById('device-list');
+  if (!target) return;
+  try {
+    const devices = await invoke('cmd_list_devices');
+    target.replaceChildren();
+    if (!devices.length) { target.textContent = uiText('尚未登记任何设备'); return; }
+    for (const device of devices) {
+      const card = document.createElement('article'); card.className = 'task-item';
+      const title = document.createElement('strong'); title.textContent = device.name;
+      const meta = document.createElement('div');
+      meta.textContent = `${device.platform} · ${device.arch}${device.is_local ? ' · ' + uiText('本机') : ''} · ${uiText(CONNECTION_STATE_LABELS[device.state] || device.state)}`;
+      card.append(title, meta);
+      if (device.capabilities?.length) {
+        const caps = document.createElement('div');
+        caps.textContent = `${uiText('可用能力：')}${device.capabilities.join('、')}`;
+        card.append(caps);
+      }
+      const lastSeen = document.createElement('small');
+      lastSeen.textContent = `${uiText('最后在线：')}${device.last_seen_at}`;
+      card.append(lastSeen);
+      const detailKey = DEVICE_DETAIL_KEYS[device.detail_key];
+      if (detailKey) {
+        const detail = document.createElement('small'); detail.textContent = uiText(detailKey);
+        card.append(detail);
+      }
+      // 移除按钮只接真实路径：远端设备在已连接/离线状态下可移除；本机不可移除，不渲染按钮。
+      if (!device.is_local && ['connected', 'device_offline'].includes(device.state)) {
+        const actions = document.createElement('div'); actions.className = 'row';
+        const remove = document.createElement('button'); remove.className = 'btn';
+        remove.textContent = uiText('移除');
+        remove.onclick = async () => {
+          if (!confirm(uiText('移除此设备？移除后相关能力失效，重新登录可恢复。'))) return;
+          try { await invoke('cmd_remove_device', { id: device.id }); await loadDevices(); }
+          catch (error) { showToast(String(error)); }
+        };
+        actions.append(remove);
+        card.append(actions);
+      }
+      target.append(card);
+    }
+  } catch (error) { target.textContent = uiText('设备清单读取失败：') + error; }
+}
 async function loadConnectionOverview() {
   const target = document.getElementById('connection-overview');
   if (!target) return;
@@ -1161,7 +1216,11 @@ async function loadConnectionOverview() {
       const label = CONNECTION_PRESET_LABELS[object.preset_id]?.() || object.preset_id;
       state.textContent = `${label} · ${object.space === 'life' ? uiText('生活') : uiText('工作')} · ${object.enabled ? uiText('已启用') : uiText('已停用')} · ${uiText(CONNECTION_STATE_LABELS[object.state] || object.state)}`;
       card.append(title, state);
-      if (object.detail) {
+      // detail_key 是后端稳定键名，走八语言翻译；detail 是真实错误原文，直接透传。
+      if (object.detail_key) {
+        const detail = document.createElement('small'); detail.textContent = uiText(object.detail_key);
+        card.append(detail);
+      } else if (object.detail) {
         const detail = document.createElement('small'); detail.textContent = object.detail;
         card.append(detail);
       }

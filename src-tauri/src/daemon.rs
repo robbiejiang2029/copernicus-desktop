@@ -479,6 +479,17 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             note TEXT,
             updated_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS devices (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            platform TEXT NOT NULL,
+            arch TEXT NOT NULL,
+            is_local INTEGER NOT NULL DEFAULT 0,
+            capabilities TEXT NOT NULL DEFAULT '[]',
+            removed INTEGER NOT NULL DEFAULT 0,
+            last_seen_at TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS source_items (
             id TEXT PRIMARY KEY,
             source_id TEXT NOT NULL,
@@ -1420,6 +1431,7 @@ pub struct ConnectionObject {
     pub state: String,
     pub recovery_action: Option<String>,
     pub detail: Option<String>,
+    pub detail_key: Option<String>,
 }
 
 fn connector_preset_id(kind: &str) -> &'static str {
@@ -1494,7 +1506,9 @@ fn connection_object_from_connector(config: ConnectorConfig) -> Result<Connectio
         &config.status,
         path_ok,
     ));
-    let detail = (config.status == "empty").then(|| "文件夹中没有匹配的日历或邮件文件".to_string());
+    // 空文件夹说明使用稳定键名交给 UI 本地化，不硬编码界面文案。
+    let detail_key =
+        (config.status == "empty").then(|| "detail_connector_empty_folder".to_string());
     Ok(ConnectionObject {
         id: config.id,
         kind: "application".into(),
@@ -1504,7 +1518,8 @@ fn connection_object_from_connector(config: ConnectorConfig) -> Result<Connectio
         enabled: config.enabled,
         state: state.as_str().into(),
         recovery_action: state.recovery_action().map(|action| action.as_str().into()),
-        detail,
+        detail: None,
+        detail_key,
     })
 }
 
@@ -1524,6 +1539,7 @@ fn connection_object_from_channel(config: ChannelConfig) -> ConnectionObject {
         state: state.as_str().into(),
         recovery_action: state.recovery_action().map(|action| action.as_str().into()),
         detail: config.last_error,
+        detail_key: None,
     }
 }
 
@@ -1657,6 +1673,423 @@ pub async fn cmd_set_permission_grant(
     )
     .map_err(|error| error.to_string())?;
     Ok(())
+}
+
+// ── 设备对象（0.5.0 阶段 3）─────────────────────────────────────────────────
+
+/// 本机设备身份在 settings 表中的持久化键。键缺失即“身份丢失”。
+pub(crate) const LOCAL_DEVICE_ID_KEY: &str = "local_device_id";
+/// 远端设备在线窗口：最近在线时间距今超过该分钟数视为离线。
+const DEVICE_ONLINE_WINDOW_MINUTES: i64 = 15;
+/// 本机能力快照只登记当前真实存在的执行路径：聊天、目录索引、CLI 执行、连接器同步。
+const LOCAL_DEVICE_CAPABILITIES: [&str; 4] =
+    ["chat", "file_index", "cli_execution", "connector_sync"];
+
+/// 统一设备对象：状态与恢复动作来自 `crate::connection`，文案由前端按八种语言渲染。
+#[derive(Debug, Serialize)]
+pub struct DeviceObject {
+    pub id: String,
+    pub name: String,
+    pub platform: String,
+    pub arch: String,
+    pub is_local: bool,
+    pub capabilities: Vec<String>,
+    pub state: String,
+    pub recovery_action: Option<String>,
+    pub last_seen_at: String,
+    pub identity_lost: bool,
+    pub removed: bool,
+    pub detail_key: Option<String>,
+}
+
+fn local_device_identity(db: &Connection) -> Option<String> {
+    db_get(db, LOCAL_DEVICE_ID_KEY).filter(|id| !id.trim().is_empty())
+}
+
+/// 读取或首次生成本机设备身份并持久化到 settings；此后身份丢失可以被单独识别。
+fn ensure_local_device_identity(db: &Connection) -> Result<String, String> {
+    if let Some(id) = local_device_identity(db) {
+        return Ok(id);
+    }
+    let id = Uuid::new_v4().to_string();
+    db_set(db, LOCAL_DEVICE_ID_KEY, &id);
+    Ok(id)
+}
+
+/// 注册/心跳本机设备：upsert 平台、架构与真实能力快照，重置 removed（重新上线即恢复）
+/// 并刷新 last_seen。未来设备（Intel Mac、移动端、浏览器扩展）不在本表伪造记录。
+pub fn register_local_device(db: &Connection) -> Result<String, String> {
+    let id = ensure_local_device_identity(db)?;
+    let now = chrono::Utc::now().to_rfc3339();
+    let capabilities =
+        serde_json::to_string(&LOCAL_DEVICE_CAPABILITIES).unwrap_or_else(|_| "[]".into());
+    db.execute(
+        "INSERT INTO devices(id,name,platform,arch,is_local,capabilities,removed,last_seen_at,created_at)
+         VALUES(?1,'Copernicus',?2,?3,1,?4,0,?5,?5)
+         ON CONFLICT(id) DO UPDATE SET
+           platform=excluded.platform, arch=excluded.arch, is_local=1,
+           capabilities=excluded.capabilities, removed=0, last_seen_at=excluded.last_seen_at",
+        rusqlite::params![
+            id,
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            capabilities,
+            now
+        ],
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(id)
+}
+
+fn parse_device_capabilities(raw: &str) -> Vec<String> {
+    serde_json::from_str::<Vec<String>>(raw).unwrap_or_default()
+}
+
+/// 远端设备在线判定：last_seen 距今 ≤15 分钟。解析失败视为离线，且不因此判定身份丢失。
+fn last_seen_is_online(value: &str) -> bool {
+    chrono::DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|time| {
+            chrono::Utc::now().signed_duration_since(time.with_timezone(&chrono::Utc))
+                <= chrono::Duration::minutes(DEVICE_ONLINE_WINDOW_MINUTES)
+        })
+        .unwrap_or(false)
+}
+
+struct DeviceRow {
+    id: String,
+    name: String,
+    platform: String,
+    arch: String,
+    is_local: bool,
+    capabilities: String,
+    removed: bool,
+    last_seen_at: String,
+}
+
+fn device_view_from_row(row: DeviceRow, local_identity_present: bool) -> DeviceObject {
+    let online = if row.is_local {
+        // 本机应用正在运行即在线。
+        true
+    } else {
+        last_seen_is_online(&row.last_seen_at)
+    };
+    let identity_lost = (row.is_local && !local_identity_present)
+        || (!row.is_local && row.platform.trim().is_empty() && row.arch.trim().is_empty());
+    let signals = crate::connection::ConnectionSignals {
+        platform_supported: true,
+        enabled: !row.removed,
+        authorized: true,
+        tested_ok: Some(true),
+        device_online: Some(online),
+        ..Default::default()
+    };
+    let state = crate::connection::derive_state(&signals);
+    let detail_key = if row.removed {
+        Some("detail_device_removed")
+    } else if identity_lost {
+        Some("detail_device_identity_lost")
+    } else {
+        None
+    };
+    DeviceObject {
+        id: row.id,
+        name: row.name,
+        platform: row.platform,
+        arch: row.arch,
+        is_local: row.is_local,
+        capabilities: parse_device_capabilities(&row.capabilities),
+        state: state.as_str().into(),
+        recovery_action: state.recovery_action().map(|action| action.as_str().into()),
+        last_seen_at: row.last_seen_at,
+        identity_lost,
+        removed: row.removed,
+        detail_key: detail_key.map(str::to_string),
+    }
+}
+
+/// 设备对象视图：本机行按“应用正在运行即在线”推导；远端行按最近在线时间推导。
+fn device_views(db: &Connection) -> Result<Vec<DeviceObject>, String> {
+    let local_identity_present = local_device_identity(db).is_some();
+    let mut stmt = db
+        .prepare(
+            "SELECT id,name,platform,arch,is_local,capabilities,removed,last_seen_at
+             FROM devices ORDER BY is_local DESC, created_at ASC",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(DeviceRow {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                platform: row.get(2)?,
+                arch: row.get(3)?,
+                is_local: row.get::<_, i64>(4)? != 0,
+                capabilities: row.get(5)?,
+                removed: row.get::<_, i64>(6)? != 0,
+                last_seen_at: row.get(7)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    let mut objects = Vec::new();
+    for row in rows {
+        let row = row.map_err(|error| error.to_string())?;
+        objects.push(device_view_from_row(row, local_identity_present));
+    }
+    Ok(objects)
+}
+
+/// 设备清单：先刷新本机心跳，再返回全部设备视图。
+#[tauri::command]
+pub async fn cmd_list_devices(app: AppHandle) -> Result<Vec<DeviceObject>, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    register_local_device(&db)?;
+    device_views(&db)
+}
+
+/// 任务派发闸门：未知、已移除、身份丢失或离线的设备一律拒绝派发，
+/// 避免“离线却报成功”。供未来任务派发路径调用，不注册为 Tauri 命令。
+pub fn ensure_device_dispatchable(db: &Connection, device_id: &str) -> Result<(), String> {
+    let row: Option<(i64, i64, String, String, String)> = db
+        .query_row(
+            "SELECT is_local,removed,platform,arch,last_seen_at FROM devices WHERE id=?1",
+            [device_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    let Some((is_local, removed, platform, arch, last_seen_at)) = row else {
+        return Err("设备不存在".into());
+    };
+    if removed != 0 {
+        return Err("设备已移除，不能派发任务".into());
+    }
+    let identity_lost = (is_local != 0 && local_device_identity(db).is_none())
+        || (is_local == 0 && platform.trim().is_empty() && arch.trim().is_empty());
+    if identity_lost {
+        return Err("设备身份丢失，不能派发任务".into());
+    }
+    if !(is_local != 0 || last_seen_is_online(&last_seen_at)) {
+        return Err("设备离线，不能派发任务".into());
+    }
+    Ok(())
+}
+
+/// 移除设备：本机不可移除；远端标记 removed（可重新登录恢复），能力随移除失效并写审计。
+fn remove_device(db: &Connection, device_id: &str) -> Result<(), String> {
+    let is_local: Option<i64> = db
+        .query_row(
+            "SELECT is_local FROM devices WHERE id=?1",
+            [device_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    let Some(is_local) = is_local else {
+        return Err("设备不存在".into());
+    };
+    if is_local != 0 {
+        return Err("本机设备不能移除".into());
+    }
+    db.execute("UPDATE devices SET removed=1 WHERE id=?1", [device_id])
+        .map_err(|error| error.to_string())?;
+    write_audit(
+        db,
+        "device_removed",
+        &format!("device_id={device_id}"),
+        &RiskLevel::L1,
+    );
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn cmd_remove_device(app: AppHandle, id: String) -> Result<(), String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    remove_device(&db, &id)
+}
+
+#[cfg(test)]
+mod device_tests {
+    use super::{
+        device_views, ensure_device_dispatchable, init_schema, register_local_device,
+        remove_device, DeviceObject, LOCAL_DEVICE_ID_KEY,
+    };
+    use rusqlite::{params, Connection};
+    use std::env;
+
+    fn insert_remote_device(db: &Connection, id: &str, last_seen_at: &str) {
+        db.execute(
+            "INSERT INTO devices(id,name,platform,arch,is_local,capabilities,removed,last_seen_at,created_at)
+             VALUES(?1,'Intel Mac','macos','x86_64',0,'[]',0,?2,?2)",
+            params![id, last_seen_at],
+        )
+        .unwrap();
+    }
+
+    fn view(db: &Connection, id: &str) -> DeviceObject {
+        device_views(db)
+            .unwrap()
+            .into_iter()
+            .find(|device| device.id == id)
+            .unwrap()
+    }
+
+    #[test]
+    fn local_device_registers_connected_with_real_platform_and_capabilities() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        let id = register_local_device(&db).unwrap();
+        let local = view(&db, &id);
+        assert!(local.is_local);
+        assert!(!local.identity_lost);
+        assert!(!local.removed);
+        assert_eq!(local.platform, env::consts::OS);
+        assert_eq!(local.arch, env::consts::ARCH);
+        assert_eq!(local.state, "connected");
+        assert_eq!(local.capabilities.len(), 4);
+        assert!(local.capabilities.contains(&"cli_execution".to_string()));
+        assert!(local.capabilities.contains(&"connector_sync".to_string()));
+    }
+
+    #[test]
+    fn remote_device_offline_after_heartbeat_window() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        insert_remote_device(&db, "recent", &chrono::Utc::now().to_rfc3339());
+        assert_eq!(view(&db, "recent").state, "connected");
+        // 距上次在线超过 15 分钟窗口 → 离线。
+        let stale = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+        insert_remote_device(&db, "stale", &stale);
+        assert_eq!(view(&db, "stale").state, "device_offline");
+        // 时间戳解析失败同样视为离线，但不判定身份丢失。
+        insert_remote_device(&db, "broken", "not-a-timestamp");
+        let broken = view(&db, "broken");
+        assert_eq!(broken.state, "device_offline");
+        assert!(!broken.identity_lost);
+    }
+
+    #[test]
+    fn remote_device_removed_is_disconnected() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        insert_remote_device(&db, "mac", &chrono::Utc::now().to_rfc3339());
+        db.execute("UPDATE devices SET removed=1 WHERE id='mac'", [])
+            .unwrap();
+        let removed = view(&db, "mac");
+        assert_eq!(removed.state, "disconnected");
+        assert!(removed.removed);
+        assert!(!removed.identity_lost);
+        assert_eq!(removed.detail_key.as_deref(), Some("detail_device_removed"));
+    }
+
+    #[test]
+    fn identity_lost_is_flagged_and_kept_apart_from_offline() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        // 远端行平台与架构全空 → 身份丢失。
+        db.execute(
+            "INSERT INTO devices(id,name,platform,arch,is_local,capabilities,removed,last_seen_at,created_at)
+             VALUES('ghost','移动设备','','',0,'[]',0,?1,?1)",
+            params![chrono::Utc::now().to_rfc3339()],
+        )
+        .unwrap();
+        let ghost = view(&db, "ghost");
+        assert!(ghost.identity_lost);
+        assert_eq!(
+            ghost.detail_key.as_deref(),
+            Some("detail_device_identity_lost")
+        );
+        // 本机行存在但 settings 身份键被清空（防御性场景）。
+        let id = register_local_device(&db).unwrap();
+        db.execute(
+            "DELETE FROM settings WHERE key=?1",
+            params![LOCAL_DEVICE_ID_KEY],
+        )
+        .unwrap();
+        assert!(view(&db, &id).identity_lost);
+    }
+
+    #[test]
+    fn dispatch_gate_rejects_unknown_device() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        assert_eq!(
+            ensure_device_dispatchable(&db, "missing").unwrap_err(),
+            "设备不存在"
+        );
+    }
+
+    #[test]
+    fn dispatch_gate_rejects_removed_device() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        insert_remote_device(&db, "mac", &chrono::Utc::now().to_rfc3339());
+        db.execute("UPDATE devices SET removed=1 WHERE id='mac'", [])
+            .unwrap();
+        assert_eq!(
+            ensure_device_dispatchable(&db, "mac").unwrap_err(),
+            "设备已移除，不能派发任务"
+        );
+    }
+
+    #[test]
+    fn dispatch_gate_rejects_offline_but_allows_online() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        let stale = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+        insert_remote_device(&db, "stale", &stale);
+        assert_eq!(
+            ensure_device_dispatchable(&db, "stale").unwrap_err(),
+            "设备离线，不能派发任务"
+        );
+        // 重新上线（心跳刷新）后放行。
+        db.execute(
+            "UPDATE devices SET last_seen_at=?1 WHERE id='stale'",
+            params![chrono::Utc::now().to_rfc3339()],
+        )
+        .unwrap();
+        assert!(ensure_device_dispatchable(&db, "stale").is_ok());
+        // 本机始终可派发。
+        let local_id = register_local_device(&db).unwrap();
+        assert!(ensure_device_dispatchable(&db, &local_id).is_ok());
+    }
+
+    #[test]
+    fn remove_device_rejects_local_and_audits_remote_removal() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        let local_id = register_local_device(&db).unwrap();
+        assert_eq!(
+            remove_device(&db, &local_id).unwrap_err(),
+            "本机设备不能移除"
+        );
+        insert_remote_device(&db, "mac", &chrono::Utc::now().to_rfc3339());
+        remove_device(&db, "mac").unwrap();
+        let removed: i64 = db
+            .query_row("SELECT removed FROM devices WHERE id='mac'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(removed, 1);
+        let audits: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM audit_logs WHERE event='device_removed'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(audits, 1);
+    }
 }
 
 #[cfg(test)]
@@ -1843,9 +2276,10 @@ mod connection_object_tests {
         config.status = "empty".into();
         let empty = connection_object_from_connector(config).unwrap();
         assert_eq!(empty.state, "connected");
+        assert!(empty.detail.is_none());
         assert_eq!(
-            empty.detail.as_deref(),
-            Some("文件夹中没有匹配的日历或邮件文件")
+            empty.detail_key.as_deref(),
+            Some("detail_connector_empty_folder")
         );
 
         std::fs::remove_dir_all(&dir).unwrap();

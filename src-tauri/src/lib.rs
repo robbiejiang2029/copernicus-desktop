@@ -126,6 +126,8 @@ pub fn run() {
             daemon::cmd_test_channel_config,
             daemon::cmd_delete_channel_config,
             daemon::cmd_list_connection_objects,
+            daemon::cmd_list_devices,
+            daemon::cmd_remove_device,
             daemon::cmd_list_permission_capabilities,
             daemon::cmd_set_permission_grant,
             daemon::cmd_get_channel_sync_summary,

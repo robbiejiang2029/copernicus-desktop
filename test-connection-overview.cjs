@@ -36,7 +36,7 @@ const context = vm.createContext({
     switch (command) {
       case 'cmd_list_connection_objects':
         return [
-          { id: 'c1', kind: 'application', preset_id: 'local_ics', name: '工作日历', space: 'work', enabled: true, state: 'connected', recovery_action: 'open_results', detail: '文件夹中没有匹配的日历或邮件文件' },
+          { id: 'c1', kind: 'application', preset_id: 'local_ics', name: '工作日历', space: 'work', enabled: true, state: 'connected', recovery_action: 'open_results', detail: null, detail_key: 'detail_connector_empty_folder' },
           { id: 'c2', kind: 'application', preset_id: 'local_eml', name: '旧邮箱', space: 'work', enabled: true, state: 'temporarily_failed', recovery_action: 'retry', detail: null },
           { id: 'k1', kind: 'application', preset_id: 'feishu', name: '公司飞书', space: 'work', enabled: true, state: 'awaiting_authorization', recovery_action: 'finish_authorization', detail: null },
           { id: 'k2', kind: 'application', preset_id: 'slack', name: '测试Slack', space: 'life', enabled: false, state: 'unsupported_platform', recovery_action: null, detail: null }
@@ -64,9 +64,9 @@ vm.runInContext(code, context);
 
   const [connected, failed, waiting, unsupported] = target.children;
 
-  // 已连接：状态为“已连接”，保留 detail 证据，但不渲染按钮（open_results 无真实路径）。
+  // 已连接：状态为“已连接”，空文件夹说明经稳定 detail_key 本地化，不渲染按钮（open_results 无真实路径）。
   assert.match(connected.children[1].textContent, /已连接/);
-  assert.match(connected.children[2].textContent, /文件夹中没有匹配/);
+  assert.match(connected.children[2].textContent, /detail_connector_empty_folder/);
   assert.equal(connected.children.length, 3, '已连接对象不应渲染恢复按钮');
 
   // 暂时失败：唯一动作是测试（真实命令路径）。
