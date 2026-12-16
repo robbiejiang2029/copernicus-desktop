@@ -91,8 +91,10 @@ pub fn find_capability(capability_id: &str) -> Option<&'static PermissionCapabil
 }
 
 /// 授权记录行（由调用方从数据库读出）。
+/// folder 只在"其他本地文件夹"能力上有值：用户通过系统对话框真实选择的路径。
 pub struct GrantRecord {
     pub decision: String,
+    pub folder: Option<String>,
 }
 
 /// 面向用户的状态说明稳定键。
@@ -106,7 +108,8 @@ pub const DETAIL_NOT_GRANTABLE: &str = "detail_permission_not_grantable";
 ///
 /// - 屏幕捕获等不可授权能力：`unsupported_platform`（无恢复动作，只说明原因）；
 /// - 未决定：`connectable`（默认不授权）；
-/// - 已授权但默认文件夹不可用：`connectable` + 缺失说明；
+/// - 已授权但文件夹不可用（默认文件夹缺失，或"其他本地文件夹"未选择/路径已失效）：
+///   `connectable` + 缺失说明——只有点授权位不算已授权，真实路径才算；
 /// - 已授权：`connected`；
 /// - 跳过/撤销：`disconnected`。
 pub fn derive_capability_state(
@@ -123,10 +126,7 @@ pub fn derive_capability_state(
     match grant.map(|record| record.decision.as_str()) {
         None | Some("") => (ConnectionState::Connectable, None),
         Some("granted") => {
-            if capability.kind == "folder"
-                && capability.default_relative_path.is_some()
-                && !folder_ok
-            {
+            if capability.kind == "folder" && !folder_ok {
                 (ConnectionState::Connectable, Some(DETAIL_FOLDER_MISSING))
             } else {
                 (ConnectionState::Connected, Some(DETAIL_GRANTED))
@@ -157,6 +157,7 @@ mod tests {
     fn grant(decision: &str) -> GrantRecord {
         GrantRecord {
             decision: decision.to_string(),
+            folder: None,
         }
     }
 
@@ -224,5 +225,31 @@ mod tests {
         assert!(valid_decision("revoked"));
         assert!(!valid_decision("always"));
         assert!(!valid_decision(""));
+    }
+
+    #[test]
+    fn custom_folder_grant_without_chosen_path_is_not_connected() {
+        // 只点授权位、没选真实路径：不算已授权，保持可连接并给缺失说明。
+        let custom = find_capability("local.custom_folder").unwrap();
+        let (state, detail) = derive_capability_state(custom, Some(&grant("granted")), false);
+        assert_eq!(state, ConnectionState::Connectable);
+        assert_eq!(detail, Some(DETAIL_FOLDER_MISSING));
+    }
+
+    #[test]
+    fn custom_folder_grant_with_real_path_is_connected() {
+        let custom = find_capability("local.custom_folder").unwrap();
+        let (state, detail) = derive_capability_state(custom, Some(&grant("granted")), true);
+        assert_eq!(state, ConnectionState::Connected);
+        assert_eq!(detail, Some(DETAIL_GRANTED));
+    }
+
+    #[test]
+    fn custom_folder_with_vanished_path_stays_connectable() {
+        // 路径后来被删除：如实回到可连接 + 缺失说明，不冒充已连接。
+        let custom = find_capability("local.custom_folder").unwrap();
+        let (state, detail) = derive_capability_state(custom, Some(&grant("granted")), false);
+        assert_eq!(state, ConnectionState::Connectable);
+        assert_eq!(detail, Some(DETAIL_FOLDER_MISSING));
     }
 }

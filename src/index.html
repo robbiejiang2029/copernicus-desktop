@@ -1143,11 +1143,35 @@ async function loadPermissionCapabilities() {
         const detail = document.createElement('small'); detail.textContent = uiText(detailKey);
         card.append(detail);
       }
+      // 真实信号透明：用户选过的文件夹路径直接展示，不藏在状态后面。
+      if (capability.folder) {
+        const folderLine = document.createElement('small');
+        folderLine.textContent = uiText('已选文件夹：') + capability.folder;
+        card.append(folderLine);
+      }
       // 动作只接真实路径：授权/跳过/撤销写授权位；不可授权能力（屏幕捕获）不渲染按钮。
+      // "其他本地文件夹"授权必须先经系统对话框真实选择路径，取消选择即不授权。
       const actions = document.createElement('div'); actions.className = 'row';
       const button = (text, decision) => { const el = document.createElement('button'); el.className = 'btn'; el.textContent = text; el.onclick = async () => { await invoke('cmd_set_permission_grant', { capabilityId: capability.capability_id, decision }); await loadPermissionCapabilities(); }; actions.append(el); };
+      const grantCustomFolder = async () => {
+        let selected;
+        try { selected = await invoke('cmd_pick_index_directory'); }
+        catch (error) { showToast(uiText('选择文件夹失败：') + error); return; }
+        if (!selected) return;
+        try {
+          await invoke('cmd_set_permission_grant', { capabilityId: capability.capability_id, decision: 'granted', folder: selected });
+          await loadPermissionCapabilities();
+        } catch (error) { showToast(uiText('授权失败：') + error); }
+      };
       if (['connectable', 'disconnected'].includes(capability.state)) {
-        button(uiText('授权'), 'granted');
+        if (capability.capability_id === 'local.custom_folder') {
+          const grantBtn = document.createElement('button'); grantBtn.className = 'btn';
+          grantBtn.textContent = uiText('选择文件夹并授权');
+          grantBtn.onclick = grantCustomFolder;
+          actions.append(grantBtn);
+        } else {
+          button(uiText('授权'), 'granted');
+        }
         button(uiText('跳过'), 'skipped');
       } else if (capability.state === 'connected') {
         button(uiText('撤销'), 'revoked');

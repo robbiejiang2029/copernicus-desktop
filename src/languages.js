@@ -572,5 +572,7 @@ const translations = {
   "用一句话告诉它要做什么（必填）：": ["用一句話告訴它要做什麼（必填）：","Describe in one sentence what it should do (required):","何をすべきか一文で伝えてください（必須）：","무엇을 할지 한 문장으로 알려주세요(필수):","Sagen Sie in einem Satz, was es tun soll (erforderlich):","Décrivez en une phrase ce qu'il doit faire (obligatoire) :","Dile en una frase qué debe hacer (obligatorio):"],
   "选择一个白名单参数（可留空）：": ["選擇一個白名單參數（可留空）：","Pick a whitelisted argument (optional):","許可リストの引数を選択（空欄可）：","허용 목록 인수를 선택하세요(비워 두어도 됨):","Whitelist-Argument wählen (optional):","Choisir un argument autorisé (facultatif) :","Elige un argumento permitido (opcional):"],
   "任务已完成：": ["任務已完成：","Task completed: ","タスク完了：","작업 완료: ","Aufgabe abgeschlossen: ","Tâche terminée : ","Tarea completada: "],
-  "（无标准输出）": ["（無標準輸出）","(no output)","（標準出力なし）","(출력 없음)","(keine Ausgabe)","(aucune sortie)","(sin salida)"]
+  "（无标准输出）": ["（無標準輸出）","(no output)","（標準出力なし）","(출력 없음)","(keine Ausgabe)","(aucune sortie)","(sin salida)"],
+  "已选文件夹：": ["已選資料夾：","Selected folder: ","選択したフォルダー：","선택한 폴더: ","Ausgewählter Ordner: ","Dossier sélectionné : ","Carpeta seleccionada: "],
+  "选择文件夹并授权": ["選擇資料夾並授權","Pick folder & grant","フォルダーを選んで許可","폴더 선택 후 허용","Ordner wählen & erlauben","Choisir un dossier et autoriser","Elegir carpeta y autorizar"]
 };

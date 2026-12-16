@@ -1612,24 +1612,30 @@ pub struct PermissionCapabilityView {
     pub state: String,
     pub recovery_action: Option<String>,
     pub detail_key: Option<String>,
+    /// 用户为"其他本地文件夹"能力真实选择的路径；其余能力为 None。
+    pub folder: Option<String>,
 }
 
 fn load_grant(
     db: &Connection,
     capability_id: &str,
 ) -> Result<Option<crate::permissions::GrantRecord>, String> {
-    let decision: Option<String> = db
+    let row: Option<(String, Option<String>)> = db
         .query_row(
-            "SELECT decision FROM permission_grants WHERE capability_id=?1",
+            "SELECT decision,note FROM permission_grants WHERE capability_id=?1",
             [capability_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map(Some)
         .or_else(|error| match error {
             rusqlite::Error::QueryReturnedNoRows => Ok(None),
             other => Err(other.to_string()),
         })?;
-    Ok(decision.map(|decision| crate::permissions::GrantRecord { decision }))
+    Ok(row.map(|(decision, note)| crate::permissions::GrantRecord {
+        decision,
+        // note 列承载"其他本地文件夹"能力用户真实选择的路径；其余能力为 NULL。
+        folder: note.filter(|note| !note.trim().is_empty()),
+    }))
 }
 
 fn folder_exists_for(
@@ -1659,7 +1665,18 @@ fn capability_views_with_home(
     let mut views = Vec::new();
     for capability in crate::permissions::CAPABILITIES {
         let grant = load_grant(db, capability.capability_id)?;
-        let folder_ok = folder_exists_for(capability, home);
+        // 文件夹真实信号："其他本地文件夹"按用户选择的路径判断存在性，
+        // 未选路径即信号缺失（不算已授权）；默认文件夹能力按主目录下默认路径判断；
+        // 路径失效如实降级，不冒充已连接。
+        let recorded_folder = grant.as_ref().and_then(|record| record.folder.as_deref());
+        let folder_ok =
+            if capability.capability_id == "local.custom_folder" || recorded_folder.is_some() {
+                recorded_folder
+                    .map(|path| std::path::Path::new(path).is_dir())
+                    .unwrap_or(false)
+            } else {
+                folder_exists_for(capability, home)
+            };
         let (state, detail_key) =
             crate::permissions::derive_capability_state(capability, grant.as_ref(), folder_ok);
         views.push(PermissionCapabilityView {
@@ -1673,6 +1690,7 @@ fn capability_views_with_home(
                 .recovery_action()
                 .map(|action| action.as_str().to_string()),
             detail_key: detail_key.map(|key| key.to_string()),
+            folder: grant.and_then(|record| record.folder),
         });
     }
     Ok(views)
@@ -1690,11 +1708,43 @@ pub async fn cmd_list_permission_capabilities(
 /// 记录授权决定。文件夹授权只记录授权位，不自动扫描（空间选择属于用户决定）；
 /// 已索引目录的撤权与派生数据清理仍走"我的资料"的既有真实路径。
 /// 没有真实执行路径的能力（屏幕捕获）拒绝授权。
+/// "其他本地文件夹"授权必须携带用户通过系统对话框选择的真实路径：只点授权位不算授权；
+/// 跳过/撤销时清除路径记录；其余能力不接受路径参数，防止授权位与真实信号脱节。
+/// 授权路径校验：独立成函数以便单元测试覆盖，不依赖 Tauri 运行时。
+/// 返回写入 note 列的路径（canonicalize 后），None 表示不记录路径。
+fn resolve_grant_folder(
+    capability_id: &str,
+    decision: &str,
+    folder: Option<&str>,
+) -> Result<Option<String>, String> {
+    let trimmed = folder.map(str::trim).filter(|path| !path.is_empty());
+    match trimmed {
+        Some(path) => {
+            if capability_id != "local.custom_folder" {
+                return Err("只有\u{201c}其他本地文件夹\u{201d}能力接受文件夹路径".into());
+            }
+            if decision != "granted" {
+                return Err("只有授权动作需要文件夹路径；跳过与撤销会清除已选路径".into());
+            }
+            let canonical = canonical_existing_path(path)?;
+            if !canonical.is_dir() {
+                return Err("所选路径必须是已存在的文件夹".into());
+            }
+            Ok(Some(canonical.to_string_lossy().into_owned()))
+        }
+        None if decision == "granted" && capability_id == "local.custom_folder" => {
+            Err("请先在弹出的对话框中选择一个文件夹，再完成授权".into())
+        }
+        None => Ok(None),
+    }
+}
+
 #[tauri::command]
 pub async fn cmd_set_permission_grant(
     app: AppHandle,
     capability_id: String,
     decision: String,
+    folder: Option<String>,
 ) -> Result<(), String> {
     if !crate::permissions::valid_decision(&decision) {
         return Err("授权决定只能是 granted、skipped 或 revoked".into());
@@ -1704,12 +1754,13 @@ pub async fn cmd_set_permission_grant(
     if !capability.grantable {
         return Err("该能力当前没有执行路径，不能授权".into());
     }
+    let folder_path = resolve_grant_folder(capability.capability_id, &decision, folder.as_deref())?;
     let daemon = app.state::<Daemon>();
     let db = daemon.db.lock().unwrap();
     db.execute(
-        "INSERT INTO permission_grants(capability_id,decision,note,updated_at) VALUES(?1,?2,NULL,datetime('now'))
-         ON CONFLICT(capability_id) DO UPDATE SET decision=excluded.decision, updated_at=excluded.updated_at",
-        rusqlite::params![capability.capability_id, decision],
+        "INSERT INTO permission_grants(capability_id,decision,note,updated_at) VALUES(?1,?2,?3,datetime('now'))
+         ON CONFLICT(capability_id) DO UPDATE SET decision=excluded.decision, note=excluded.note, updated_at=excluded.updated_at",
+        rusqlite::params![capability.capability_id, decision, folder_path],
     )
     .map_err(|error| error.to_string())?;
     Ok(())
@@ -2226,6 +2277,92 @@ mod permission_capability_tests {
         assert!(valid_decision("skipped"));
         assert!(valid_decision("revoked"));
         assert!(!valid_decision("yes"));
+    }
+
+    #[test]
+    fn custom_folder_full_lifecycle_persists_real_path() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        let home = fake_home_with_desktop();
+        // 只点授权位（无路径）：不算已授权，保持可连接 + 缺失说明。
+        set_grant(&db, "local.custom_folder", "granted");
+        let views = capability_views_with_home(&db, Some(&home)).unwrap();
+        let (state, detail) = view_state(&views, "local.custom_folder");
+        assert_eq!(state, "connectable");
+        assert_eq!(detail.as_deref(), Some(DETAIL_FOLDER_MISSING));
+        // 用户选择真实路径（模拟授权命令写入 canonicalize 后的路径）：已连接，视图透出路径。
+        let chosen =
+            std::env::temp_dir().join(format!("copernicus-custom-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&chosen).unwrap();
+        db.execute(
+            "UPDATE permission_grants SET note=?1 WHERE capability_id='local.custom_folder'",
+            [&chosen.to_string_lossy().into_owned()],
+        )
+        .unwrap();
+        let views = capability_views_with_home(&db, Some(&home)).unwrap();
+        let (state, detail) = view_state(&views, "local.custom_folder");
+        assert_eq!(state, "connected");
+        assert_eq!(detail.as_deref(), Some(DETAIL_GRANTED));
+        let view = views
+            .iter()
+            .find(|v| v.capability_id == "local.custom_folder")
+            .unwrap();
+        assert_eq!(
+            view.folder.as_deref(),
+            Some(chosen.to_string_lossy().as_ref())
+        );
+        // 路径被删除：如实回到可连接 + 缺失说明，不冒充已连接。
+        std::fs::remove_dir(&chosen).unwrap();
+        let views = capability_views_with_home(&db, Some(&home)).unwrap();
+        let (state, detail) = view_state(&views, "local.custom_folder");
+        assert_eq!(state, "connectable");
+        assert_eq!(detail.as_deref(), Some(DETAIL_FOLDER_MISSING));
+        // 撤销：清路径记录，回到已断开。
+        db.execute(
+            "UPDATE permission_grants SET decision='revoked', note=NULL WHERE capability_id='local.custom_folder'",
+            [],
+        )
+        .unwrap();
+        let views = capability_views_with_home(&db, Some(&home)).unwrap();
+        let (state, detail) = view_state(&views, "local.custom_folder");
+        assert_eq!(state, "disconnected");
+        assert_eq!(detail.as_deref(), Some(DETAIL_REVOKED));
+        let view = views
+            .iter()
+            .find(|v| v.capability_id == "local.custom_folder")
+            .unwrap();
+        assert_eq!(view.folder, None);
+    }
+
+    #[test]
+    fn grant_folder_validation_rules() {
+        let custom_dir =
+            std::env::temp_dir().join(format!("copernicus-grant-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&custom_dir).unwrap();
+        let dir_str = custom_dir.to_string_lossy().into_owned();
+        // 正常授权：返回 canonicalize 后的路径。
+        let resolved =
+            super::resolve_grant_folder("local.custom_folder", "granted", Some(&dir_str)).unwrap();
+        assert!(resolved.is_some());
+        // 只点授权位不选路径：拒绝并给傻瓜化提示。
+        assert_eq!(
+            super::resolve_grant_folder("local.custom_folder", "granted", None).unwrap_err(),
+            "请先在弹出的对话框中选择一个文件夹，再完成授权"
+        );
+        // 其他能力不接受路径参数。
+        assert!(super::resolve_grant_folder("local.desktop", "granted", Some(&dir_str)).is_err());
+        // 跳过/撤销不接受路径。
+        assert!(
+            super::resolve_grant_folder("local.custom_folder", "revoked", Some(&dir_str)).is_err()
+        );
+        // 不存在的路径拒绝。
+        assert!(super::resolve_grant_folder(
+            "local.custom_folder",
+            "granted",
+            Some("Z:/no-such-dir-copernicus")
+        )
+        .is_err());
+        std::fs::remove_dir(&custom_dir).unwrap();
     }
 }
 
