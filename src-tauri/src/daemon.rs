@@ -4518,6 +4518,402 @@ pub async fn cmd_get_task_detail(app: AppHandle, id: String) -> Result<TaskDetai
     task_detail_in_space(&db, &id, &crate::brain::selected_ontology_space(&db))
 }
 
+// 业务旅程测试：以"模拟真实用户"的方式，把用户从全新安装到拿到可验收成果
+// 会经历的完整操作路径串成一条链，每一步都断言用户能看到的真实状态变化。
+// 与单元测试的区别：单元测试验证单个函数，这里验证用户旅程的连贯性与治理闸门在真实顺序下的表现。
+#[cfg(test)]
+mod business_flow_tests {
+    use super::{
+        agent_views, attach_task_artifact_in_space, bind_task_device_in_space,
+        capability_views_with_home, connection_objects, db_get, ensure_budget_available,
+        ensure_cli_capability_granted, ensure_device_dispatchable, ensure_targets_within_workspace,
+        ensure_task_dispatchable, finish_agent_task, init_schema, load_grant, pause_task_in_space,
+        record_task_verification_in_space, register_local_device, resolve_grant_folder,
+        resume_task_in_space, revoke_cli_adapter_db, set_task_goal_in_space, start_agent_task,
+        stop_task_in_space, validate_task_goal, write_audit,
+    };
+    use crate::permissions::{derive_capability_state, GrantRecord};
+    use rusqlite::Connection;
+
+    fn fresh_db() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        db
+    }
+
+    fn unique_dir(label: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "cop-biz-{}-{}",
+            label,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn grant(db: &Connection, capability_id: &str, decision: &str, note: Option<&str>) {
+        db.execute(
+            "INSERT INTO permission_grants(capability_id,decision,note,updated_at) VALUES(?1,?2,?3,datetime('now'))
+             ON CONFLICT(capability_id) DO UPDATE SET decision=excluded.decision, note=excluded.note, updated_at=excluded.updated_at",
+            rusqlite::params![capability_id, decision, note],
+        )
+        .unwrap();
+    }
+
+    fn insert_adapter(
+        db: &Connection,
+        id: &str,
+        workspace: &std::path::Path,
+        budget_calls: Option<i64>,
+    ) {
+        db.execute(
+            "INSERT INTO cli_adapters(id,name,executable,allowed_args,workspace,work_dir,permission_tier,budget_calls,budget_used,disabled,enabled,created_at)
+             VALUES(?1,'工作台 Codex','codex','[\"--file\"]',?2,?2,'workspace',?3,0,0,1,datetime('now'))",
+            rusqlite::params![id, workspace.to_string_lossy(), budget_calls],
+        )
+        .unwrap();
+        write_audit(
+            db,
+            "cli_adapter_registered",
+            &format!("adapter_id={id}; executable=codex"),
+            &super::RiskLevel::L2,
+        );
+    }
+
+    fn task_status(db: &Connection, id: &str) -> String {
+        db.query_row("SELECT status FROM tasks WHERE id=?1", [id], |r| r.get(0))
+            .unwrap()
+    }
+
+    fn paused_flag(db: &Connection, id: &str) -> i64 {
+        db.query_row("SELECT paused FROM tasks WHERE id=?1", [id], |r| r.get(0))
+            .unwrap()
+    }
+
+    /// 主旅程：全新安装 → 能力授权 → 连接应用/设备/Agent → 一句话派活 → 验证与成果 → 完成。
+    #[test]
+    fn journey_fresh_install_to_deliverable() {
+        let db = fresh_db();
+
+        // ── 第 0 步：用户第一次打开应用，看到的是"一切都未配置"的诚实空态 ──
+        let home = unique_dir("home");
+        for sub in ["Desktop", "Documents", "Downloads"] {
+            std::fs::create_dir_all(home.join(sub)).unwrap();
+        }
+        let views = capability_views_with_home(&db, Some(&home)).unwrap();
+        assert_eq!(
+            views.len(),
+            6,
+            "全新安装应展示 6 项能力（4 文件夹 + 命令行 + 屏幕）"
+        );
+        for view in &views {
+            assert!(
+                view.state == "connectable" || view.state == "unsupported_platform",
+                "未配置能力不得冒充已连接：{} = {}",
+                view.capability_id,
+                view.state
+            );
+        }
+        assert!(
+            connection_objects(&db).unwrap().is_empty(),
+            "连接总览应为空"
+        );
+        assert!(agent_views(&db).unwrap().is_empty(), "Agent 列表应为空");
+        assert!(
+            db_get(&db, "local_device_id").is_none(),
+            "设备身份应未初始化"
+        );
+
+        // ── 第 1 步：用户在设置页逐项授权基础能力 ──
+        grant(&db, "local.desktop", "granted", None);
+        grant(&db, "local.documents", "granted", None);
+        grant(&db, "local.downloads", "skipped", None); // 用户选择跳过下载目录
+        let project_dir = unique_dir("project");
+        let picked = resolve_grant_folder(
+            "local.custom_folder",
+            "granted",
+            Some(project_dir.to_str().unwrap()),
+        )
+        .unwrap();
+        grant(&db, "local.custom_folder", "granted", picked.as_deref());
+
+        let views = capability_views_with_home(&db, Some(&home)).unwrap();
+        let by_id = |id: &str| views.iter().find(|v| v.capability_id == id).unwrap();
+        assert_eq!(by_id("local.desktop").state, "connected");
+        assert_eq!(by_id("local.documents").state, "connected");
+        assert_eq!(by_id("local.downloads").state, "disconnected", "跳过即停用");
+        assert_eq!(
+            by_id("local.custom_folder").state,
+            "connected",
+            "真实选路径后已连接"
+        );
+        let screen = crate::permissions::CAPABILITIES
+            .iter()
+            .find(|c| c.capability_id == "capture.screen")
+            .unwrap();
+        let grant_row = load_grant(&db, "capture.screen").unwrap();
+        let (state, _) = derive_capability_state(screen, grant_row.as_ref(), true);
+        assert_eq!(
+            state.as_str(),
+            "unsupported_platform",
+            "屏幕捕获无执行路径，如实标注"
+        );
+
+        // ── 第 2 步：用户添加日历连接器与飞书通道（保存即自动测试）──
+        let ics_dir = unique_dir("ics");
+        std::fs::write(
+            ics_dir.join("calendar.ics"),
+            "BEGIN:VCALENDAR\nEND:VCALENDAR",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO connector_configs(id,name,kind,path,space,enabled,status,item_count,created_at) VALUES('c1','工作日历','calendar_ics',?1,'work',1,'ready',1,datetime('now'))",
+            rusqlite::params![ics_dir.to_string_lossy()],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO channel_configs(id,name,provider,account_id,credential_ref,space,enabled,status,created_at) VALUES('ch1','飞书群','feishu','t1','keychain:feishu','work',1,'ready',datetime('now'))",
+            [],
+        )
+        .unwrap();
+        let connections = connection_objects(&db).unwrap();
+        assert_eq!(connections.len(), 2, "连接总览应出现连接器与通道两个对象");
+
+        // ── 第 3 步：设备登记（本机自动注册身份）──
+        let device_id = register_local_device(&db).unwrap();
+        assert_eq!(
+            db_get(&db, "local_device_id").as_deref(),
+            Some(device_id.as_str()),
+            "本机身份持久化"
+        );
+        ensure_device_dispatchable(&db, &device_id).unwrap();
+        assert!(
+            ensure_device_dispatchable(&db, "ghost-device").is_err(),
+            "未知设备必须拒绝派发"
+        );
+
+        // ── 第 4 步：用户接入 CLI Agent（workspace 档位 + 次数预算）──
+        let workspace = unique_dir("workspace");
+        insert_adapter(&db, "ad1", &workspace, Some(3));
+        let agents = agent_views(&db).unwrap();
+        assert_eq!(agents.len(), 1);
+        assert_eq!(agents[0].tier, "workspace");
+        assert!(!agents[0].disabled);
+        assert!(
+            serde_json::to_string(&agents[0].allowed_args)
+                .unwrap()
+                .contains("--file"),
+            "白名单应透出给派活界面"
+        );
+
+        // ── 第 5 步：一句话派活，从目标到可打开的成果 ──
+        let raw_goal = "  帮我把下载文件夹里本周的发票整理成一份清单  ";
+        let goal = validate_task_goal(raw_goal).unwrap();
+        assert!(
+            !goal.starts_with(' ') && !goal.ends_with(' '),
+            "目标应清洗首尾空白"
+        );
+
+        // 派活前的真实闸门：命令行能力未授权时用户不能发起执行
+        assert!(ensure_cli_capability_granted(
+            load_grant(&db, "automation.command_line")
+                .unwrap()
+                .map(|g| g.decision)
+                .as_deref()
+        )
+        .is_err());
+        grant(&db, "automation.command_line", "granted", None);
+        ensure_cli_capability_granted(
+            load_grant(&db, "automation.command_line")
+                .unwrap()
+                .map(|g| g.decision)
+                .as_deref(),
+        )
+        .unwrap();
+
+        // 预算闸门与目录边界闸门
+        ensure_budget_available(0, Some(3)).unwrap();
+        assert!(
+            ensure_budget_available(3, Some(3)).is_err(),
+            "预算用尽必须拒绝"
+        );
+        let invoice = workspace.join("发票-本周.csv");
+        std::fs::write(&invoice, "日期,金额\n2026-12-15,1200").unwrap();
+        let work_canonical = std::fs::canonicalize(&workspace).unwrap();
+        ensure_targets_within_workspace(
+            "workspace",
+            Some(work_canonical.to_str().unwrap()),
+            &[invoice.to_string_lossy().into_owned()],
+        )
+        .unwrap();
+        let outside_dir = unique_dir("outside");
+        let outside_file = outside_dir.join("secret.txt");
+        std::fs::write(&outside_file, "机密").unwrap();
+        assert!(
+            ensure_targets_within_workspace(
+                "workspace",
+                Some(work_canonical.to_str().unwrap()),
+                &[outside_file.to_string_lossy().into_owned()]
+            )
+            .is_err(),
+            "授权目录之外必须拒绝"
+        );
+
+        // 派活：目标随任务落库
+        let task = start_agent_task(
+            &db,
+            "ad1",
+            "整理本周发票",
+            "work",
+            "goal_mode",
+            Some(&goal),
+            "2026-12-17T10:00:00+08:00",
+        )
+        .unwrap();
+        assert_eq!(
+            db.query_row("SELECT goal FROM tasks WHERE id=?1", [&task], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .unwrap()
+            .as_deref(),
+            Some(goal.as_str()),
+            "用户目标必须随任务落库"
+        );
+        bind_task_device_in_space(&db, &task, &device_id, "work").unwrap();
+        ensure_task_dispatchable(&db, &task, "work").unwrap();
+
+        // 用户补充计划；执行后填写验证方式与真实存在的成果文件
+        set_task_goal_in_space(
+            &db,
+            &task,
+            goal.trim(),
+            Some(vec!["1. 扫描下载目录".into(), "2. 汇总成清单".into()]),
+            "work",
+        )
+        .unwrap();
+        record_task_verification_in_space(&db, &task, "人工抽查 3 条记录", "与源文件一致", "work")
+            .unwrap();
+        attach_task_artifact_in_space(&db, &task, invoice.to_str().unwrap(), "markdown", "work")
+            .unwrap();
+        assert!(invoice.exists(), "成果文件必须真实存在、可打开");
+
+        finish_agent_task(&db, &task, "done", "已完成：本周发票清单已生成");
+        assert_eq!(task_status(&db, &task), "done");
+        let (result, artifact): (Option<String>, Option<String>) = db
+            .query_row(
+                "SELECT result,artifact_path FROM tasks WHERE id=?1",
+                [&task],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert!(result.unwrap().contains("发票"));
+        assert_eq!(
+            artifact.as_deref(),
+            Some(invoice.to_str().unwrap()),
+            "成果可追溯"
+        );
+
+        // ── 第 6 步：第二个任务里用户先暂停再停止，迟到的执行结果不得覆盖用户决定 ──
+        let task2 = start_agent_task(
+            &db,
+            "ad1",
+            "整理归档",
+            "work",
+            "goal_mode",
+            Some(&goal),
+            "2026-12-17T10:10:00+08:00",
+        )
+        .unwrap();
+        pause_task_in_space(&db, &task2, "work").unwrap();
+        assert_eq!(
+            paused_flag(&db, &task2),
+            1,
+            "暂停置位 paused，状态保持 running"
+        );
+        resume_task_in_space(&db, &task2, "work").unwrap();
+        assert_eq!(paused_flag(&db, &task2), 0, "恢复清除暂停位");
+        stop_task_in_space(&db, &task2, "work").unwrap();
+        assert_eq!(task_status(&db, &task2), "cancelled");
+        finish_agent_task(&db, &task2, "done", "迟到的执行结果");
+        assert_eq!(
+            task_status(&db, &task2),
+            "cancelled",
+            "用户停止优先于迟到结果"
+        );
+
+        // ── 第 7 步：用户撤权 Agent —— 立即停用并留审计记录 ──
+        revoke_cli_adapter_db(&db, "ad1").unwrap();
+        let (disabled, work_dir): (i64, Option<String>) = db
+            .query_row(
+                "SELECT disabled,work_dir FROM cli_adapters WHERE id='ad1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(disabled, 1, "撤权即停用");
+        assert!(work_dir.is_none(), "撤权清除授权目录");
+        let audits: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM audit_logs WHERE event IN ('cli_adapter_registered','agent_revoked')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(audits >= 2, "关键业务动作必须留审计痕迹");
+    }
+
+    /// 负路径旅程：用户常见的错误操作都会得到明确的失败，而不是假装成功。
+    #[test]
+    fn journey_user_mistakes_fail_honestly() {
+        let db = fresh_db();
+
+        // 空白目标不能派活
+        assert!(validate_task_goal("   ").is_err());
+        assert!(validate_task_goal("").is_err());
+        // 目标清洗是免费的
+        assert_eq!(validate_task_goal(" 整理桌面 ").unwrap(), "整理桌面");
+
+        // 未知设备/未知任务都拒绝
+        assert!(ensure_device_dispatchable(&db, "no-such-device").is_err());
+        let workspace = unique_dir("ws-neg");
+        insert_adapter(&db, "ad-neg", &workspace, None);
+        let task =
+            start_agent_task(&db, "ad-neg", "标题", "work", "goal_mode", None, "now").unwrap();
+        assert!(
+            bind_task_device_in_space(&db, &task, "ghost", "work").is_err(),
+            "绑定未知设备必须失败"
+        );
+        assert!(
+            bind_task_device_in_space(&db, "no-such-task", "x", "work").is_err(),
+            "操作不存在的任务必须失败"
+        );
+
+        // 不存在的成果文件不能挂链（不得冒充交付）
+        assert!(attach_task_artifact_in_space(
+            &db,
+            &task,
+            "C:/definitely/not/exists.txt",
+            "markdown",
+            "work"
+        )
+        .is_err());
+
+        // 空验证说明不能记录（不得冒充已验证）
+        assert!(record_task_verification_in_space(&db, &task, "  ", "结果", "work").is_err());
+
+        // workspace 档位未绑定目录时拒绝执行
+        db.execute(
+            "UPDATE cli_adapters SET work_dir=NULL WHERE id='ad-neg'",
+            [],
+        )
+        .unwrap();
+        assert!(ensure_targets_within_workspace("workspace", None, &[]).is_err());
+    }
+}
+
 #[cfg(test)]
 mod task_loop_tests {
     use super::{
