@@ -1207,6 +1207,7 @@ fn db_status_to_connection_state(value: &str) -> Option<crate::connection::Conne
     match value {
         "ready" | "empty" | "synced" => Some(ConnectionState::Connected),
         "not_tested" => Some(ConnectionState::Authorized),
+        "permission_limited" => Some(ConnectionState::PermissionLimited),
         "error" => Some(ConnectionState::TemporarilyFailed),
         "disconnected" => Some(ConnectionState::Disconnected),
         _ => None,
@@ -1475,7 +1476,7 @@ async fn test_channel(
     provider: &str,
     account_id: &str,
     secret: &str,
-) -> Result<Option<u32>, String> {
+) -> Result<ChannelTestReport, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
         .build()
@@ -1526,42 +1527,129 @@ async fn test_channel(
                 .unwrap_or("请核对应用标识、密钥和权限")
         ));
     }
-    // 认证通过后的第一条真实成果：飞书用刚取到的凭证真实查询机器人所在会话数。
-    // 查询失败（权限未开通等）不影响连接成立，如实返回 None 不编造数字。
-    let first_result = match provider {
+    // 认证通过后的真实权限探针（范式库「已连接但缺权限」独立态）：凭证有效但业务
+    // scope 未开通时返回 permission_note，连接成立但如实标受限，不冒充全通（哲学⑪）。
+    let report = match provider {
+        // 飞书：机器人所在会话列表（需要 im:chat 只读权限），顺带给出真实会话数。
         "feishu" => {
-            let Some(token) = body
-                .get("tenant_access_token")
-                .and_then(|value| value.as_str())
+            let Some(token) = body.get("tenant_access_token").and_then(|value| value.as_str())
             else {
-                return Ok(None);
+                return Ok(ChannelTestReport { session_count: None, permission_note: None });
             };
-            let chats = client
+            match client
                 .get("https://open.feishu.cn/open-apis/im/v1/chats")
                 .query(&[("page_size", "100")])
                 .bearer_auth(token)
                 .send()
-                .await;
-            match chats {
-                Ok(chats) => chats
-                    .json::<serde_json::Value>()
-                    .await
-                    .ok()
-                    .and_then(|body| {
-                        body["data"]["items"]
-                            .as_array()
-                            .map(|items| items.len() as u32)
-                    }),
-                Err(_) => None,
+                .await
+            {
+                Ok(chats) => match chats.json::<serde_json::Value>().await {
+                    Ok(chat_body) => {
+                        let api_code = chat_body.get("code").and_then(|value| value.as_i64());
+                        if api_code == Some(0) {
+                            ChannelTestReport {
+                                session_count: chat_body["data"]["items"]
+                                    .as_array()
+                                    .map(|items| items.len() as u32),
+                                permission_note: None,
+                            }
+                        } else {
+                            let api_msg = chat_body
+                                .get("msg")
+                                .and_then(|value| value.as_str())
+                                .unwrap_or("机器人所在会话不可读");
+                            ChannelTestReport {
+                                session_count: None,
+                                permission_note: Some(format!("飞书接口 code={api_code:?}：{api_msg}")),
+                            }
+                        }
+                    }
+                    Err(_) => ChannelTestReport { session_count: None, permission_note: None },
+                },
+                // 探针网络失败不影响连接成立，如实返回未知。
+                Err(_) => ChannelTestReport { session_count: None, permission_note: None },
             }
         }
-        _ => None,
+        // 企业微信：通讯录部门列表探针（需要通讯录读权限），未开通则标受限。
+        "wecom" => {
+            let Some(token) = body.get("access_token").and_then(|value| value.as_str()) else {
+                return Ok(ChannelTestReport { session_count: None, permission_note: None });
+            };
+            match client
+                .get("https://qyapi.weixin.qq.com/cgi-bin/department/simplelist")
+                .query(&[("access_token", token)])
+                .send()
+                .await
+            {
+                Ok(depts) => match depts.json::<serde_json::Value>().await {
+                    Ok(dept_body) => {
+                        let err_code =
+                            dept_body.get("errcode").and_then(|value| value.as_i64());
+                        if err_code == Some(0) {
+                            ChannelTestReport { session_count: None, permission_note: None }
+                        } else {
+                            let err_msg = dept_body
+                                .get("errmsg")
+                                .and_then(|value| value.as_str())
+                                .unwrap_or("通讯录不可读");
+                            ChannelTestReport {
+                                session_count: None,
+                                permission_note: Some(format!(
+                                    "企业微信接口 errcode={err_code:?}：{err_msg}"
+                                )),
+                            }
+                        }
+                    }
+                    Err(_) => ChannelTestReport { session_count: None, permission_note: None },
+                },
+                Err(_) => ChannelTestReport { session_count: None, permission_note: None },
+            }
+        }
+        // Slack：conversations.list 探针（channels:read scope），顺带给真实频道数。
+        "slack" => match client
+            .post("https://slack.com/api/conversations.list")
+            .bearer_auth(secret)
+            .json(&serde_json::json!({"limit": 200, "types": "public_channel,private_channel"}))
+            .send()
+            .await
+        {
+            Ok(chats) => match chats.json::<serde_json::Value>().await {
+                Ok(chat_body) => {
+                    if chat_body.get("ok").and_then(|value| value.as_bool()) == Some(true) {
+                        ChannelTestReport {
+                            session_count: chat_body["channels"].as_array().map(|c| c.len() as u32),
+                            permission_note: None,
+                        }
+                    } else {
+                        let err_msg = chat_body
+                            .get("error")
+                            .and_then(|value| value.as_str())
+                            .unwrap_or("频道列表不可读");
+                        ChannelTestReport {
+                            session_count: None,
+                            permission_note: Some(format!("Slack 接口：{err_msg}")),
+                        }
+                    }
+                }
+                Err(_) => ChannelTestReport { session_count: None, permission_note: None },
+            },
+            Err(_) => ChannelTestReport { session_count: None, permission_note: None },
+        },
+        _ => ChannelTestReport { session_count: None, permission_note: None },
     };
-    Ok(first_result)
+    Ok(report)
+}
+
+/// 通道测试报告：认证结果 + 权限探针结论。session_count 是探针顺带拿到的真实
+/// 可见会话/频道数；permission_note 非空表示凭证有效但业务 scope 未开通。
+#[derive(Serialize, Debug, Clone)]
+pub struct ChannelTestReport {
+    pub session_count: Option<u32>,
+    pub permission_note: Option<String>,
 }
 
 #[tauri::command]
-pub async fn cmd_test_channel_config(app: AppHandle, id: String) -> Result<Option<u32>, String> {
+pub async fn cmd_test_channel_config(app: AppHandle, id: String) -> Result<ChannelTestReport, String> {
     let (provider, account_id, credential_ref, old_status) = {
         let daemon = app.state::<Daemon>();
         let db = daemon.db.lock().unwrap();
@@ -1588,16 +1676,32 @@ pub async fn cmd_test_channel_config(app: AppHandle, id: String) -> Result<Optio
         .as_ref()
         .err()
         .map(|error| crate::connection::redact_for_storage(error, &[&secret]));
+    let redacted_note = result
+        .as_ref()
+        .ok()
+        .and_then(|report| report.permission_note.as_ref())
+        .map(|note| crate::connection::redact_for_storage(note, &[&secret]));
+    // 三态落库（范式库「已连接但缺权限」独立态）：认证失败=error；认证通过但业务
+    // scope 未开通=permission_limited；全通=ready。说明文本同样过脱敏。
+    let new_status = match (&result, &redacted_note) {
+        (Err(_), _) => "error",
+        (Ok(_), Some(_)) => "permission_limited",
+        (Ok(_), None) => "ready",
+    };
     let daemon = app.state::<Daemon>();
     let db = daemon.db.lock().unwrap();
     // 状态机跳转校验的生产接线（Issue #4-5）：认证结果落库前先过统一状态机。
-    ensure_status_transition(&old_status, if result.is_ok() { "ready" } else { "error" })?;
+    ensure_status_transition(&old_status, new_status)?;
     db.execute(
         "UPDATE channel_configs SET status=?1,last_tested_at=?2,last_error=?3 WHERE id=?4",
         rusqlite::params![
-            if result.is_ok() { "ready" } else { "error" },
+            new_status,
             chrono::Utc::now().to_rfc3339(),
-            redacted_error,
+            match (&redacted_error, &redacted_note) {
+                (Some(error), _) => Some(error.clone()),
+                (None, Some(note)) => Some(note.clone()),
+                (None, None) => None,
+            },
             id
         ],
     )
@@ -1608,7 +1712,10 @@ pub async fn cmd_test_channel_config(app: AppHandle, id: String) -> Result<Optio
             Uuid::new_v4().to_string(),
             match redacted_error {
                 Some(error) => format!("id={id}; ok=false; error={error}"),
-                None => format!("id={id}; ok=true"),
+                None => match redacted_note {
+                    Some(note) => format!("id={id}; ok=true; permission_limited=true; note={note}"),
+                    None => format!("id={id}; ok=true"),
+                },
             },
             chrono::Utc::now().to_rfc3339(),
         ],

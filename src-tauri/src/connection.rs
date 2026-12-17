@@ -197,6 +197,9 @@ impl ConnectionState {
                 ConnectionState::DeviceOffline,
                 ConnectionState::AuthorizationExpired,
                 ConnectionState::PermissionChanged,
+                // 重测发现已成立的连接实际缺 scope（如管理员未开通权限）：
+                // 连接仍在但能力受限，允许进入受限态（范式库「已连接但缺权限」）。
+                ConnectionState::PermissionLimited,
                 ConnectionState::TemporarilyFailed,
                 ConnectionState::Disconnected,
             ],

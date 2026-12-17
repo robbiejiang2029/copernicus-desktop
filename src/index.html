@@ -1688,7 +1688,7 @@ async function loadConnectionOverview() {
       } else if (connectorConfig && ['connectable', 'disconnected', 'not_detected'].includes(object.state)) {
         button(uiText('编辑'), () => editConnectorConfig(connectorConfig));
       } else if (channelConfig && ['authenticated_only', 'authorized', 'temporarily_failed'].includes(object.state)) {
-        button(uiText('测试认证'), async () => { try { const count = await invoke('cmd_test_channel_config', { id: channelConfig.id }); showChannelTestResult(count, channelConfig.name); } catch (error) { showToast(String(error)); } await Promise.all([loadConnectionOverview(), loadChannelConfigs()]); });
+        button(uiText('测试认证'), async () => { try { const report = await invoke('cmd_test_channel_config', { id: channelConfig.id }); showChannelTestResult(report, channelConfig.name); } catch (error) { showToast(String(error)); } await Promise.all([loadConnectionOverview(), loadChannelConfigs()]); });
       } else if (channelConfig && ['awaiting_authorization', 'connectable', 'disconnected', 'not_detected'].includes(object.state)) {
         button(uiText('编辑'), () => editChannelConfig(channelConfig));
       }
@@ -1950,9 +1950,12 @@ function parseChannelPaste(raw) {
   if (segments.length !== 2 || segments.some(s => !s)) return null;
   return { account: segments[0], secret: segments[1] };
 }
-function showChannelTestResult(count, name) {
-  if (count == null) showToast(`${name} ${uiText('已连接')}`);
-  else showToast(`${name} ${uiText('已连接')}：${count} ${uiText('个会话')}`);
+function showChannelTestResult(report, name) {
+  if (!report) return;
+  // 范式库「已连接但缺权限」：凭证有效但第三方 scope 未开通，如实播报受限态。
+  if (report.permission_note) showToast(`${name} ${uiText('已连接，但第三方账号缺权限')}`);
+  else if (report.session_count == null) showToast(`${name} ${uiText('已连接')}`);
+  else showToast(`${name} ${uiText('已连接')}：${report.session_count} ${uiText('个会话')}`);
 }
 // 已配置通道：与连接器列表一致的折叠摘要（避免与「连接总览」平铺重复）；error 状态自动展开。
 async function loadChannelConfigs() {
@@ -1973,12 +1976,12 @@ async function loadChannelConfigs() {
         const title=document.createElement('strong'); title.textContent=config.name;
         const status=document.createElement('div');
         // 诚实状态：通道本版只有认证测试，没有数据同步——"ready"如实显示为仅认证通过。
-        status.textContent=`${channelProviderLabel(config.provider)} · ${config.space === 'life' ? uiText('生活') : uiText('工作')} · ${config.enabled ? uiText('已启用') : uiText('已停用')} · ${config.status === 'ready' ? uiText('仅认证通过') : config.status}`;
+        status.textContent=`${channelProviderLabel(config.provider)} · ${config.space === 'life' ? uiText('生活') : uiText('工作')} · ${config.enabled ? uiText('已启用') : uiText('已停用')} · ${config.status === 'ready' ? uiText('仅认证通过') : config.status === 'permission_limited' ? uiText('已连接但缺权限') : config.status}`;
         const account=document.createElement('small'); account.textContent=config.account_id;
         const actions=document.createElement('div'); actions.className='row';
         const button=(label,action)=>{const el=document.createElement('button');el.className='btn';el.textContent=label;el.onclick=action;actions.append(el);};
         button(uiText('编辑'),()=>editChannelConfig(config));
-        button(uiText('测试认证'),async()=>{try{const count=await invoke('cmd_test_channel_config',{id:config.id});showChannelTestResult(count, config.name);}catch(error){showToast(String(error));}await loadChannelConfigs();});
+        button(uiText('测试认证'),async()=>{try{const report=await invoke('cmd_test_channel_config',{id:config.id});showChannelTestResult(report, config.name);}catch(error){showToast(String(error));}await loadChannelConfigs();});
         button(uiText('删除'),async()=>{if(!confirm(uiText('断开此通道？') + '\n' + uiText('将清除本机保存的凭证并断开连接；如需让凭证在第三方服务失效，请前往该服务的账号设置。')))return;await invoke('cmd_delete_channel_config',{id:config.id});showToast(`${config.name} ${uiText('已断开')}`);await loadChannelConfigs();});
         card.append(title,status,account);
         if(config.last_error){const error=document.createElement('div');error.style.color='var(--danger)';error.textContent=config.last_error;card.append(error);}
@@ -1999,11 +2002,13 @@ document.getElementById('channel-editor').onsubmit = async event => {
     document.getElementById('channel-result').textContent=uiText('已保存，正在自动测试认证…');
     // Today §4.2：保存即自动测试认证；失败原因直接给出，不让用户自己排查。
     try {
-      const count=await invoke('cmd_test_channel_config',{id:saved.id});
-      showToast(count == null ? `${saved.name} ${uiText('已连接')}` : `${saved.name} ${uiText('已连接')}：${count} ${uiText('个会话')}`);
-      document.getElementById('channel-result').textContent = count == null
-        ? uiText('已保存并自动测试认证通过')
-        : uiText('已保存并自动测试认证通过：可见') + ' ' + count + ' ' + uiText('个会话');
+      const report=await invoke('cmd_test_channel_config',{id:saved.id});
+      showToast(report.permission_note ? `${saved.name} ${uiText('已连接，但第三方账号缺权限')}` : report.session_count == null ? `${saved.name} ${uiText('已连接')}` : `${saved.name} ${uiText('已连接')}：${report.session_count} ${uiText('个会话')}`);
+      document.getElementById('channel-result').textContent = report.permission_note
+        ? uiText('已保存，凭证有效；第三方账号缺权限，部分能力受限')
+        : report.session_count == null
+          ? uiText('已保存并自动测试认证通过')
+          : uiText('已保存并自动测试认证通过：可见') + ' ' + report.session_count + ' ' + uiText('个会话');
     } catch (testError) {
       document.getElementById('channel-result').textContent=`${uiText('已保存，但自动测试认证失败：')}${testError}`;
     }
