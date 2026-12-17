@@ -118,3 +118,24 @@
 ### Today 已落地（f6886da + 7fa76aa）
 
 说明卡+分步引导+状态徽标；成功/断开以连接名播报；断开确认范围声明；凭证边界如实（第三方失效去服务设置）。未搬：搜索/分类/平台门槛（预设少、单机形态）；「已连接但第三方账号缺权限」独立态留给通道数据同步开通时使用。
+
+### Pachat 0.1.11 可借鉴模式（2026-12-18 补，用户已装并登录）
+
+1. **深链登录的偏执校验**（src/core/deep-link.ts）：token 格式白名单 `^[A-Za-z0-9_-]{43,128}$`（base64url 43+ 位），不合格式直接拒；结构严格——不允许 username/password/port、host 恰为 auth、无 path、code/state 各恰好一个、总长上限 2048；三分类 auth/ignored/website，**格式不对的登录链接静默忽略只记 reason**（不弹窗不打扰，攻击面零感知）。→ 挂账：通道 OAuth 接入（渠道开放平台回调）时按此实现，格式不符一律忽略不提示。
+2. **最小版本门控**：getMinimumVersion() + 强制更新页，窗口钉住直到版本达标（"This version is too old to connect"）——连接协议失配宁可不让用，不出诡异行为。→ 挂账：哥白尼 updater 已有 minisign+双源，加 min_server_version 门控待 0.7。
+3. **敏感信息防泄漏**（网络层）：重定向剥 SENSITIVE_REDIRECT_HEADERS（authorization/cookie/x-api-key/...）；SENSITIVE_FIELD_PATTERNS（token/password/secret/apikey/credential/passphrase/*key）用于日志与序列化脱敏。→ 直接可落：哥白尼审计日志已注意不落密钥，连接器凭证字段日志脱敏规则照此清单实现。
+4. **登录走系统浏览器**：app 只经深链收 code/state 做交换，密码不进客户端窗口。→ 通道 OAuth 落地时遵循。
+
+### 三应用范式速查
+
+| 场景 | Today | Paseo | Pachat |
+|---|---|---|---|
+| 连接前告知 | 说明卡+真实步骤 | — | — |
+| 状态播报 | 以连接名播报已连接/已断开 | — | — |
+| 断开范围声明 | 只删什么/保留什么/第三方失效口径 | — | — |
+| 会话权限 | — | deny-by-default+受信 origin fail-closed | — |
+| 外链授权 | — | 四段式+generation guard | — |
+| 深链/OAuth 校验 | — | — | token 白名单+结构严格+静默忽略 |
+| 版本门控 | — | — | min version 强制更新页 |
+| 敏感信息 | — | — | 重定向剥敏感头+字段脱敏 |
+| CLI 安装 | — | 状态查询先行+不覆盖自装 | — |
