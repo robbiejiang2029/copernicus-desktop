@@ -861,9 +861,117 @@ pub async fn cmd_cloud_profile(
     Ok(())
 }
 
+/// 宽容解析 /models 响应：标准 OpenAI/Anthropic 都是 `{"data":[{"id":..}]}`，
+/// 部分中转站直接返回 `[{id:..}]` 或用 `name` 字段。解析不出就如实报错，不编造列表。
+fn parse_models_response(body: &serde_json::Value) -> Result<Vec<String>, String> {
+    let items = body
+        .get("data")
+        .and_then(|value| value.as_array())
+        .or_else(|| body.as_array())
+        .ok_or("模型列表格式无法解析")?;
+    let mut ids: Vec<String> = Vec::new();
+    for item in items {
+        let id = item
+            .get("id")
+            .or_else(|| item.get("name"))
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|id| !id.is_empty());
+        if let Some(id) = id {
+            if !ids.contains(&id.to_string()) {
+                ids.push(id.to_string());
+            }
+        }
+    }
+    if ids.is_empty() {
+        return Err("模型列表为空或无法解析".into());
+    }
+    ids.sort();
+    ids.truncate(500);
+    Ok(ids)
+}
+
+#[tauri::command]
+pub async fn cmd_list_remote_models(
+    base_url: String,
+    protocol: String,
+    key: String,
+) -> Result<Vec<String>, String> {
+    let anthropic = protocol == "anthropic";
+    let base = base_url.trim().trim_end_matches('/').to_string();
+    let url = endpoint(&base, anthropic)?;
+    let url = url
+        .trim_end_matches(if anthropic {
+            "/messages"
+        } else {
+            "/chat/completions"
+        })
+        .to_string();
+    let models_url = format!("{url}/models");
+    if key.trim().is_empty() {
+        return Err("获取模型列表需要先填 API Key".into());
+    }
+    let client = ollama_client(&models_url)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let request = if anthropic {
+        client
+            .get(&models_url)
+            .header("x-api-key", key.trim())
+            .header("anthropic-version", "2023-06-01")
+    } else {
+        client.get(&models_url).bearer_auth(key.trim())
+    };
+    let res = request
+        .send()
+        .await
+        .map_err(|e| format!("无法连接模型列表接口：{e}"))?;
+    let status = res.status();
+    let body: serde_json::Value = res
+        .json()
+        .await
+        .map_err(|e| format!("模型列表响应无法解析（HTTP {status}）：{e}"))?;
+    if !status.is_success() {
+        let detail = body
+            .get("error")
+            .and_then(|error| {
+                error
+                    .get("message")
+                    .and_then(|message| message.as_str())
+                    .or_else(|| error.as_str())
+            })
+            .or_else(|| body.get("message").and_then(|message| message.as_str()))
+            .unwrap_or("请核对服务地址、协议和 API Key");
+        return Err(format!("模型列表获取失败（HTTP {status}）：{detail}"));
+    }
+    parse_models_response(&body)
+}
+
 #[cfg(test)]
 mod profile_tests {
     use super::*;
+
+    #[test]
+    fn parses_standard_and_relay_model_lists() {
+        // 标准 OpenAI / Anthropic：{"data":[{"id":..}]}
+        let standard = serde_json::json!({"data":[{"id":"gpt-4o"},{"id":"claude-3-5-sonnet"}]});
+        let ids = parse_models_response(&standard).unwrap();
+        assert_eq!(
+            ids,
+            vec!["claude-3-5-sonnet".to_string(), "gpt-4o".to_string()]
+        );
+        // 部分中转站：裸数组 + name 字段
+        let relay =
+            serde_json::json!([{"name":"deepseek-r1"},{"id":"gpt-4o"},{"name":"deepseek-r1"}]);
+        let ids = parse_models_response(&relay).unwrap();
+        assert_eq!(ids, vec!["deepseek-r1".to_string(), "gpt-4o".to_string()]);
+        // 解析不出就报错，不返回空列表冒充成功
+        assert!(parse_models_response(&serde_json::json!({"object":"list"})).is_err());
+        assert!(parse_models_response(&serde_json::json!({"data":[{"id":""}]})).is_err());
+    }
+
     #[tokio::test]
     async fn custom_chat_protocols() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};

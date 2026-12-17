@@ -176,6 +176,7 @@ pub fn run() {
             router::cmd_set_local_model_config,
             router::cmd_get_local_model_config,
             router::cmd_list_providers,
+            router::cmd_list_remote_models,
             router::cmd_cloud_profile,
             brain::cmd_search_ontology,
             brain::cmd_search_document_text,

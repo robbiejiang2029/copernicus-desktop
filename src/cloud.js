@@ -16,7 +16,44 @@
     field('key').value = '';
     field('key').required = !profile?.has_key;
     field('delete').hidden = !profile;
+    document.getElementById('cloud-model-options').replaceChildren();
     status.textContent = '';
+  }
+
+  // 中转站：粘贴内容里若同时有服务地址与密钥（空格/逗号/分号/竖线/换行分隔），自动拆分填充；
+  // 拆不出就不动，保持原样粘贴，不猜。
+  field('url').addEventListener('paste', event => {
+    const text = (event.clipboardData || window.clipboardData).getData('text') || '';
+    if (!/https?:\/\/\S+\s+[^\s]+|https?:\/\/\S+[,;|]\S+/.test(text.trim())) return;
+    const parts = text.trim().split(/[\s,;|]+/).filter(Boolean);
+    if (parts.length !== 2) return;
+    const [url, key] = parts.sort((a, b) => (b.startsWith('http') ? 1 : 0) - (a.startsWith('http') ? 1 : 0));
+    if (!/^https?:\/\//.test(url)) return;
+    event.preventDefault();
+    field('url').value = url;
+    field('key').value = key;
+    status.textContent = uiText('已自动拆分填充服务地址与密钥');
+  });
+
+  async function fetchModels() {
+    const url = field('url').value.trim();
+    const key = field('key').value.trim();
+    if (!url) { status.textContent = uiText('先填服务地址'); return; }
+    if (!key) { status.textContent = uiText('获取模型列表需要先填 API Key'); return; }
+    const button = field('fetch');
+    button.disabled = true;
+    status.textContent = uiText('获取中…');
+    try {
+      const ids = await invoke('cmd_list_remote_models', { baseUrl: url, protocol: field('protocol').value, key });
+      const options = document.getElementById('cloud-model-options');
+      options.replaceChildren(...ids.map(id => new Option(id, id)));
+      if (!field('model').value.trim() && ids.length) field('model').value = ids[0];
+      status.textContent = uiText('已获取模型列表：') + ids.length;
+    } catch (error) {
+      status.textContent = String(error);
+    } finally {
+      button.disabled = false;
+    }
   }
 
   async function refresh(selected = '') {
@@ -78,6 +115,7 @@
   field('test').onclick = () => {
     if (editor.reportValidity()) submit('test');
   };
+  field('fetch').onclick = fetchModels;
   field('delete').onclick = () => submit('delete');
   window.addEventListener('languagechange-ui', () => {
     if (active.options.length) active.options[0].text = uiText('仅本机');

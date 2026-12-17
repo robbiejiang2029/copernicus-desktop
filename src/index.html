@@ -616,12 +616,13 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
           <label>配置名称<input id="cloud-name" required maxlength="50" placeholder="My AI"></label>
           <label>接口协议<select id="cloud-protocol"><option value="openai">OpenAI · Chat Completions</option><option value="anthropic">Anthropic · Messages</option></select></label>
           <label>服务地址<input type="url" required id="cloud-url" placeholder="https://api.example.com/v1"></label>
-          <label>模型 ID<input required id="cloud-model" placeholder="model-id"></label>
+          <label>模型 ID<input required id="cloud-model" list="cloud-model-options" placeholder="model-id"><datalist id="cloud-model-options"></datalist></label>
           <label>API Key<input type="password" id="cloud-key" autocomplete="new-password" placeholder="留空沿用此地址的密钥"></label>
-          <p>测试会发送一条固定短句，可能产生费用。</p>
+          <p>中转站：粘贴服务地址与密钥可自动拆分；填好地址和 Key 后可拉取模型列表直接选择。测试连接会发送一条固定短句，可能产生费用。</p>
           <div class="row">
             <button class="btn btn-primary" type="submit">保存配置</button>
             <button class="btn" id="cloud-test" type="button">测试连接</button>
+            <button class="btn" id="cloud-fetch" type="button">获取模型列表</button>
             <button class="btn" id="cloud-delete" type="button" hidden>删除配置</button>
           </div>
           <output id="cloud-result" aria-live="polite"></output>
