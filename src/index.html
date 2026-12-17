@@ -3121,7 +3121,7 @@ async function loadNightlySuggestions() {
   try {
     const items = await invoke('cmd_list_nightly_suggestions');
     list.replaceChildren();
-    empty.textContent = items.length ? '' : uiText('暂无夜间发现。夜间整理会在安静时段检查重复对象。');
+    empty.textContent = items.length ? '' : uiText('暂无夜间发现。夜间整理会在安静时段检查重复对象与失效证据。');
     for (const s of items) {
       const card = document.createElement('div');
       card.style.cssText = 'border:1px solid var(--line,#ddd);border-radius:8px;padding:8px;margin-bottom:6px;font-size:12px';
@@ -3129,7 +3129,10 @@ async function loadNightlySuggestions() {
       text.textContent = s.detail;
       const actions = document.createElement('div');
       actions.style.cssText = 'display:flex;gap:8px;margin-top:6px';
-      for (const [label, apply, primary] of [[uiText('应用建议'), true, true], [uiText('忽略'), false, false]]) {
+      for (const [label, apply, primary] of [
+        [uiText(s.kind === 'stale_file' ? '清理失效证据' : '应用建议'), true, true],
+        [uiText('忽略'), false, false],
+      ]) {
         const btn = document.createElement('button');
         btn.className = primary ? 'btn' : 'btn btn-ghost';
         btn.textContent = label;

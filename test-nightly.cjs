@@ -15,7 +15,7 @@ const cargo = fs.readFileSync('src-tauri/Cargo.toml', 'utf8');
 
 // ① 模块与命令注册
 ok(lib.includes('pub mod nightly;'), 'lib.rs 注册 nightly 模块');
-for (const cmd of ['cmd_get_nightly_status', 'cmd_set_nightly_config', 'cmd_run_nightly_now', 'cmd_list_nightly_suggestions', 'cmd_resolve_nightly_suggestion']) {
+for (const cmd of ['cmd_get_nightly_status', 'cmd_set_nightly_config', 'cmd_run_nightly_now', 'cmd_list_nightly_suggestions', 'cmd_resolve_nightly_suggestion', 'cmd_undo_nightly_stale_evidence']) {
   ok(lib.includes(`nightly::${cmd},`), `lib.rs 注册 ${cmd}`);
 }
 ok(lib.includes('nightly::spawn_nightly_monitor'), '启动时挂夜间监控');
@@ -36,12 +36,25 @@ ok(nightly.includes('merge_ontology_node'), '应用走既有合并（可撤销�
 ok(nightly.includes('暂不支持自动应用的建议类型'), '未支持类型如实拒绝');
 ok(nightly.includes('nightly_maintenance_done') && nightly.includes('nightly_suggestion_resolved'), '全部动作写审计');
 
+// ③-b 失效证据检测（文件移动/删除后的本体清理，建议制+可撤销）
+ok(nightly.includes('fn detect_stale_evidence'), '失效证据纯函数在位');
+ok(nightly.includes('fn scan_stale_evidence'), '失效证据扫描接入夜间维护');
+ok(nightly.includes("kind='stale_file'"), '失效证据建议独立类型');
+ok(nightly.includes('evidence_path'), '建议记录失效文件路径（应用时定位证据边）');
+ok(nightly.includes('fn apply_stale_evidence') && nightly.includes('ontology_evidence_removals'), '应用=删除失效证据边+快照留存');
+ok(nightly.includes('fn undo_stale_evidence_removal') && nightly.includes('ontology_stale_evidence_undo'), '清理可撤销（快照恢复+审计）');
+ok(nightly.includes('对象本身保留'), '对象保留、只清理证据（最小副作用）');
+ok(nightly.includes('stale_evidence_found'), '报告含失效证据计数');
+ok(nightly.includes('fn stale_evidence_detection'), '失效证据纯函数单测在位');
+ok(html.includes('清理失效证据'), '前端按建议类型区分按钮文案');
+
 // ④ 复用既有自动设施
 ok(nightly.includes('spawn_scheduled_rescan'), '夜间触发既有静默重扫');
 ok(nightly.includes('spawn_semantic_autobuild'), '夜间触发语义索引');
 
 // ⑤ 纯函数单测
 ok(nightly.includes('fn window_with_wrap') && nightly.includes('fn label_normalization') && nightly.includes('fn duplicate_detection'), '三个纯函数单测在位');
+ok(langs.includes('"清理失效证据"'), 'i18n 有清理失效证据键');
 
 // ⑥ 空闲判定依赖
 ok(cargo.includes('windows-sys'), 'Cargo.toml 注入 windows-sys（GetLastInputInfo）');
@@ -59,7 +72,7 @@ ok(today.includes('夜间发现'), '今天页夜间发现入口');
 ok(today.includes('nightly-suggestions-fold'), '入口跳到资料页建议折叠区');
 
 // ⑧ i18n ×7
-const keys = ['夜间整理', '上次整理', '尚未运行', '夜间发现', '条本体整理建议', '应用建议', '忽略', '条重复对象建议'];
+const keys = ['夜间整理', '上次整理', '尚未运行', '夜间发现', '条本体整理建议', '应用建议', '忽略', '条重复对象建议', '清理失效证据', '暂无夜间发现。夜间整理会在安静时段检查重复对象与失效证据。'];
 for (const k of keys) {
   const line = langs.split('\n').find(l => l.includes(`"${k}": [`));
   ok(!!line, `i18n 键存在：${k}`);

@@ -46,6 +46,7 @@ pub struct NightlyReport {
     pub rescan_triggered: bool,
     pub semantic_triggered: bool,
     pub duplicates_found: usize,
+    pub stale_evidence_found: usize,
     pub notes: Vec<String>,
 }
 
@@ -67,6 +68,33 @@ pub fn in_window(hour: u32, start: u32, end: u32) -> bool {
 pub fn normalize_label(s: &str) -> String {
     let lowered = s.replace('\u{3000}', " ").trim().to_lowercase();
     lowered.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// 纯函数：失效证据检测。输入 (edge_id, 目标对象 id, 证据文件路径) 与
+/// 存在性检查函数，返回文件已不存在的 (target, path, [edge_ids]) 分组。
+/// 同一文件的多条证据边合并为一组，应用时一次清理。
+pub fn detect_stale_evidence(
+    edges: &[(String, String, String)], // (edge_id, target_node_id, file_path)
+    exists: &dyn Fn(&str) -> bool,
+) -> Vec<(String, String, Vec<String>)> {
+    let mut stale: std::collections::BTreeMap<(String, String), Vec<String>> =
+        std::collections::BTreeMap::new();
+    for (edge_id, target, path) in edges {
+        if path.is_empty() || exists(path) {
+            continue;
+        }
+        stale
+            .entry((target.clone(), path.clone()))
+            .or_default()
+            .push(edge_id.clone());
+    }
+    stale
+        .into_iter()
+        .map(|((target, path), mut edge_ids)| {
+            edge_ids.sort();
+            (target, path, edge_ids)
+        })
+        .collect()
 }
 
 // ── 空闲判定 ─────────────────────────────────────────────────────
@@ -172,8 +200,20 @@ fn ensure_tables(db: &rusqlite::Connection) {
             resolved INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS nightly_suggestions_open
-            ON nightly_suggestions(space, resolved);",
+            ON nightly_suggestions(space, resolved);
+        CREATE TABLE IF NOT EXISTS ontology_evidence_removals (
+            id TEXT PRIMARY KEY,
+            target_id TEXT NOT NULL,
+            path TEXT NOT NULL,
+            snapshot TEXT NOT NULL,
+            removed_at TEXT NOT NULL,
+            undone_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS evidence_removals_target
+            ON ontology_evidence_removals(target_id, undone_at);",
     );
+    // 旧库迁移：建议表补 evidence_path 列（失效文件路径，应用建议时定位证据边）。
+    let _ = db.execute("ALTER TABLE nightly_suggestions ADD COLUMN evidence_path TEXT", []);
 }
 
 fn scan_duplicates(db: &rusqlite::Connection, space: &str) -> Result<usize, String> {
@@ -251,6 +291,212 @@ fn kind_label(kind: &str) -> &'static str {
     }
 }
 
+/// 失效证据检测：本空间所有 mentions 证据边（文档/表格 → 对象），
+/// 检查证据文件是否仍存在（移动/删除都会命中）。建议制入库，不直接改数据。
+fn scan_stale_evidence(db: &rusqlite::Connection, space: &str) -> Result<usize, String> {
+    let mut stmt = db
+        .prepare(
+            "SELECT edge.id, edge.target, json_extract(source.props,'$.path')
+             FROM ontology_edges edge
+             JOIN ontology_nodes source ON source.id=edge.source AND source.kind IN ('document','spreadsheet')
+             JOIN ontology_nodes target ON target.id=edge.target
+             WHERE edge.relation='mentions' AND target.space=?1 AND source.space=?1",
+        )
+        .map_err(|e| e.to_string())?;
+    let edges: Vec<(String, String, String)> = stmt
+        .query_map([space], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .collect();
+    let groups = detect_stale_evidence(&edges, &|p: &str| std::fs::metadata(p).is_ok());
+    let mut inserted = 0usize;
+    for (target_id, path, _edge_ids) in groups.iter().take(MAX_SUGGESTIONS_PER_RUN) {
+        let label: String = db
+            .query_row(
+                "SELECT label FROM ontology_nodes WHERE id=?1",
+                [target_id],
+                |r| r.get(0),
+            )
+            .unwrap_or_default();
+        // 同一对象同一失效文件只建一条未解决建议，避免每夜重复刷屏。
+        let dup: bool = db
+            .query_row(
+                "SELECT COUNT(*) FROM nightly_suggestions
+                 WHERE node_id=?1 AND kind='stale_file' AND resolved=0 AND evidence_path=?2",
+                rusqlite::params![target_id, path],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap_or(0)
+            > 0;
+        if dup {
+            continue;
+        }
+        let id = format!("ns-{}-{}", chrono::Utc::now().timestamp_millis(), target_id);
+        let _ = db.execute(
+            "INSERT INTO nightly_suggestions(id,kind,node_id,label,target_label,detail,space,created_at,resolved,evidence_path)
+             VALUES(?1,'stale_file',?2,?3,NULL,?4,?5,?6,0,?7)",
+            rusqlite::params![
+                id,
+                target_id,
+                label,
+                format!(
+                    "对象「{label}」的证据文件已不存在（被移动或删除）：{path}。清理该证据后对象本身保留，可撤销。"
+                ),
+                space,
+                chrono::Utc::now().to_rfc3339(),
+                path,
+            ],
+        );
+        inserted += 1;
+    }
+    Ok(inserted)
+}
+
+/// 应用失效证据建议：删除该对象上指向失效文件的证据边（快照留存，可撤销）。
+/// 对象本身与其余证据保留（哲学⑥：最小副作用；对象是否删除走既有误识别排除）。
+pub(crate) fn apply_stale_evidence(
+    db: &mut rusqlite::Connection,
+    node_id: &str,
+    path: &str,
+    space: &str,
+) -> Result<String, String> {
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    let (label, node_space): (String, String) = tx
+        .query_row(
+            "SELECT label,space FROM ontology_nodes WHERE id=?1",
+            [node_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|_| "对象不存在".to_string())?;
+    if node_space != space {
+        return Err("对象不属于当前本体空间".into());
+    }
+    let mut stmt = tx
+        .prepare(
+            "SELECT edge.id, edge.source, edge.relation, edge.target, edge.ts, edge.confirmed
+             FROM ontology_edges edge
+             JOIN ontology_nodes source ON source.id=edge.source AND source.kind IN ('document','spreadsheet')
+             WHERE edge.target=?1 AND edge.relation='mentions' AND json_extract(source.props,'$.path')=?2",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<(String, String, String, String, String, i64)> = stmt
+        .query_map(rusqlite::params![node_id, path], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .collect();
+    drop(stmt);
+    if rows.is_empty() {
+        return Err("没有指向该文件的证据边（可能已被清理）".into());
+    }
+    let snapshot = serde_json::json!(rows
+        .iter()
+        .map(|(id, source, relation, target, ts, confirmed)| serde_json::json!({
+            "id": id, "source": source, "relation": relation,
+            "target": target, "ts": ts, "confirmed": confirmed,
+        }))
+        .collect::<Vec<_>>())
+    .to_string();
+    let removal_id = format!("er-{}", chrono::Utc::now().timestamp_millis());
+    tx.execute(
+        "INSERT INTO ontology_evidence_removals(id,target_id,path,snapshot,removed_at)
+         VALUES(?1,?2,?3,?4,?5)",
+        rusqlite::params![removal_id, node_id, path, snapshot, chrono::Utc::now().to_rfc3339()],
+    )
+    .map_err(|e| e.to_string())?;
+    for (edge_id, ..) in &rows {
+        tx.execute("DELETE FROM ontology_edges WHERE id=?1", [edge_id])
+            .map_err(|e| e.to_string())?;
+    }
+    tx.execute(
+        "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'ontology_stale_evidence_removed',?2,'L1',?3)",
+        rusqlite::params![
+            uuid::Uuid::new_v4().to_string(),
+            format!("node={node_id}; path={path}; edges={}", rows.len()),
+            chrono::Utc::now().to_rfc3339(),
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(format!(
+        "已清理对象「{label}」的 {} 条失效证据（对象保留，可撤销）",
+        rows.len()
+    ))
+}
+
+/// 撤销最近一次失效证据清理：按快照恢复边（两端节点仍在才恢复）。
+pub(crate) fn undo_stale_evidence_removal(
+    db: &mut rusqlite::Connection,
+    target_id: &str,
+    space: &str,
+) -> Result<String, String> {
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    let (removal_id, snapshot): (String, String) = tx
+        .query_row(
+            "SELECT r.id,r.snapshot FROM ontology_evidence_removals r
+             JOIN ontology_nodes n ON n.id=r.target_id AND n.space=?2
+             WHERE r.target_id=?1 AND r.undone_at IS NULL
+             ORDER BY r.removed_at DESC LIMIT 1",
+            rusqlite::params![target_id, space],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|_| "没有可撤销的证据清理".to_string())?;
+    let edges: Vec<serde_json::Value> =
+        serde_json::from_str(&snapshot).map_err(|e| e.to_string())?;
+    let mut restored = 0usize;
+    for edge in &edges {
+        let (Some(eid), Some(source), Some(relation), Some(target), Some(ts)) = (
+            edge.get("id").and_then(|v| v.as_str()),
+            edge.get("source").and_then(|v| v.as_str()),
+            edge.get("relation").and_then(|v| v.as_str()),
+            edge.get("target").and_then(|v| v.as_str()),
+            edge.get("ts").and_then(|v| v.as_str()),
+        ) else {
+            continue;
+        };
+        let confirmed = edge.get("confirmed").and_then(|v| v.as_i64()).unwrap_or(0);
+        let endpoints: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM ontology_nodes WHERE id IN (?1,?2)",
+                rusqlite::params![source, target],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if endpoints == 2 {
+            tx.execute(
+                "INSERT OR IGNORE INTO ontology_edges(id,source,relation,target,ts,confirmed) VALUES(?1,?2,?3,?4,?5,?6)",
+                rusqlite::params![eid, source, relation, target, ts, confirmed],
+            )
+            .map_err(|e| e.to_string())?;
+            restored += 1;
+        }
+    }
+    tx.execute(
+        "UPDATE ontology_evidence_removals SET undone_at=?1 WHERE id=?2",
+        rusqlite::params![chrono::Utc::now().to_rfc3339(), removal_id],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'ontology_stale_evidence_undo',?2,'L1',?3)",
+        rusqlite::params![
+            uuid::Uuid::new_v4().to_string(),
+            format!("node={target_id}; removal={removal_id}; restored={restored}"),
+            chrono::Utc::now().to_rfc3339(),
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(format!("已恢复 {restored} 条证据边"))
+}
+
 // ── 维护执行 ─────────────────────────────────────────────────────
 
 async fn run_maintenance(app: &AppHandle, triggered_by: &str) -> Result<NightlyReport, String> {
@@ -262,6 +508,9 @@ async fn run_maintenance(app: &AppHandle, triggered_by: &str) -> Result<NightlyR
     // 2) 本体优化：重复对象检测（建议制）
     let duplicates = with_db(app, |db| scan_duplicates(db, &space))?;
 
+    // 3) 失效证据检测：证据文件移动/删除后的证据链清理（建议制，可撤销）
+    let stale_evidence = with_db(app, |db| scan_stale_evidence(db, &space))?;
+
     let report = NightlyReport {
         date: today_local(),
         ran_at: chrono::Local::now().to_rfc3339(),
@@ -269,6 +518,7 @@ async fn run_maintenance(app: &AppHandle, triggered_by: &str) -> Result<NightlyR
         rescan_triggered: true,
         semantic_triggered: true,
         duplicates_found: duplicates,
+        stale_evidence_found: stale_evidence,
         notes: vec![format!("空间：{space}")],
     };
     let report_json = serde_json::to_string(&report).map_err(|e| e.to_string())?;
@@ -279,7 +529,7 @@ async fn run_maintenance(app: &AppHandle, triggered_by: &str) -> Result<NightlyR
             db,
             "nightly_maintenance_done",
             &format!(
-                "trigger={triggered_by}; duplicates_suggested={duplicates}; rescan=1; semantic=1"
+                "trigger={triggered_by}; duplicates_suggested={duplicates}; stale_evidence={stale_evidence}; rescan=1; semantic=1"
             ),
             &crate::daemon::RiskLevel::L1,
         );
@@ -472,11 +722,11 @@ pub async fn cmd_resolve_nightly_suggestion(
     id: String,
     apply: bool,
 ) -> Result<String, String> {
-    let (kind, node_id, target_label, space) = with_db(&app, |db| {
+    let (kind, node_id, target_label, evidence_path, space) = with_db(&app, |db| {
         db.query_row(
-            "SELECT kind,node_id,COALESCE(target_label,''),space FROM nightly_suggestions WHERE id=?1 AND resolved=0",
+            "SELECT kind,node_id,COALESCE(target_label,''),COALESCE(evidence_path,''),space FROM nightly_suggestions WHERE id=?1 AND resolved=0",
             [&id],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)),
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)),
         )
         .map_err(|_| "建议不存在或已处理".to_string())
     })?;
@@ -485,6 +735,9 @@ pub async fn cmd_resolve_nightly_suggestion(
             "merge" => with_db_mut(&app, |db| {
                 crate::brain::merge_ontology_node(db, &node_id, &target_label, &space)
                     .map(|_| format!("已合并到「{target_label}」（可撤销）"))
+            }),
+            "stale_file" => with_db_mut(&app, |db| {
+                apply_stale_evidence(db, &node_id, &evidence_path, &space)
             }),
             other => Err(format!("暂不支持自动应用的建议类型：{other}")),
         }
@@ -506,6 +759,28 @@ pub async fn cmd_resolve_nightly_suggestion(
         Ok(())
     })?;
     result
+}
+
+/// 撤销某对象最近一次失效证据清理（恢复被删除的证据边，审计留痕）。
+#[tauri::command]
+pub async fn cmd_undo_nightly_stale_evidence(
+    app: AppHandle,
+    nodeId: String,
+) -> Result<String, String> {
+    let space = with_db(&app, |db| Ok(crate::brain::selected_ontology_space(db)))?;
+    let result = with_db_mut(&app, |db| {
+        undo_stale_evidence_removal(db, &nodeId, &space)
+    })?;
+    with_db(&app, |db| {
+        crate::daemon::write_audit(
+            db,
+            "nightly_stale_evidence_undo_requested",
+            &format!("node={nodeId}; result={result:?}"),
+            &crate::daemon::RiskLevel::L1,
+        );
+        Ok(())
+    })?;
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -544,5 +819,30 @@ mod tests {
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].2.len(), 3); // a1/a2/a3 一组
         assert_eq!(groups[0].0, "person");
+    }
+
+    #[test]
+    fn stale_evidence_detection() {
+        let edges = vec![
+            ("e1".into(), "t1".into(), "C:/a.docx".into()),
+            ("e2".into(), "t2".into(), "C:/b.docx".into()),
+            ("e3".into(), "t1".into(), "C:/a.docx".into()),
+            ("e4".into(), "t3".into(), "C:/c.md".into()),
+        ];
+        // C:/a.docx 与 C:/b.docx 不存在 → 两组；e4 的文件存在 → 不命中
+        let groups = detect_stale_evidence(&edges, &|p| p != "C:/a.docx" && p != "C:/b.docx");
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].0, "t1");
+        assert_eq!(groups[0].1, "C:/a.docx");
+        assert_eq!(groups[0].2, vec!["e1".to_string(), "e3".to_string()]);
+        assert_eq!(groups[1].0, "t2");
+        assert_eq!(groups[1].2, vec!["e2".to_string()]);
+        // 全部存在 → 空结果
+        let groups = detect_stale_evidence(&edges, &|_| true);
+        assert!(groups.is_empty());
+        // 空路径不参与检测
+        let edges = vec![("e1".into(), "t1".into(), String::new())];
+        let groups = detect_stale_evidence(&edges, &|_| false);
+        assert!(groups.is_empty());
     }
 }

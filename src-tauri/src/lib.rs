@@ -224,6 +224,7 @@ pub fn run() {
             nightly::cmd_run_nightly_now,
             nightly::cmd_list_nightly_suggestions,
             nightly::cmd_resolve_nightly_suggestion,
+            nightly::cmd_undo_nightly_stale_evidence,
             brain::cmd_list_ontology,
             brain::cmd_save_project_progress,
             brain::cmd_project_progress,
