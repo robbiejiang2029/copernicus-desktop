@@ -5644,6 +5644,7 @@ pub async fn cmd_resolve_approval(
             &payload.adapter_id,
             payload.args,
             payload.goal.as_deref(),
+            true,
         )
         .await?;
         app.emit(
@@ -6607,7 +6608,7 @@ pub async fn cmd_execute_cli_adapter(
     id: String,
     args: Vec<String>,
 ) -> Result<CliExecutionReport, String> {
-    run_cli_adapter(&app, &id, args, None).await
+    run_cli_adapter(&app, &id, args, None, false).await
 }
 
 /// Pachat 式一句话派活：用户给出目标，执行入口自动登记带 goal 的任务，
@@ -6621,7 +6622,7 @@ pub async fn cmd_run_agent_task(
     args: Vec<String>,
 ) -> Result<CliExecutionReport, String> {
     let goal = validate_task_goal(&goal)?;
-    run_cli_adapter(&app, &id, args, Some(&goal)).await
+    run_cli_adapter(&app, &id, args, Some(&goal), false).await
 }
 
 /// 命令行与自动化的授权位闸门：只有用户在基础能力中明确授权后才允许执行。
@@ -7228,11 +7229,133 @@ pub async fn cmd_open_agent_client(path: String) -> Result<(), String> {
     Ok(())
 }
 
+/// CLI 执行决策结果：L2/L3 且未经用户批准 → 需要建审批；否则放行执行。
+#[derive(Debug)]
+enum CliExecutionDecision {
+    NeedsApproval {
+        action: String,
+        detail: String,
+        risk: RiskLevel,
+        payload: String,
+    },
+    Approved {
+        action: String,
+        risk: RiskLevel,
+    },
+}
+
+/// CLI 执行决策（纯逻辑 + db，可脱离 AppHandle 做集成测试）。
+/// 白名单、路径有效性、档位、预算、目录约束等全部闸门无论是否审批重放都照常执行；
+/// L2/L3 且非审批重放 → NeedsApproval；审批重放（via_approval=true）→ 直接放行。
+/// 此前重放会重新命中 needs_pre_approval 再建审批，形成"批准→又建审批"死循环，
+/// CLI 进程永远执行不到、任务行永不创建（Issue #4-1）。
+#[allow(clippy::too_many_arguments)]
+fn prepare_cli_execution(
+    db: &Connection,
+    id: &str,
+    name: &str,
+    executable: &str,
+    workspace: &str,
+    args: &[String],
+    allowed: &[String],
+    tier: &str,
+    work_dir: Option<&str>,
+    disabled: bool,
+    enabled: bool,
+    budget_used: i64,
+    budget_calls: Option<i64>,
+    goal: Option<&str>,
+    via_approval: bool,
+) -> Result<CliExecutionDecision, String> {
+    validate_cli_args(args, allowed)?;
+    let executable = canonical_existing_path(executable)?;
+    let workspace = canonical_existing_path(workspace)?;
+    if !executable.is_file() || !workspace.is_dir() {
+        return Err("适配器程序或工作区已失效，请重新登记".into());
+    }
+    // 三档权限闸门（哲学⑥：档位/撤权/预算在执行入口统一拦截，不依赖模型自觉）。
+    ensure_agent_execution_allowed(tier, disabled, enabled)?;
+    ensure_budget_available(budget_used, budget_calls)?;
+    ensure_targets_within_workspace(tier, work_dir, args)?;
+    let mut action = format!("执行本机 CLI：{name}");
+    let detail = format!(
+        "程序={} 参数={:?} 工作区={}",
+        executable.display(),
+        args,
+        workspace.display()
+    );
+    let mut risk = cli_execution_risk(&action, &detail);
+    if tier == "full_access" {
+        // 完全访问档位：不限制路径，但每次执行强制升到 L3（强化确认）并写专门审计。
+        risk = agent_execution_risk(tier, risk);
+        action = format!("完全访问执行本机 CLI：{name}");
+        write_audit(
+            db,
+            "agent_full_access",
+            &format!("adapter_id={id}; {detail}"),
+            &risk,
+        );
+    }
+    if risk.needs_pre_approval() && !via_approval {
+        let payload = serde_json::to_string(&CliExecutionPayload {
+            adapter_id: id.to_string(),
+            args: args.to_vec(),
+            goal: goal.map(str::to_string),
+        })
+        .map_err(|e| e.to_string())?;
+        return Ok(CliExecutionDecision::NeedsApproval {
+            action,
+            detail,
+            risk,
+            payload,
+        });
+    }
+    Ok(CliExecutionDecision::Approved { action, risk })
+}
+
+/// 把待审批的 CLI 执行写入 approvals（payload 含 adapter_id/args/goal，批准后随重放带回）并写审计。
+fn store_pending_cli_approval(
+    db: &Connection,
+    action: &str,
+    detail: &str,
+    risk: &RiskLevel,
+    payload: &str,
+) -> Result<String, String> {
+    let approval_id = Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let (space, assistant_mode) = current_action_context(db);
+    record_action_approval(
+        db,
+        &approval_id,
+        &space,
+        &assistant_mode,
+        "agent_hub",
+        action,
+        detail,
+        risk.as_str(),
+        Some(payload),
+        &now,
+    )
+    .map_err(|e| e.to_string())?;
+    write_audit(
+        db,
+        "cli_execution_approval_requested",
+        &format!("approval_id={approval_id}; {detail}"),
+        risk,
+    );
+    Ok(approval_id)
+}
+
+/// `via_approval` 是唯一的审批放行通道：只有 cmd_resolve_approval 在用户批准后重放时
+/// 传 true，跳过"再建审批"分支；普通执行入口一律传 false，风险闸门照常生效。
+/// 此前重放会重新计算风险并再次命中 needs_pre_approval，形成"批准→又建审批"的死循环，
+/// CLI 进程永远执行不到，任务行永不创建。
 async fn run_cli_adapter(
     app: &AppHandle,
     id: &str,
     args: Vec<String>,
     goal: Option<&str>,
+    via_approval: bool,
 ) -> Result<CliExecutionReport, String> {
     use tokio::process::Command;
     use tokio::time::{timeout, Duration};
@@ -7292,71 +7415,45 @@ async fn run_cli_adapter(
         return Err("CLI 适配器已停用".into());
     }
     let allowed: Vec<String> = serde_json::from_str(&allowed_json).map_err(|e| e.to_string())?;
-    validate_cli_args(&args, &allowed)?;
-    let executable = canonical_existing_path(&executable)?;
-    let workspace = canonical_existing_path(&workspace)?;
-    if !executable.is_file() || !workspace.is_dir() {
-        return Err("适配器程序或工作区已失效，请重新登记".into());
-    }
-    // 三档权限闸门（哲学⑥：档位/撤权/预算在执行入口统一拦截，不依赖模型自觉）。
-    ensure_agent_execution_allowed(&tier, disabled, enabled)?;
-    ensure_budget_available(budget_used, budget_calls)?;
-    ensure_targets_within_workspace(&tier, work_dir.as_deref(), &args)?;
-    let mut action = format!("执行本机 CLI：{name}");
-    let detail = format!(
-        "程序={} 参数={:?} 工作区={}",
-        executable.display(),
-        args,
-        workspace.display()
-    );
-    let mut risk = cli_execution_risk(&action, &detail);
-    if tier == "full_access" {
-        // 完全访问档位：不限制路径，但每次执行强制升到 L3（强化确认）并写专门审计。
-        risk = agent_execution_risk(&tier, risk);
-        action = format!("完全访问执行本机 CLI：{name}");
+    // 决策与审批登记（纯逻辑，可脱离 AppHandle 做集成测试）
+    let decision = {
         let daemon = app.state::<Daemon>();
         let db = daemon.db.lock().unwrap();
-        write_audit(
+        prepare_cli_execution(
             &db,
-            "agent_full_access",
-            &format!("adapter_id={id}; {detail}"),
-            &risk,
-        );
-    }
-    if risk.needs_pre_approval() {
-        let approval_id = Uuid::new_v4().to_string();
-        let now = chrono::Utc::now().to_rfc3339();
-        let payload = serde_json::to_string(&CliExecutionPayload {
-            adapter_id: id.to_string(),
-            args: args.clone(),
-            goal: goal.map(str::to_string),
-        })
-        .map_err(|e| e.to_string())?;
-        let daemon = app.state::<Daemon>();
-        let db = daemon.db.lock().unwrap();
-        let (space, assistant_mode) = current_action_context(&db);
-        record_action_approval(
-            &db,
-            &approval_id,
-            &space,
-            &assistant_mode,
-            "agent_hub",
-            &action,
-            &detail,
-            risk.as_str(),
-            Some(&payload),
-            &now,
-        )
-        .map_err(|e| e.to_string())?;
-        write_audit(
-            &db,
-            "cli_execution_approval_requested",
-            &format!("approval_id={approval_id}; {detail}"),
-            &risk,
-        );
-        app.emit("approval-needed", serde_json::json!({"id":approval_id,"risk":risk.as_str(),"action":action,"needs_double_confirm":risk.needs_double_confirm()})).ok();
-        return Err(format!("此操作需要审批，审批编号：{approval_id}"));
-    }
+            id,
+            &name,
+            &executable,
+            &workspace,
+            &args,
+            &allowed,
+            &tier,
+            work_dir.as_deref(),
+            disabled,
+            enabled,
+            budget_used,
+            budget_calls,
+            goal,
+            via_approval,
+        )?
+    };
+    let (action, risk) = match decision {
+        CliExecutionDecision::NeedsApproval {
+            action,
+            detail,
+            risk,
+            payload,
+        } => {
+            let approval_id = {
+                let daemon = app.state::<Daemon>();
+                let db = daemon.db.lock().unwrap();
+                store_pending_cli_approval(&db, &action, &detail, &risk, &payload)?
+            };
+            app.emit("approval-needed", serde_json::json!({"id":approval_id,"risk":risk.as_str(),"action":action,"needs_double_confirm":risk.needs_double_confirm()})).ok();
+            return Err(format!("此操作需要审批，审批编号：{approval_id}"));
+        }
+        CliExecutionDecision::Approved { action, risk } => (action, risk),
+    };
     // 任务生命周期：执行前登记 running 任务，结束时写回结果，预算按真实执行累加。
     let task_id = {
         let daemon = app.state::<Daemon>();
@@ -10352,5 +10449,180 @@ fn task_label_cn(s: &TaskStatus) -> &'static str {
         TaskStatus::Done => "完成",
         TaskStatus::Failed => "失败",
         TaskStatus::Cancelled => "已停止",
+    }
+}
+
+#[cfg(test)]
+mod cli_approval_deadlock_tests {
+    /// Issue #4-1 回归：一句话派活的审批重放必须直接执行，不得再建审批形成死循环。
+    use super::{
+        init_schema, prepare_cli_execution, store_pending_cli_approval, CliExecutionDecision,
+        CliExecutionPayload,
+    };
+    use rusqlite::Connection;
+    use std::fs;
+
+    fn fixture() -> (Connection, String, String) {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        let root = std::env::temp_dir().join(format!(
+            "cop-cli-approval-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let workspace = root.join("ws");
+        fs::create_dir_all(&workspace).unwrap();
+        let exe = root.join("tool.stub");
+        fs::write(&exe, b"stub").unwrap();
+        (
+            db,
+            exe.to_string_lossy().into_owned(),
+            workspace.to_string_lossy().into_owned(),
+        )
+    }
+
+    #[test]
+    fn approved_replay_executes_instead_of_re_requesting_approval() {
+        let (db, exe, ws) = fixture();
+        let allowed = vec!["--run".to_string()];
+        let args = vec!["--run".to_string()];
+        // 第一次派活：L2 基线风险 → 必须请求审批，goal 随 payload 带回
+        let decision = prepare_cli_execution(
+            &db,
+            "adapter-1",
+            "demo",
+            &exe,
+            &ws,
+            &args,
+            &allowed,
+            "workspace",
+            Some(&ws),
+            false,
+            true,
+            0,
+            None,
+            Some("整理演示文件夹"),
+            false,
+        )
+        .unwrap();
+        let CliExecutionDecision::NeedsApproval {
+            action,
+            detail,
+            risk,
+            payload,
+        } = decision
+        else {
+            panic!("L2 执行必须请求审批");
+        };
+        assert_eq!(risk.as_str(), "L2");
+        assert!(action.contains("demo"));
+        let approval_id =
+            store_pending_cli_approval(&db, &action, &detail, &risk, &payload).unwrap();
+        let (resolved, payload_in_db): (i64, String) = db
+            .query_row(
+                "SELECT resolved,payload FROM approvals WHERE id=?1",
+                [&approval_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(resolved, 0);
+        let parsed: CliExecutionPayload = serde_json::from_str(&payload_in_db).unwrap();
+        assert_eq!(parsed.adapter_id, "adapter-1");
+        assert_eq!(parsed.goal.as_deref(), Some("整理演示文件夹"));
+        assert_eq!(parsed.args, args);
+        // 审批通过后的重放：直接放行，不再新建审批（修复前这里会再建审批并报错）
+        let replay = prepare_cli_execution(
+            &db,
+            "adapter-1",
+            "demo",
+            &exe,
+            &ws,
+            &args,
+            &allowed,
+            "workspace",
+            Some(&ws),
+            false,
+            true,
+            0,
+            None,
+            Some("整理演示文件夹"),
+            true,
+        )
+        .unwrap();
+        assert!(matches!(replay, CliExecutionDecision::Approved { .. }));
+        let count: i64 = db
+            .query_row("SELECT COUNT(*) FROM approvals", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 1, "审批重放不得再建新审批");
+    }
+
+    #[test]
+    fn replay_still_enforces_all_gates() {
+        let (db, exe, ws) = fixture();
+        let allowed = vec!["--run".to_string()];
+        // 白名单闸门在重放路径同样生效
+        let bad = vec!["--evil".to_string()];
+        assert!(prepare_cli_execution(
+            &db,
+            "a",
+            "demo",
+            &exe,
+            &ws,
+            &bad,
+            &allowed,
+            "workspace",
+            Some(&ws),
+            false,
+            true,
+            0,
+            None,
+            None,
+            true
+        )
+        .is_err());
+        // 预算闸门在重放路径同样生效
+        let budget_error = prepare_cli_execution(
+            &db,
+            "a",
+            "demo",
+            &exe,
+            &ws,
+            &["--run".to_string()],
+            &allowed,
+            "workspace",
+            Some(&ws),
+            false,
+            true,
+            3,
+            Some(3),
+            None,
+            true,
+        )
+        .unwrap_err();
+        assert!(budget_error.contains("预算已用尽"));
+        // 撤权闸门在重放路径同样生效
+        let revoke_error = prepare_cli_execution(
+            &db,
+            "a",
+            "demo",
+            &exe,
+            &ws,
+            &["--run".to_string()],
+            &allowed,
+            "workspace",
+            Some(&ws),
+            true,
+            true,
+            0,
+            None,
+            None,
+            true,
+        )
+        .unwrap_err();
+        assert!(revoke_error.contains("撤权"));
     }
 }
