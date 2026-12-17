@@ -60,15 +60,112 @@ pub async fn cmd_install_ollama_cli(
     app: AppHandle,
     url_override: Option<String>,
 ) -> Result<OllamaCliInstallResult, String> {
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (&app, &url_override);
-        return Err("当前系统暂不支持命令行自动安装，请使用官方下载页安装 Ollama".to_string());
-    }
     #[cfg(target_os = "windows")]
     {
         install_windows(&app, url_override).await
     }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = &url_override;
+        install_macos(&app).await
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let _ = (&app, &url_override);
+        Err("当前系统暂不支持命令行自动安装，请使用官方下载页安装 Ollama".to_string())
+    }
+}
+
+/// macOS：有 Homebrew 就 `brew install ollama`（命令行版，免 GUI 客户端）；
+/// 没有 Homebrew 时如实告知两条真实路径，不假成功。
+#[cfg(target_os = "macos")]
+async fn install_macos(app: &AppHandle) -> Result<OllamaCliInstallResult, String> {
+    use tokio::process::Command;
+
+    let brew_check = Command::new("/bin/sh")
+        .args(["-lc", "command -v brew"])
+        .output()
+        .await
+        .map_err(|e| e.to_string())?;
+    let brew_path = String::from_utf8_lossy(&brew_check.stdout)
+        .trim()
+        .to_string();
+    if brew_check.status.success() && !brew_path.is_empty() {
+        emit_progress(app, "brew", 0, 0);
+        let install = Command::new(&brew_path)
+            .args(["install", "ollama"])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .await
+            .map_err(|e| format!("Homebrew 安装中断：{e}"))?;
+        if !install.status.success() {
+            let stderr = String::from_utf8_lossy(&install.stderr);
+            let tail: Vec<&str> = stderr.lines().rev().take(5).collect();
+            let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+            return Err(format!("brew install ollama 失败：{tail}"));
+        }
+    } else if !crate::router::ollama_candidates_any() {
+        return Err("本机未找到 Homebrew 也未安装 Ollama：请先安装 Homebrew（brew.sh），或从官方下载页安装 Ollama".to_string());
+    } else {
+        // 已有 Ollama（brew 之外的路径装过）就不重复安装，直接走校验拉起。
+    }
+
+    // 校验：任一候选路径可执行 --version。
+    let exe_path = std::path::PathBuf::from(
+        std::env::var_os("COPERNICUS_OLLAMA_PATH")
+            .unwrap_or_else(|| "/opt/homebrew/bin/ollama".into()),
+    );
+    let exe_path = if exe_path.is_file() {
+        exe_path
+    } else {
+        let usr_local = std::path::PathBuf::from("/usr/local/bin/ollama");
+        if usr_local.is_file() {
+            usr_local
+        } else {
+            exe_path
+        }
+    };
+    let version_output = Command::new(&exe_path)
+        .arg("--version")
+        .output()
+        .await
+        .map_err(|e| format!("ollama 无法运行：{e}"))?;
+    if !version_output.status.success() {
+        return Err("ollama --version 执行失败".to_string());
+    }
+    let version = String::from_utf8_lossy(&version_output.stdout)
+        .trim()
+        .to_string();
+
+    emit_progress(app, "starting", 0, 0);
+    crate::router::start_installed_ollama()?;
+    let client = reqwest::Client::builder()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut reachable = false;
+    for _ in 0..20 {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        if client
+            .get("http://127.0.0.1:11434/api/tags")
+            .timeout(std::time::Duration::from_secs(2))
+            .send()
+            .await
+            .is_ok()
+        {
+            reachable = true;
+            break;
+        }
+    }
+    emit_progress(app, "done", 0, 0);
+    Ok(OllamaCliInstallResult {
+        status: if reachable {
+            "installed".to_string()
+        } else {
+            "installed_not_running".to_string()
+        },
+        exe_path: exe_path.to_string_lossy().to_string(),
+        version,
+    })
 }
 
 #[cfg(target_os = "windows")]

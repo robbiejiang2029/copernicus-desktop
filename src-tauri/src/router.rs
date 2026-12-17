@@ -141,6 +141,11 @@ fn ollama_candidates() -> Vec<std::path::PathBuf> {
     candidates
 }
 
+/// 本机是否已有任一可用的 Ollama 可执行（macOS 安装路径判断用）。
+pub(crate) fn ollama_candidates_any() -> bool {
+    resolve_ollama_candidate(ollama_candidates()).is_some()
+}
+
 pub(crate) fn start_installed_ollama() -> Result<(), String> {
     let executable = resolve_ollama_candidate(ollama_candidates()).ok_or_else(|| {
         "本机未找到 Ollama，请安装、启动 Ollama，或设置 COPERNICUS_OLLAMA_PATH".to_string()

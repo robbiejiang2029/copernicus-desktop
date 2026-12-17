@@ -2995,6 +2995,8 @@ listen('ollama-install-progress', e => {
     el.textContent = `${uiText('正在下载命令行版 Ollama…')} ${(p.downloaded/1048576).toFixed(0)}MB${total}`;
   } else if (p.stage === 'extract') {
     el.textContent = uiText('正在解压安装…');
+  } else if (p.stage === 'brew') {
+    el.textContent = uiText('正在通过 Homebrew 安装 Ollama（可能需要几分钟）…');
   } else if (p.stage === 'starting') {
     el.textContent = uiText('安装完成，正在拉起本机 AI 服务…');
   }
@@ -3002,7 +3004,10 @@ listen('ollama-install-progress', e => {
 async function installOllamaCli() {
   const button = document.getElementById('btn-ollama-cli-install');
   const status = document.getElementById('ollama-install-status');
-  const message = uiText('将下载并安装命令行版 Ollama（免客户端）：约 1.7GB，来自官方 GitHub Release，安装在本机应用数据目录，不写注册表、不影响其他软件。继续？');
+  const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  const message = isMac
+    ? uiText('将运行 brew install ollama 安装命令行版 Ollama（免客户端，需已安装 Homebrew）。安装后 Copernicus 自动接入。继续？')
+    : uiText('将下载并安装命令行版 Ollama（免客户端）：约 1.7GB，来自官方 GitHub Release，安装在本机应用数据目录，不写注册表、不影响其他软件。继续？');
   if (!confirm(message)) return;
   if (button) button.disabled = true;
   if (status) status.textContent = uiText('正在下载命令行版 Ollama…');
