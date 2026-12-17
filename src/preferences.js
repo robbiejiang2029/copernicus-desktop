@@ -20,9 +20,18 @@ function chooseTheme(theme) {
 }
 setAppearance();
 const staticLabels = [];
+function detectSystemLanguage() {
+  // 未配置时跟随系统语言，用户不用手动找设置（哲学⑧：能配置好的默认配置好）。
+  const raw = (navigator.languages && navigator.languages[0]) || navigator.language || '';
+  const tag = String(raw).toLowerCase();
+  if (!tag) return 'zh-CN';
+  if (tag.startsWith('zh')) return /tw|hk|mo|hant/.test(tag) ? 'zh-TW' : 'zh-CN';
+  const base = tag.split('-')[0];
+  return locales.includes(base) ? base : 'zh-CN';
+}
 function setLanguage() {
-  const lang = localStorage.getItem('copernicus.language');
-  rootElement.lang = locales.includes(lang) ? lang : 'zh-CN';
+  const stored = localStorage.getItem('copernicus.language');
+  rootElement.lang = locales.includes(stored) ? stored : detectSystemLanguage();
   for (const update of staticLabels) update();
   for (const select of document.querySelectorAll('#language,#settings-language')) select.value = rootElement.lang;
   window.dispatchEvent(new Event('languagechange-ui'));

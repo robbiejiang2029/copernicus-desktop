@@ -340,7 +340,6 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
     <div class="mode-pill">
       <button id="pill-today" onclick="switchView('today')">今天</button>
       <button id="pill-panel"      onclick="switchView('panel')">对话</button>
-      <button id="pill-fullscreen" onclick="switchView('fullscreen')">工作台</button>
       <button id="pill-library" onclick="switchView('library')">我的资料</button>
     </div>
     <div id="topbar-right">
@@ -419,6 +418,11 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         <hr style="margin:10px 0">
         <div class="section-title">待审批</div>
         <div id="approval-list-panel"></div>
+        <!-- 原全屏工作台的内容收进对话页，复杂度留在系统内部，只保留一个对话入口 -->
+        <details class="panel-fold"><summary>任务进度</summary><div id="panel-task-list"></div></details>
+        <details class="panel-fold"><summary>信息 &amp; 待办</summary><div id="panel-morning-report"></div></details>
+        <details class="panel-fold"><summary>我的资料概览</summary><div id="panel-ontology-stats"></div></details>
+        <details class="panel-fold"><summary>最近审计</summary><div id="panel-audit-log-list"></div></details>
       </div>
     </div>
   </div>
@@ -944,7 +948,7 @@ function switchView(v) {
   updatePills(v);
   showView(v);
   if (v === 'today') refreshToday();
-  if (v === 'fullscreen') loadAll();
+  if (v === 'fullscreen' || v === 'panel') loadAll();
 }
 function showView(v) {
   document.querySelectorAll('.view').forEach(el => el.classList.remove('active'));
@@ -952,7 +956,7 @@ function showView(v) {
   if (el) el.classList.add('active');
 }
 function updatePills(v) {
-  ['today','panel','fullscreen','library','settings'].forEach(k => {
+  ['today','panel','library','settings'].forEach(k => {
     document.getElementById('pill-' + k)?.classList.toggle('active', k === v);
   });
 }
@@ -1748,24 +1752,19 @@ async function loadApprovals() {
 }
 
 async function loadAuditLogs() {
-  const el = document.getElementById('audit-log-list');
-  if (!el) return;
   try {
     const entries = await invoke('cmd_get_audit_logs');
-    if (!entries.length) {
-      el.innerHTML = '<div class="empty-state">暂无审计记录</div>';
-      return;
-    }
-    el.innerHTML = entries.slice(0, 12).map(entry => `
+    const html = entries.length ? entries.slice(0, 12).map(entry => `
       <div class="info-row" style="display:block">
         <div class="row" style="justify-content:space-between">
           <span class="info-label">${esc(auditEventLabel(entry.event))}</span>
           <span class="tag tag-${safeClass(entry.risk)}">${esc(riskLabel(entry.risk))}</span>
         </div>
         <div style="font-size:10px;color:var(--muted);margin-top:3px;word-break:break-all">${esc(entry.detail)}</div>
-      </div>`).join('');
+      </div>`).join('') : '<div class="empty-state">暂无审计记录</div>';
+    renderInto(['audit-log-list', 'panel-audit-log-list'], html);
   } catch (error) {
-    el.innerHTML = '<p style="font-size:11px;color:var(--danger)">' + esc(String(error)) + '</p>';
+    renderInto(['audit-log-list', 'panel-audit-log-list'], '<p style="font-size:11px;color:var(--danger)">' + esc(String(error)) + '</p>');
   }
 }
 
@@ -1823,14 +1822,18 @@ async function resolve(id, approved, needsDoubleConfirm) {
 }
 
 // ── Tasks ──────────────────────────────────────────────────────
+// 同一段内容可能同时出现在侧边面板与全屏工作台：一次渲染、多处落位
+function renderInto(ids, html) {
+  for (const id of ids) {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = html;
+  }
+}
 async function loadTasks() {
   const seq = ontologySpaceRefreshSeq;
   const tasks = await invoke('cmd_get_tasks');
   if (seq !== ontologySpaceRefreshSeq) return;
-  const el = document.getElementById('fs-task-list');
-  if (!el) return;
-  if (!tasks.length) { el.innerHTML = '<p style="font-size:11px;color:var(--muted)">暂无任务</p>'; return; }
-  el.innerHTML = tasks.map(t => {
+  const html = tasks.length ? tasks.map(t => {
     const active = ['pending','running','wait_approval','waitapproval'].includes(t.status);
     return `
     <div class="task-item" style="cursor:pointer" data-task-id="${escAttr(t.id)}" onclick="showTaskResult(this.dataset.taskId)">
@@ -1849,7 +1852,8 @@ async function loadTasks() {
         ${['done','failed'].includes(t.status) ? `<button class="btn btn-ghost" style="padding:2px 7px;font-size:10px" data-task-title="${escAttr(t.title)}" onclick="deleteTask(event,this.closest('.task-item').dataset.taskId,this.dataset.taskTitle)">移除</button>` : ''}
       </div>
     </div>`;
-  }).join('');
+  }).join('') : '<p style="font-size:11px;color:var(--muted)">暂无任务</p>';
+  renderInto(['fs-task-list', 'panel-task-list'], html);
 }
 function taskTagClass(s) {
   return {pending:'idle',running:'running',waitapproval:'waiting',wait_approval:'waiting',done:'ok',failed:'error',cancelled:'idle'}[s] || 'idle';
@@ -1932,13 +1936,12 @@ function fmtTime(iso) {
 // ── Morning report ─────────────────────────────────────────────
 async function loadMorningReport() {
   const r = await invoke('cmd_get_morning_report');
-  const el = document.getElementById('morning-report');
-  if (!el) return;
-  el.innerHTML = `
+  const html = `
     <div class="report-badge">
       <div class="report-date">${esc(r.date)} 早报</div>
       <div class="report-summary">${esc(r.summary)}</div>
     </div>`;
+  renderInto(['morning-report', 'panel-morning-report'], html);
   const sum = document.getElementById('fs-morning-summary');
   if (sum) sum.textContent = r.summary;
 }
@@ -2696,10 +2699,9 @@ async function loadOntologyStats() {
   const refreshSeq = ontologySpaceRefreshSeq;
   const stats = await invoke('cmd_ontology_stats');
   if (refreshSeq !== ontologySpaceRefreshSeq) return;
-  const el = document.getElementById('ontology-stats');
-  if (!el) return;
-    el.innerHTML = `<div class="info-row"><span class="info-label">资料条目</span><span class="info-val">${Number(stats.total) || 0}</span></div>` +
+  const html = `<div class="info-row"><span class="info-label">资料条目</span><span class="info-val">${Number(stats.total) || 0}</span></div>` +
     stats.by_kind.map(k => `<div class="info-row"><span class="info-label">${esc(nodeKindLabel(k.kind))}</span><span class="info-val">${Number(k.count) || 0}</span></div>`).join('');
+  renderInto(['ontology-stats', 'panel-ontology-stats'], html);
 }
 
 // ── Chat (panel) ───────────────────────────────────────────────

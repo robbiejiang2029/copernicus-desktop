@@ -50,6 +50,7 @@ const translations = {
   "信息 & 待办": ["信息 & 待辦","Information & To-Do","情報とやるべきこと","정보 및 할 일","Informationen & Aufgaben","Informations et tâches à faire","Información y tareas pendientes"],
   "我的资料概览": ["我的資料概覽","Library overview","私のプロフィールの概要","내 프로필 개요","Meine Profilübersicht","Aperçu de mon profil","Resumen de mi perfil"],
   "最近审计": ["最近審計","latest audit","最新の監査","최신 감사","letztes Audit","dernier audit","última auditoría"],
+  "任务进度": ["任務進度","Task progress","タスク進捗","작업 진행","Aufgabenfortschritt","Progression des tâches","Progreso de tareas"],
   "连接文件夹": ["連接文件夾","Link a folder","接続フォルダー","연결 폴더","Verbindungsordner","dossier de connexion","carpeta de conexión"],
   "人物": ["人物","People","キャラクター","캐릭터","Charaktere","personnages","personajes"],
   "连接本机资料": ["連接本機資料","Connect to local data","ローカルデータに接続する","로컬 데이터에 연결","Stellen Sie eine Verbindung zu lokalen Daten her","Connectez-vous aux données locales","Conéctese a datos locales"],

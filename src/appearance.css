@@ -1,6 +1,11 @@
 #cloud-editor { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:18px; margin-top:20px }
-#cloud-editor label, #settings-body label:has(select) { display:grid; gap:8px; min-width:0 }
-#cloud-editor input, #cloud-editor select, #default-model, #settings-language { padding:12px; width:100% }
+#cloud-editor label { display:grid; gap:8px; min-width:0 }
+#cloud-editor input, #cloud-editor select, #default-model { padding:12px; width:100% }
+/* 语言选择：与主题卡片同排、凸起按钮质感，不再是全宽凹陷框 */
+#settings-body label:has(select) { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; font-weight:600 }
+#settings-language { padding:9px 14px; width:auto; min-width:150px; background:var(--surface)!important; color:var(--text)!important;
+  box-shadow:var(--cast)!important; border:1px solid var(--border)!important; border-radius:var(--radius-sm)!important; cursor:pointer; font-weight:600; font-size:13px }
+#settings-language:focus { outline:2px solid var(--ring); outline-offset:2px; box-shadow:var(--cast),0 0 12px var(--ring)!important }
 #cloud-editor :is(.row,p,output), #cloud-editor label:first-child { grid-column:1/-1 }
 #cloud-editor output { overflow-wrap:anywhere; color:var(--accent) }
 #cloud-editor [hidden] { display:none }
@@ -81,6 +86,11 @@ button:disabled { filter:grayscale(.8); opacity:.6 }
 .day-tools,.row,.progress-head { flex-wrap:wrap; gap:12px }
 .day-list { margin-top:34px }
 #panel-sidebar,#fs-left,#fs-right { margin:10px; padding:8px }
+/* 对话页侧栏的可折叠信息分组（原全屏工作台内容） */
+#panel-sidebar details.panel-fold { margin-top:6px }
+#panel-sidebar details.panel-fold summary { cursor:pointer; font-weight:700; font-size:12px; color:var(--text2); padding:6px 2px; user-select:none }
+#panel-sidebar details.panel-fold summary:hover { color:var(--text) }
+#panel-sidebar details.panel-fold[open] summary { margin-bottom:4px }
 #view-panel,#fs-body,#panel-chat,#fs-center,#chat-messages,#fs-chat-messages,#chat-input-row { background:var(--bg)!important }
 #bar { box-shadow:var(--cast); height:56px }
 .send-btn svg { fill:var(--ink) }

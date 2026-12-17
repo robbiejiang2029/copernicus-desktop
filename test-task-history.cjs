@@ -4,7 +4,7 @@ const vm = require('node:vm');
 
 const html = fs.readFileSync(`${__dirname}/src/index.html`, 'utf8');
 const code = html.slice(
-  html.indexOf('async function loadTasks()'),
+  html.indexOf('function renderInto('),
   html.indexOf('function fmtTime(')
 );
 const taskList = { innerHTML: '' };
