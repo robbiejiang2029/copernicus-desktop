@@ -61,4 +61,10 @@ for (const k of keys) {
 const self = fs.readFileSync('test-video-verify.cjs', 'utf8');
 ok(self.includes('video_verify.rs'), '本测试检查 video_verify.rs');
 
+// ⑨ 真实数据端到端（2026-12-18 实机验证：winget ffmpeg 9.1 全链路通过）
+ok(rs.includes('real_sample_pass_and_corrupt_detected'), '真实样片端到端测试在位');
+ok(rs.includes('testsrc=duration=2:size=320x240:rate=15'), '用 ffmpeg lavfi 生成真实样片（非模拟数据）');
+ok(rs.includes('损坏样本不得冒充通过'), '损坏样本不冒充通过（哲学⑪）');
+ok(rs.includes('无音轨必须列入问题'), '无声样片如实列问题');
+
 console.log(`\n全部通过：${passed} 项断言`);

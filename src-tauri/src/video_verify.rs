@@ -374,4 +374,72 @@ mod tests {
         r.file_exists = false;
         assert_eq!(summarize(&r), "文件不存在");
     }
+
+    /// 真实数据端到端（哲学⑫：以证据建立信任）：ffmpeg 生成真实样片与
+    /// 损坏样本，走完整 ffprobe/ffmpeg 核对链路。无 ffmpeg 的机器自动跳过
+    /// （CI 构建环境无 ffmpeg，本地实机验证）。
+    #[tokio::test]
+    async fn real_sample_pass_and_corrupt_detected() {
+        use std::process::Command as StdCommand;
+        let Some(ffmpeg) = find_tool("ffmpeg") else {
+            eprintln!("skip: 本机无 ffmpeg，跳过真实样片验证");
+            return;
+        };
+        if find_tool("ffprobe").is_none() {
+            eprintln!("skip: 本机无 ffprobe，跳过真实样片验证");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("cop-video-e2e-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+
+        // ① 真实样片：2 秒 testsrc 画面 + 440Hz 正弦音轨，全项应通过
+        let good = dir.join("good.mp4");
+        let gen = StdCommand::new(&ffmpeg)
+            .args([
+                "-y",
+                "-f", "lavfi", "-i", "testsrc=duration=2:size=320x240:rate=15",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                "-shortest",
+                good.to_str().unwrap(),
+            ])
+            .output()
+            .expect("无法启动 ffmpeg 生成样片");
+        assert!(gen.status.success(), "ffmpeg 生成样片失败：{}", String::from_utf8_lossy(&gen.stderr));
+
+        let report = verify_video(good.to_str().unwrap()).await.expect("核对真实样片不应报错");
+        assert!(report.file_exists && report.file_size > 0);
+        let dur = report.duration_seconds.expect("真实样片应能读到时长");
+        assert!(dur > 1.0 && dur < 3.0, "时长应在 2 秒附近，实际 {dur}");
+        assert_eq!(report.width, Some(320));
+        assert_eq!(report.height, Some(240));
+        assert_eq!(report.fps, Some(15.0));
+        assert!(report.audio_present, "样片含音轨");
+        assert!(report.head_decodable == Some(true), "首帧应可解码");
+        assert!(report.tail_decodable == Some(true), "尾帧应可解码");
+        assert!(report.issues.is_empty(), "真实样片不应有任何问题项：{:?}", report.issues);
+
+        // ② 无声样片：无音轨应如实进 issues（不冒充通过）
+        let silent = dir.join("silent.mp4");
+        let gen = StdCommand::new(&ffmpeg)
+            .args(["-y", "-f", "lavfi", "-i", "testsrc=duration=1:size=160x120:rate=10", silent.to_str().unwrap()])
+            .output()
+            .expect("无法启动 ffmpeg 生成无声样片");
+        assert!(gen.status.success());
+        let report = verify_video(silent.to_str().unwrap()).await.expect("核对无声样片不应报错");
+        assert!(!report.audio_present);
+        assert!(report.issues.iter().any(|i| i.contains("无音轨")), "无音轨必须列入问题：{:?}", report.issues);
+
+        // ③ 损坏样本：垃圾字节伪装 .mp4，核对必须不通过（Err 或如实列问题）
+        let corrupt = dir.join("corrupt.mp4");
+        std::fs::write(&corrupt, vec![b'C'; 2048]).expect("写损坏样本失败");
+        match verify_video(corrupt.to_str().unwrap()).await {
+            Err(_) => {} // ffprobe 直接失败 → 如实报错
+            Ok(report) => assert!(
+                !report.issues.is_empty() || report.duration_seconds.is_none(),
+                "损坏样本不得冒充通过：{:?}", report.issues
+            ),
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
