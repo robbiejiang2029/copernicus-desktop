@@ -1,6 +1,6 @@
 # Copernicus 0.6.0 产品进度审视（按设计哲学逐条对照）
 
-日期：2026-12-17 首版 · **2026-12-18 01:40 随批刷新（本文件此后随功能批次同步更新，不再滞留过时差距）** · 分支：`fix/issue-2-mac-usability`（PR #3 待审） · 基线：Rust 203/203 · Node 27 文件全绿
+日期：2026-12-17 首版 · **2026-12-18 02:55 随批刷新（本文件此后随功能批次同步更新，不再滞留过时差距）** · 分支：`fix/issue-2-mac-usability`（PR #3 待审） · 基线：Rust 218/218 · Node 29 文件全绿
 
 准绳：0.6.0 产品定义、AI_Shell_6.3 设计哲学（13 条）、桌面助手产品定义 V3.0。
 本审视只记录已核实的现状与差距；模拟数据不得冒充已交付（哲学⑪）。
@@ -103,6 +103,7 @@
 - Ollama 命令行版一键安装（Windows/macOS）+ wake 候选托管优先。
 - 「我的资料」浏览形态重排（本体列表置顶、整理折叠、备份折叠）。
 - 文档纪律修正：本审视随功能批次同步更新（2026-12-18 起）。
+- 外链授权四段式（2026-12-18 新增，Paseo 范式落地，见第九章 Paseo ②）：聊天受控外链渲染 + 逐协议授权 + generation guard + 设置页外链授权管理。
 
 ## 九、连接与本地授权范式库（2026-12-18，解包实证）
 
@@ -111,7 +112,7 @@
 ### Paseo 可借鉴模式（欧美市场基准）
 
 1. **会话权限 deny-by-default + 受信 origin fail-closed**（features/session-permissions.js）：设备权限（USB/蓝牙/摄像头等）默认全拒；按 session 类型分允许清单（浏览器 webview 仅 fullscreen+剪贴板写，主应用另有通知/剪贴板读/纯音频）；只有受信主框架能获得权限，webview 子框架一律拒绝；origin 解析失败即拒绝（fail-closed）。→ 映射：Tauri capabilities 体系已等价覆盖当前形态；将来若嵌入浏览器视图（如打开网页预览），按此模式实现。
-2. **外链授权四段式**（protocol/external-protocol-policy.js）：先分类（web 链接自动放行、内部 paseo: 协议应用内路由、仅 OS 外部协议需授权）→ 协议级持久化允许清单 + "Always allow X links" 复选框（默认 Cancel）→ 提示排队 + 同 URL 去重防风暴 → **generation guard**：重置清单时递增世代号，过期写入被丢弃；设置可查看/重置已允许协议。→ 挂账：哥白尼聊天与文档目前不渲染可点击外链（安全默认）；将来支持可点击外链时按此四段式实现，不直接 shell open。
+2. **外链授权四段式**（protocol/external-protocol-policy.js）：先分类（web 链接自动放行、内部 paseo: 协议应用内路由、仅 OS 外部协议需授权）→ 协议级持久化允许清单 + "Always allow X links" 复选框（默认 Cancel）→ 提示排队 + 同 URL 去重防风暴 → **generation guard**：重置清单时递增世代号，过期写入被丢弃；设置可查看/重置已允许协议。→ ~~挂账~~ ✅ 已落地（2026-12-18）：聊天消息渲染受控外链（http/https 点开直进系统浏览器；其他协议先授权，可"始终允许该协议"默认不勾选记住）；javascript/data/vbscript/file/blob/about 一律拒绝，http(s) 内嵌凭证一律拒绝；全应用只有 `cmd_open_external_link` 一条打开路径，不直接 shell open；确认框同 URL 去重；设置 › 资料与隐私 › 外链授权 可查看/逐项撤回/重置（重置世代号 +1，过期写入丢弃）；全部动作写审计，URL 过敏感键值脱敏。cargo 218/218（external_links 11 项单测）、test-external-links 54 项。
 3. **CLI 安装纪律**（integrations/cli-install）：安装前状态查询（getCliInstallStatus）——已有可用 CLI 就不重复装；**绝不覆盖用户自装**（"Left a paseo CLI this app did not install"）；多 shell rc 分别处理（bash/zsh/fish）。→ 已核对：哥白尼 Ollama 安装走独立托管目录+候选优先级，安装入口仅在 wake=not_installed 时展示，等价满足；用户自装的 Ollama 永不被触碰。
 4. **更新节奏**（features/app-update-pacing/rollout）：分批放量与节奏控制。→ 挂账：哥白尼 updater 已有双源+签名，放量策略待 0.7 考虑。
 

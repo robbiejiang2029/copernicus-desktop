@@ -3,6 +3,7 @@ pub mod connection;
 pub mod daemon;
 pub mod document_parser;
 pub mod employees;
+pub mod external_links;
 pub mod multi_agent;
 pub mod nightly;
 pub mod ollama_install;
@@ -219,6 +220,10 @@ pub fn run() {
             updater::cmd_check_update,
             updater::cmd_install_update,
             video_verify::cmd_verify_video,
+            external_links::cmd_open_external_link,
+            external_links::cmd_list_external_link_protocols,
+            external_links::cmd_revoke_external_link_protocol,
+            external_links::cmd_reset_external_link_protocols,
             daemon::cmd_get_day_carryover,
             nightly::cmd_get_nightly_status,
             nightly::cmd_set_nightly_config,

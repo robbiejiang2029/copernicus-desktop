@@ -848,6 +848,15 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         <div id="permission-capabilities" aria-live="polite"></div>
       </div>
 
+      <div class="settings-section" id="external-link-section">
+        <h2>外链授权</h2>
+        <p style="font-size:11px;color:var(--muted);margin-top:8px">
+          聊天里的网页链接（http/https）点击后在系统浏览器打开；其他协议的链接需要你确认后才打开，可选择按协议记住。这里管理已记住的协议，随时可撤。
+        </p>
+        <div id="external-link-protocols" aria-live="polite"></div>
+        <button class="btn btn-ghost" onclick="resetExternalLinkProtocols()">撤回全部外链授权</button>
+      </div>
+
       <!-- Privacy -->
       <div class="settings-section">
         <h2>隐私守门</h2>
@@ -1196,6 +1205,7 @@ async function loadAll() {
     loadChannelConfigs(),
     loadConnectionOverview(),
     loadPermissionCapabilities(),
+    loadExternalLinkProtocols(),
     loadDevices(),
     loadAgents(),
     loadDeferredUpdates(),
@@ -3137,11 +3147,171 @@ function appendMessage(containerId, role, content, timestamp) {
   const container = document.getElementById(containerId);
   const div = document.createElement('div');
   div.className = 'msg msg-' + role;
-  div.innerHTML = `<div class="msg-bubble">${esc(content)}</div><div class="msg-ts">${sent.toLocaleTimeString(document.documentElement?.lang || 'zh-CN',{hour:'2-digit',minute:'2-digit'})}</div>`;
+  div.innerHTML = `<div class="msg-bubble">${messageContentHtml(content)}</div><div class="msg-ts">${sent.toLocaleTimeString(document.documentElement?.lang || 'zh-CN',{hour:'2-digit',minute:'2-digit'})}</div>`;
   if (role === 'assistant' && content) addWritingDraftAction(div, content);
   container.appendChild(div);
   container.scrollTop = container.scrollHeight;
   return div;
+}
+
+// ── 外链授权四段式（设计哲学⑬：Paseo 实证范式落地） ────────────────
+// ① 分类：web 链接（http/https）直接经 cmd_open_external_link 打开系统浏览器；
+//    其他协议一律先授权（deny-by-default）。不可执行协议（javascript: 等）
+//    在 Rust 侧一律拒绝，前端也不渲染成链接之外的任何入口。
+// ② 协议级持久化允许清单 + "始终允许"复选框（默认不勾选）。
+// ③ 提示排队 + 同 URL 去重防风暴：同一 URL 的确认框同时只开一个。
+// ④ generation guard：确认框弹出时捕获世代号，重置后过期写入被服务端丢弃。
+
+const EXT_LINK_RE = /\b[a-z][a-z0-9+.-]{1,15}:\/\/[^\s'"<>]+/gi;
+const EXT_LINK_TAIL_RE = /[.,;:!?!?，。；：！？）】」』、"']+$/;
+
+function messageContentHtml(content) {
+  const text = String(content ?? '');
+  let out = '';
+  let last = 0;
+  for (const match of text.matchAll(EXT_LINK_RE)) {
+    const url = match[0].replace(EXT_LINK_TAIL_RE, '');
+    if (match.index > last) out += esc(text.slice(last, match.index));
+    // data-url 走 encodeURIComponent，属性内不可能注入引号
+    out += `<a href="#" class="ext-link" data-url="${encodeURIComponent(url)}">${esc(url)}</a>`;
+    last = match.index + url.length;
+  }
+  out += esc(text.slice(last));
+  return out;
+}
+
+document.addEventListener('click', (event) => {
+  const link = event.target.closest('a.ext-link');
+  if (!link) return;
+  event.preventDefault();
+  openExternalLink(decodeURIComponent(link.dataset.url));
+});
+
+let externalLinkPromptUrl = null; // 当前确认框对应的 URL（同 URL 去重）
+
+async function openExternalLink(url) {
+  try {
+    const outcome = await invoke('cmd_open_external_link', { url, mode: 'check', allowGeneration: null });
+    if (outcome.status === 'opened') return;
+    if (outcome.status === 'needs_auth') showExternalLinkAuthDialog(url, outcome.protocol);
+  } catch (error) {
+    showToast(uiText('外链打开失败：') + error);
+  }
+}
+
+function showExternalLinkAuthDialog(url, protocol) {
+  if (externalLinkPromptUrl === url) return; // ③ 同 URL 去重防风暴
+  externalLinkPromptUrl = url;
+  const dialog = document.createElement('div');
+  dialog.id = 'external-link-auth-dialog';
+  dialog.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.3);z-index:9999;display:flex;align-items:center;justify-content:center';
+  const card = document.createElement('div');
+  card.style.cssText = 'background:#fff;border-radius:14px;padding:24px;max-width:460px;box-shadow:0 8px 32px rgba(0,0,0,.15)';
+  const title = document.createElement('div');
+  title.style.cssText = 'font-size:14px;font-weight:700;margin-bottom:10px';
+  title.textContent = uiText('确认打开外部链接');
+  const body = document.createElement('div');
+  body.style.cssText = 'font-size:12.5px;line-height:1.7;color:var(--muted)';
+  const line1 = document.createElement('div');
+  line1.textContent = uiText('这类链接（{protocol}）不在默认放行范围，打开前需要你确认。').replace('{protocol}', protocol);
+  const urlLine = document.createElement('div');
+  urlLine.style.cssText = 'margin:8px 0;font-family:monospace;color:var(--ink);word-break:break-all';
+  urlLine.textContent = url;
+  const line2 = document.createElement('div');
+  line2.textContent = uiText('授权只针对这一类协议，不代表信任链接指向的具体网站。');
+  body.append(line1, urlLine, line2);
+  const checkboxLabel = document.createElement('label');
+  checkboxLabel.style.cssText = 'display:flex;gap:8px;align-items:center;margin:10px 0;font-size:12.5px';
+  const checkbox = document.createElement('input');
+  checkbox.type = 'checkbox';
+  checkbox.id = 'external-link-always';
+  checkboxLabel.append(checkbox, document.createTextNode(uiText('始终允许该协议的链接（可随时在设置中撤回）')));
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;margin-top:12px';
+  const cancel = document.createElement('button');
+  cancel.className = 'btn btn-ghost';
+  cancel.textContent = uiText('取消');
+  const openBtn = document.createElement('button');
+  openBtn.className = 'btn';
+  openBtn.textContent = uiText('打开一次');
+  cancel.addEventListener('click', () => closeDialog(false));
+  openBtn.addEventListener('click', async () => {
+    const alwaysAllow = checkbox.checked;
+    await confirmExternalLink(url, alwaysAllow, dialog);
+  });
+  dialog.addEventListener('click', (e) => { if (e.target === dialog) closeDialog(false); });
+  function closeDialog(opened) {
+    dialog.remove();
+    externalLinkPromptUrl = null;
+    if (!opened) showToast(uiText('已取消，未打开链接。'));
+  }
+  dialog.__close = closeDialog;
+  row.append(cancel, openBtn);
+  card.append(title, body, checkboxLabel, row);
+  dialog.appendChild(card);
+  document.body.appendChild(dialog);
+  cancel.focus(); // 默认焦点在取消（默认取消，不做默认放行）
+}
+
+async function confirmExternalLink(url, alwaysAllow, dialog) {
+  try {
+    // ④ 确认框弹出即捕获世代号：期间被重置则写入被服务端丢弃（fail-closed）
+    const listing = await invoke('cmd_list_external_link_protocols');
+    const outcome = await invoke('cmd_open_external_link', {
+      url,
+      mode: alwaysAllow ? 'always' : 'once',
+      allowGeneration: alwaysAllow ? listing.generation : null,
+    });
+    dialog.__close(true);
+    if (alwaysAllow) loadExternalLinkProtocols();
+  } catch (error) {
+    showToast(uiText('外链打开失败：') + error);
+    dialog.__close(false);
+  }
+}
+
+async function loadExternalLinkProtocols() {
+  const el = document.getElementById('external-link-protocols');
+  if (!el) return;
+  try {
+    const listing = await invoke('cmd_list_external_link_protocols');
+    if (!listing.protocols.length) {
+      el.innerHTML = `<div style="font-size:12px;color:var(--muted)">${esc(uiText('尚未记住任何外部协议'))}</div>`;
+      return;
+    }
+    el.innerHTML = '';
+    for (const protocol of listing.protocols) {
+      const rowEl = document.createElement('div');
+      rowEl.style.cssText = 'display:flex;gap:8px;align-items:center;margin:6px 0;font-size:12.5px';
+      const name = document.createElement('code');
+      name.textContent = protocol + '://';
+      const btn = document.createElement('button');
+      btn.className = 'btn btn-ghost';
+      btn.style.fontSize = '11px';
+      btn.textContent = uiText('撤回');
+      btn.addEventListener('click', async () => {
+        try {
+          await invoke('cmd_revoke_external_link_protocol', { protocol });
+          await loadExternalLinkProtocols();
+        } catch (error) {
+          showToast(uiText('外链打开失败：') + error);
+        }
+      });
+      rowEl.append(name, btn);
+      el.appendChild(rowEl);
+    }
+  } catch (error) {
+    el.innerHTML = `<div style="font-size:12px;color:var(--muted)">${esc(uiText('外链打开失败：') + error)}</div>`;
+  }
+}
+
+async function resetExternalLinkProtocols() {
+  try {
+    await invoke('cmd_reset_external_link_protocols');
+    await loadExternalLinkProtocols();
+  } catch (error) {
+    showToast(uiText('外链打开失败：') + error);
+  }
 }
 function addWritingDraftAction(message, content) {
   if (message.querySelector('.msg-actions')) return;
