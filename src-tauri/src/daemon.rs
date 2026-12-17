@@ -447,6 +447,56 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             success INTEGER NOT NULL,
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS smart_agents (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            role_key TEXT NOT NULL,
+            responsibility TEXT NOT NULL,
+            provider TEXT NOT NULL DEFAULT '',
+            model TEXT NOT NULL DEFAULT '',
+            space TEXT NOT NULL DEFAULT 'work',
+            permission_tier TEXT NOT NULL DEFAULT 'read_only'
+                CHECK(permission_tier IN ('read_only','workspace','full_access')),
+            budget_calls INTEGER,
+            budget_used INTEGER NOT NULL DEFAULT 0,
+            disabled INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS group_chats (
+            id TEXT PRIMARY KEY,
+            goal TEXT NOT NULL,
+            space TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','ended')),
+            round INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            ended_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS group_chat_members (
+            chat_id TEXT NOT NULL,
+            agent_id TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK(status IN ('active','paused','removed')),
+            PRIMARY KEY(chat_id, agent_id)
+        );
+        CREATE TABLE IF NOT EXISTS group_chat_messages (
+            id TEXT PRIMARY KEY,
+            chat_id TEXT NOT NULL,
+            round INTEGER NOT NULL,
+            sender TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('statement','decision','failed')),
+            content TEXT NOT NULL,
+            provider TEXT NOT NULL DEFAULT '',
+            model TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS group_chat_deliveries (
+            chat_id TEXT PRIMARY KEY,
+            conclusion TEXT NOT NULL,
+            rationale TEXT NOT NULL,
+            unresolved TEXT NOT NULL,
+            artifacts TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS cli_adapters (
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
@@ -3084,7 +3134,7 @@ fn should_defer_update(mode: &str, input: &str, status: &str) -> bool {
     true
 }
 
-fn current_action_context(db: &Connection) -> (String, String) {
+pub fn current_action_context(db: &Connection) -> (String, String) {
     let assistant_mode = db_get(db, "workMode")
         .filter(|mode| matches!(mode.as_str(), "life" | "work" | "coding" | "video"))
         .unwrap_or_else(|| "work".into());

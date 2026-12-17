@@ -217,6 +217,35 @@ impl Router {
         self.chat_with_history(history).await
     }
 
+    /// 按画像名调用指定云端模型（多智能体群聊按智能体各自的模型路由用）。
+    /// None/"local" 走本地 Ollama；隐私脱敏与普通对话同一通道。
+    pub async fn chat_with_named_provider(
+        &self,
+        name: Option<&str>,
+        history: &[(String, String)],
+    ) -> Result<String, String> {
+        if history.is_empty() {
+            return Err("No messages provided".into());
+        }
+        let cloud = name.filter(|n| !n.is_empty() && *n != "local");
+        match cloud {
+            None => self.call_ollama(history).await,
+            Some(name) => {
+                let p = self
+                    .providers
+                    .iter()
+                    .find(|p| p.name == name)
+                    .ok_or_else(|| format!("未找到模型配置：{name}"))?;
+                if p.api_key.is_empty() {
+                    return Err(format!("模型配置 {name} 缺少密钥，请先在设置里填写"));
+                }
+                let protected = privacy::redact(history);
+                let reply = Self::call_cloud(p, &protected.messages).await?;
+                Ok(protected.restore(reply))
+            }
+        }
+    }
+
     pub async fn chat_with_history(&self, history: &[(String, String)]) -> Result<String, String> {
         if history.is_empty() {
             return Err("No messages provided".into());

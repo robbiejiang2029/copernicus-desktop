@@ -3,6 +3,7 @@ pub mod connection;
 pub mod daemon;
 pub mod document_parser;
 pub mod employees;
+pub mod multi_agent;
 pub mod permissions;
 pub mod privacy;
 pub mod router;
@@ -179,6 +180,15 @@ pub fn run() {
             router::cmd_get_local_model_config,
             router::cmd_list_providers,
             router::cmd_list_remote_models,
+            multi_agent::cmd_save_smart_agent,
+            multi_agent::cmd_delete_smart_agent,
+            multi_agent::cmd_list_smart_agents,
+            multi_agent::cmd_start_group_chat,
+            multi_agent::cmd_list_group_chats,
+            multi_agent::cmd_get_group_chat,
+            multi_agent::cmd_set_group_member_status,
+            multi_agent::cmd_group_chat_round,
+            multi_agent::cmd_end_group_chat,
             router::cmd_cloud_profile,
             brain::cmd_search_ontology,
             brain::cmd_search_document_text,

@@ -43,6 +43,17 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* ── 多智能体与群聊（第七章） ───────────────────────────────── */
+.agent-mini-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-sm); padding:9px 11px; margin-top:8px }
+.agent-role { font-size:10px; color:var(--muted); border:1px solid var(--border); border-radius:999px; padding:1px 7px; margin-left:4px }
+.group-chat-item { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-sm); padding:7px 10px; margin-top:6px; cursor:pointer; font-size:12px }
+.group-chat-item:hover { border-color:var(--border2) }
+.group-member-chip { display:inline-block; font-size:10px; color:var(--text2); border:1px solid var(--border); border-radius:999px; padding:2px 8px; margin:0 4px 4px 0 }
+.group-msg { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-sm); padding:7px 9px; margin-top:6px }
+.group-msg[data-kind="decision"] { border-left:3px solid var(--text); }
+.group-msg[data-kind="failed"] { border-left:3px solid var(--warn); }
+.group-delivery { background:var(--accent-bg); border:1px solid var(--border); border-radius:var(--radius-sm); padding:9px 11px; margin-top:8px }
+
 /* ── Shared layout primitives ──────────────────────────────── */
 .row   { display: flex; align-items: center; gap: 8px; }
 .col   { display: flex; flex-direction: column; gap: 6px; }
@@ -418,6 +429,20 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         <button class="btn" id="secretary-create" onclick="createSecretaryDraft()">生成供审阅的草稿</button>
         <div id="secretary-drafts" style="margin-top:8px"></div>
         <hr style="margin:10px 0">
+        <div class="section-title">智能体群聊</div>
+        <div id="group-chat-home">
+          <button class="btn" onclick="openGroupComposer()">发起群聊</button>
+          <div id="group-chat-list" style="margin-top:8px"></div>
+        </div>
+        <div id="group-composer" hidden>
+          <textarea id="group-goal" maxlength="500" placeholder="这轮群聊要达成什么？" style="width:100%;min-height:56px;box-sizing:border-box"></textarea>
+          <div id="group-member-choices" style="margin-top:8px"></div>
+          <div class="row" style="margin-top:8px">
+            <button class="btn btn-primary" onclick="startGroupChat()">开始</button>
+            <button class="btn" onclick="closeGroupComposer()">取消</button>
+          </div>
+        </div>
+        <div id="group-chat-detail" hidden></div>
         <div class="section-title">待审批</div>
         <div id="approval-list-panel"></div>
         <!-- 原全屏工作台的内容收进对话页，复杂度留在系统内部，只保留一个对话入口 -->
@@ -737,6 +762,24 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         <p id="privacy-preview-result" aria-live="polite" style="font-size:12px;margin-top:6px"></p>
       </div>
 
+      <div class="settings-section" id="agents-section">
+        <h2>🤝 智能体管理</h2>
+        <p style="font-size:12px;color:var(--muted);margin-bottom:10px">哥白尼仍是唯一入口：普通对话不需要管这些。这里为高级协作准备有明确职责的智能体——可邀请进群聊分工讨论；权限档位、调用预算与操作审计照常生效。</p>
+        <div class="row" id="agent-templates" style="flex-wrap:wrap;gap:6px"></div>
+        <form id="agent-editor" onsubmit="event.preventDefault();saveSmartAgent()" style="margin-top:10px">
+          <div class="form-row"><div class="form-label">名称</div><input id="agent-name" maxlength="40" required></div>
+          <div class="form-row"><div class="form-label">职责</div><textarea id="agent-responsibility" maxlength="300" required style="min-height:52px"></textarea></div>
+          <div class="form-row"><div class="form-label">模型</div><select id="agent-provider"></select></div>
+          <div class="form-row"><div class="form-label">覆盖模型 ID</div><input id="agent-model" list="agent-model-options" autocomplete="off" placeholder="留空用默认"><datalist id="agent-model-options"></datalist></div>
+          <div class="form-row"><div class="form-label">资料范围</div><select id="agent-space" onchange="loadSmartAgents()"><option value="work">工作</option><option value="life">生活</option></select></div>
+          <div class="form-row"><div class="form-label">执行档位</div><select id="agent-tier"><option value="read_only">只读</option><option value="workspace">工作区内</option><option value="full_access">完全访问</option></select></div>
+          <div class="form-row"><div class="form-label">调用上限</div><input id="agent-budget" type="number" min="0" placeholder="留空不限"></div>
+          <div class="row"><button class="btn btn-primary" type="submit">保存智能体</button><button class="btn" type="button" onclick="resetAgentEditor()">新建</button></div>
+          <output id="agent-result" aria-live="polite"></output>
+        </form>
+        <div id="agent-list" style="margin-top:10px"></div>
+      </div>
+
       <div class="settings-section">
         <h2>🛡️ 备份与恢复</h2>
         <p style="font-size:12px;color:var(--muted);margin-bottom:10px">备份包含哥白尼保存的资料摘要、搜索内容、任务、对话和设置，不会复制你的原始文件。备份可能含隐私信息，请存放在安全位置。恢复会替换当前哥白尼数据；完成后请退出并重新打开应用。</p>
@@ -962,6 +1005,8 @@ function switchView(v) {
   showView(v);
   if (v === 'today') refreshToday();
   if (v === 'fullscreen' || v === 'panel') loadAll();
+  if (v === 'panel') { renderGroupChatList?.(); }
+  if (v === 'settings') { renderAgentTemplates?.(); loadProvidersForAgents?.(); loadSmartAgents?.(); }
 }
 function showView(v) {
   document.querySelectorAll('.view').forEach(el => el.classList.remove('active'));
@@ -2864,6 +2909,320 @@ function beginExecution(inputId, message, userMessage) {
   document.getElementById('execution-detail').textContent = uiText('正在理解目标并选择执行路径');
   document.getElementById('execution-overlay').hidden = false;
 }
+
+// ── 多智能体与群聊（产品定义第七章；哲学⑩：单一助手入口，管理与群聊是高级视图） ──
+let smartAgentsCache = [];
+let editingAgentId = null;
+let activeGroupChatId = null;
+let agentTemplateKey = 'custom';
+
+const AGENT_TEMPLATES = [
+  { key: 'writer', label: '写作', responsibility: '按目标产出文稿与修订建议，引用已确认的资料，完成后说明依据。' },
+  { key: 'code', label: '代码', responsibility: '审阅与编写代码方案，指出风险与替代实现，不直接执行命令。' },
+  { key: 'video', label: '视频', responsibility: '规划视频脚本、分镜与素材清单，标注来源与时长。' },
+  { key: 'research', label: '研究', responsibility: '围绕问题检索资料并给出带来源的结论，标注不确定之处。' },
+  { key: 'schedule', label: '日程', responsibility: '安排日程与提醒，检查时间冲突，输出可执行的时间表。' },
+  { key: 'organizer', label: '资料整理', responsibility: '把原始材料整理成结构化条目，提出归档与关联建议。' },
+  { key: 'custom', label: '自定义', responsibility: '' }
+];
+
+function agentSpace() {
+  return (typeof workMode !== 'undefined' && workMode === 'life') ? 'life' : 'work';
+}
+
+function agentRoleLabel(key) {
+  const tpl = AGENT_TEMPLATES.find(t => t.key === key);
+  return tpl ? uiText(tpl.label) : key;
+}
+
+async function loadProvidersForAgents() {
+  const sel = document.getElementById('agent-provider');
+  const datalist = document.getElementById('agent-model-options');
+  if (!sel || !datalist) return;
+  try {
+    const data = await invoke('cmd_list_providers');
+    const opts = ['<option value="local">' + uiText('本机模型') + '</option>']
+      .concat((data.profiles || []).filter(p => p.has_key)
+        .map(p => '<option value="' + escAttr(p.name) + '">' + esc(p.name) + ' · ' + esc(p.model) + '</option>'));
+    sel.innerHTML = opts.join('');
+    datalist.innerHTML = (data.profiles || []).map(p => '<option value="' + escAttr(p.model) + '">').join('');
+  } catch (error) {
+    sel.innerHTML = '<option value="local">' + uiText('本机模型') + '</option>';
+  }
+}
+
+function renderAgentTemplates() {
+  const wrap = document.getElementById('agent-templates');
+  if (!wrap) return;
+  wrap.innerHTML = AGENT_TEMPLATES.map(t =>
+    '<button type="button" class="btn" data-template="' + t.key + '" onclick="selectAgentTemplate(\'' + t.key + '\')">' + uiText(t.label) + '</button>'
+  ).join('');
+}
+
+function selectAgentTemplate(key) {
+  const tpl = AGENT_TEMPLATES.find(t => t.key === key);
+  if (!tpl) return;
+  agentTemplateKey = key;
+  document.querySelectorAll('#agent-templates .btn').forEach(b =>
+    b.classList.toggle('btn-primary', b.dataset.template === key));
+  editingAgentId = null;
+  document.getElementById('agent-name').value = '';
+  document.getElementById('agent-name').placeholder = uiText(tpl.label) + ' · ' + uiText('给这个智能体起个名字');
+  document.getElementById('agent-responsibility').value = tpl.responsibility ? uiText(tpl.responsibility) : '';
+  document.getElementById('agent-responsibility').focus();
+}
+
+function resetAgentEditor() {
+  editingAgentId = null;
+  agentTemplateKey = 'custom';
+  document.querySelectorAll('#agent-templates .btn').forEach(b =>
+    b.classList.toggle('btn-primary', b.dataset.template === 'custom'));
+  document.getElementById('agent-editor').reset();
+}
+
+async function saveSmartAgent() {
+  const result = document.getElementById('agent-result');
+  const payload = {
+    name: document.getElementById('agent-name').value.trim(),
+    role_key: agentTemplateKey,
+    responsibility: document.getElementById('agent-responsibility').value.trim(),
+    provider: document.getElementById('agent-provider').value,
+    model: document.getElementById('agent-model').value.trim(),
+    space: document.getElementById('agent-space').value,
+    permission_tier: document.getElementById('agent-tier').value,
+    budget_calls: document.getElementById('agent-budget').value === '' ? null : Number(document.getElementById('agent-budget').value)
+  };
+  try {
+    await invoke('cmd_save_smart_agent', { agent: payload, id: editingAgentId });
+    showToast(uiText('已保存'));
+    resetAgentEditor();
+    await loadSmartAgents();
+  } catch (error) { showToast(String(error)); }
+}
+
+async function editSmartAgent(id) {
+  const agent = smartAgentsCache.find(a => a.id === id);
+  if (!agent) return;
+  editingAgentId = id;
+  document.getElementById('agent-name').value = agent.name;
+  document.getElementById('agent-responsibility').value = agent.responsibility;
+  document.getElementById('agent-provider').value = agent.provider || 'local';
+  document.getElementById('agent-model').value = agent.model || '';
+  document.getElementById('agent-space').value = agent.space || 'work';
+  document.getElementById('agent-tier').value = agent.permission_tier || 'read_only';
+  document.getElementById('agent-budget').value = agent.budget_calls == null ? '' : agent.budget_calls;
+  document.getElementById('agent-section')?.scrollIntoView({ block: 'start' });
+}
+
+async function deleteSmartAgent(id) {
+  try {
+    await invoke('cmd_delete_smart_agent', { id });
+    showToast(uiText('已删除'));
+    if (editingAgentId === id) resetAgentEditor();
+    await loadSmartAgents();
+  } catch (error) { showToast(String(error)); }
+}
+
+function renderSmartAgents() {
+  const list = document.getElementById('agent-list');
+  if (!list) return;
+  if (!smartAgentsCache.length) {
+    list.innerHTML = '<p style="font-size:11px;color:var(--muted)">' + uiText('还没有智能体。先选一个模板，或直接新建。') + '</p>';
+    return;
+  }
+  list.innerHTML = smartAgentsCache.map(a => {
+    const budget = a.budget_calls == null
+      ? uiText('不限')
+      : a.budget_used + ' / ' + a.budget_calls;
+    return '<div class="agent-mini-card" data-id="' + escAttr(a.id) + '">' +
+      '<div><strong>' + esc(a.name) + '</strong> <span class="agent-role">' + esc(agentRoleLabel(a.role_key)) + '</span></div>' +
+      '<div style="font-size:11px;color:var(--muted);margin-top:3px">' + esc(a.responsibility) + '</div>' +
+      '<div style="font-size:11px;color:var(--muted);margin-top:3px">' +
+        esc((a.provider && a.provider !== 'local') ? a.provider + (a.model ? ' · ' + a.model : '') : uiText('本机模型')) +
+        ' · ' + uiText('预算') + ' ' + esc(budget) +
+        (a.disabled ? ' · ' + uiText('已停用') : '') + '</div>' +
+      '<div class="row" style="margin-top:6px;gap:6px">' +
+        '<button class="btn" onclick="editSmartAgent(\'' + escAttr(a.id) + '\')">' + uiText('编辑') + '</button>' +
+        '<button class="btn" onclick="deleteSmartAgent(\'' + escAttr(a.id) + '\')">' + uiText('删除') + '</button>' +
+      '</div></div>';
+  }).join('');
+}
+
+async function loadSmartAgents() {
+  const section = document.getElementById('agents-section');
+  if (!section) return;
+  const space = document.getElementById('agent-space')?.value || agentSpace();
+  try {
+    smartAgentsCache = await invoke('cmd_list_smart_agents', { space });
+  } catch (error) { smartAgentsCache = []; }
+  renderSmartAgents();
+}
+
+// ── 群聊 ──
+async function renderGroupChatList() {
+  const list = document.getElementById('group-chat-list');
+  if (!list) return;
+  try {
+    const chats = await invoke('cmd_list_group_chats', { space: agentSpace() });
+    if (!chats.length) {
+      list.innerHTML = '<p style="font-size:11px;color:var(--muted)">' + uiText('还没有群聊。邀请至少两个智能体，围绕一个目标开始。') + '</p>';
+      return;
+    }
+    list.innerHTML = chats.map(c =>
+      '<div class="group-chat-item" onclick="openGroupChat(\'' + escAttr(c.id) + '\')">' +
+      '<strong>' + esc(c.goal.length > 24 ? c.goal.slice(0, 24) + '…' : c.goal) + '</strong>' +
+      '<span style="font-size:10px;color:var(--muted)"> ' + uiText('第') + c.round + uiText('轮 · ') +
+      (c.status === 'ended' ? uiText('已结束') : uiText('进行中')) + '</span></div>'
+    ).join('');
+  } catch (error) {
+    list.innerHTML = '<p style="font-size:11px;color:var(--danger)">' + esc(String(error)) + '</p>';
+  }
+}
+
+async function openGroupComposer() {
+  const composer = document.getElementById('group-composer');
+  const home = document.getElementById('group-chat-home');
+  const detail = document.getElementById('group-chat-detail');
+  if (!composer) return;
+  home.hidden = true; detail.hidden = true; composer.hidden = false;
+  const choices = document.getElementById('group-member-choices');
+  try {
+    smartAgentsCache = await invoke('cmd_list_smart_agents', { space: agentSpace() });
+  } catch (error) { smartAgentsCache = []; }
+  const usable = smartAgentsCache.filter(a => !a.disabled);
+  if (usable.length < 2) {
+    choices.innerHTML = '<p style="font-size:11px;color:var(--muted)">' +
+      uiText('至少需要两个已保存的智能体。先到设置 → 智能体管理创建。') + '</p>';
+    return;
+  }
+  choices.innerHTML = usable.map(a =>
+    '<label style="display:flex;gap:6px;align-items:center;font-size:12px;margin-top:4px">' +
+    '<input type="checkbox" value="' + escAttr(a.id) + '"> ' + esc(a.name) +
+    ' <span style="font-size:10px;color:var(--muted)">' + esc(agentRoleLabel(a.role_key)) + '</span></label>'
+  ).join('');
+}
+
+function closeGroupComposer() {
+  document.getElementById('group-composer').hidden = true;
+  document.getElementById('group-chat-home').hidden = false;
+}
+
+async function startGroupChat() {
+  const goal = document.getElementById('group-goal').value.trim();
+  const ids = Array.from(document.querySelectorAll('#group-member-choices input:checked')).map(i => i.value);
+  if (!goal) { document.getElementById('group-goal').focus(); return; }
+  try {
+    const chatId = await invoke('cmd_start_group_chat', { goal, space: agentSpace(), agentIds: ids });
+    document.getElementById('group-goal').value = '';
+    showToast(uiText('群聊已创建'));
+    await renderGroupChatList();
+    await openGroupChat(chatId);
+  } catch (error) { showToast(String(error)); }
+}
+
+async function openGroupChat(chatId) {
+  activeGroupChatId = chatId;
+  document.getElementById('group-chat-home').hidden = true;
+  document.getElementById('group-composer').hidden = true;
+  const detail = document.getElementById('group-chat-detail');
+  detail.hidden = false;
+  await refreshGroupChat();
+}
+
+async function refreshGroupChat() {
+  if (!activeGroupChatId) return;
+  const detail = document.getElementById('group-chat-detail');
+  let chat;
+  try {
+    chat = await invoke('cmd_get_group_chat', { chatId: activeGroupChatId });
+  } catch (error) {
+    detail.innerHTML = '<p style="font-size:11px;color:var(--danger)">' + esc(String(error)) + '</p>';
+    return;
+  }
+  const nameOf = id => {
+    const m = chat.members.find(m => m.agent_id === id);
+    return m ? m.name : (id === 'moderator' ? uiText('主持人') : id);
+  };
+  const kindLabel = k => uiText(k === 'statement' ? '发言' : k === 'decision' ? '决定' : '失败');
+  const memberChips = chat.members.map(m =>
+    '<span class="group-member-chip" data-agent="' + escAttr(m.agent_id) + '">' + esc(m.name) +
+    (m.status !== 'active' ? '（' + uiText('已暂停') + '）' : '') + '</span>'
+  ).join('');
+  const controls = chat.members.filter(m => m.status !== 'removed').map(m => {
+    const next = m.status === 'active' ? 'paused' : 'active';
+    return '<button class="btn" style="font-size:10px;padding:3px 8px" onclick="setGroupMember(\'' +
+      escAttr(m.agent_id) + '\',\'' + next + '\')">' +
+      (m.status === 'active' ? uiText('暂停') : uiText('恢复')) + ' · ' + esc(m.name) + '</button>';
+  }).join('') +
+    '<button class="btn" style="font-size:10px;padding:3px 8px" onclick="removeGroupMemberSelected()">' + uiText('移出选中') + '</button>';
+  const messages = (chat.messages || []).map(msg =>
+    '<div class="group-msg" data-kind="' + msg.kind + '">' +
+    '<div style="font-size:10px;color:var(--muted)">' + esc(nameOf(msg.sender)) +
+    ' · ' + esc(kindLabel(msg.kind)) +
+    ((msg.provider && msg.provider !== 'local') ? ' · ' + esc(msg.provider) + (msg.model ? ' / ' + esc(msg.model) : '') : ' · ' + uiText('本机模型')) +
+    '</div>' +
+    '<div style="font-size:12px;margin-top:2px">' + esc(msg.content) + '</div></div>'
+  ).join('') || '<p style="font-size:11px;color:var(--muted)">' + uiText('还没有发言。推进一轮开始讨论。') + '</p>';
+  const delivery = chat.delivery
+    ? '<div class="group-delivery"><div style="font-size:11px;font-weight:600">' + uiText('交付记录') + '</div><div style="font-size:12px;margin-top:4px">' + esc(chat.delivery) + '</div></div>'
+    : '';
+  detail.innerHTML =
+    '<div class="row" style="justify-content:space-between;align-items:center">' +
+    '<strong style="font-size:12px">' + esc(chat.goal) + '</strong>' +
+    '<button class="btn" style="font-size:10px;padding:3px 8px" onclick="backToGroupHome()">' + uiText('返回') + '</button></div>' +
+    '<div style="margin-top:6px;font-size:11px;color:var(--muted)">' + uiText('目标') + ' · ' + uiText('第') + chat.round + uiText('轮') +
+    (chat.status === 'ended' ? ' · ' + uiText('已结束') : '') + '</div>' +
+    '<div style="margin-top:6px">' + memberChips + '</div>' +
+    '<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px">' + controls + '</div>' +
+    '<div style="margin-top:8px;max-height:260px;overflow:auto">' + messages + '</div>' + delivery +
+    (chat.status === 'active'
+      ? '<div class="row" style="margin-top:8px;gap:6px">' +
+        '<button class="btn btn-primary" onclick="advanceGroupChat()">' + uiText('推进一轮') + '</button>' +
+        '<button class="btn" onclick="endGroupChat()">' + uiText('生成交付记录') + '</button></div>'
+      : '<button class="btn" style="margin-top:8px" onclick="backToGroupHome()">' + uiText('返回列表') + '</button>');
+}
+
+async function setGroupMember(agentId, status) {
+  try {
+    await invoke('cmd_set_group_member_status', { chatId: activeGroupChatId, agentId, status });
+    await refreshGroupChat();
+  } catch (error) { showToast(String(error)); }
+}
+
+function removeGroupMemberSelected() {
+  showToast(uiText('在成员按钮上暂停或恢复；移出请到智能体管理删除该智能体。'));
+}
+
+async function advanceGroupChat() {
+  if (!activeGroupChatId) return;
+  const detail = document.getElementById('group-chat-detail');
+  detail.querySelectorAll('button').forEach(b => b.disabled = true);
+  try {
+    await invoke('cmd_group_chat_round', { chatId: activeGroupChatId });
+    await refreshGroupChat();
+  } catch (error) {
+    showToast(String(error));
+    await refreshGroupChat();
+  }
+}
+
+async function endGroupChat() {
+  if (!activeGroupChatId) return;
+  try {
+    await invoke('cmd_end_group_chat', { chatId: activeGroupChatId });
+    showToast(uiText('交付记录已生成'));
+    await refreshGroupChat();
+    await renderGroupChatList();
+  } catch (error) { showToast(String(error)); }
+}
+
+function backToGroupHome() {
+  activeGroupChatId = null;
+  document.getElementById('group-chat-detail').hidden = true;
+  document.getElementById('group-chat-home').hidden = false;
+  renderGroupChatList();
+}
+
 
 function finishExecution() {
   activeExecution = null;
