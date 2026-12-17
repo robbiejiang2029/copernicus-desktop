@@ -1111,6 +1111,8 @@ pub async fn cmd_test_connector_config(
         connector_extension(&config.kind)?,
     )?;
     let status = if count > 0 { "ready" } else { "empty" };
+    // 状态机跳转校验的生产接线（Issue #4-5）：测试落库前先过统一状态机。
+    ensure_status_transition(&config.status, &status)?;
     db.execute(
         "UPDATE connector_configs SET status=?1,item_count=?2,last_tested_at=?3 WHERE id=?4",
         rusqlite::params![status, count, chrono::Utc::now().to_rfc3339(), config.id],
@@ -1126,11 +1128,82 @@ pub async fn cmd_test_connector_config(
 pub async fn cmd_mark_connector_synced(app: AppHandle, id: String) -> Result<(), String> {
     let daemon = app.state::<Daemon>();
     let db = daemon.db.lock().unwrap();
+    let old: Option<String> = db
+        .query_row(
+            "SELECT status FROM connector_configs WHERE id=?1 AND enabled=1",
+            [&id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    // 状态机跳转校验的生产接线（Issue #4-5）：同步落库前先过统一状态机。
+    if let Some(old) = old.as_deref() {
+        ensure_status_transition(old, "synced")?;
+    }
     db.execute(
         "UPDATE connector_configs SET status='synced',last_synced_at=?1 WHERE id=?2 AND enabled=1",
         rusqlite::params![chrono::Utc::now().to_rfc3339(), id],
     )
     .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// DB 状态字符串 → 统一连接状态；未知历史值返回 None（跳过校验，不阻塞真实修复路径）。
+fn db_status_to_connection_state(value: &str) -> Option<crate::connection::ConnectionState> {
+    use crate::connection::ConnectionState;
+    match value {
+        "ready" | "empty" | "synced" => Some(ConnectionState::Connected),
+        "not_tested" => Some(ConnectionState::Authorized),
+        "error" => Some(ConnectionState::TemporarilyFailed),
+        "disconnected" => Some(ConnectionState::Disconnected),
+        _ => None,
+    }
+}
+
+/// 状态机跳转校验的生产接线（Issue #4-5）：连接器/通道状态落库前先过统一状态机。
+/// 两侧都已知且发生实际变化时才校验；重测/重复同步（状态未变）不算跳转。
+fn ensure_status_transition(old: &str, new: &str) -> Result<(), String> {
+    let (Some(from), Some(to)) = (
+        db_status_to_connection_state(old),
+        db_status_to_connection_state(new),
+    ) else {
+        return Ok(());
+    };
+    if from == to {
+        return Ok(());
+    }
+    from.transition(to).map(|_| ())
+}
+
+/// Agent 预算上限设置入口（Issue #4-5）：budget_calls 不再是只展示不可调整的摆设。
+#[tauri::command]
+pub async fn cmd_set_agent_budget(
+    app: AppHandle,
+    id: String,
+    budget_calls: Option<i64>,
+) -> Result<(), String> {
+    if let Some(limit) = budget_calls {
+        if limit < 0 {
+            return Err("预算上限不能为负数".into());
+        }
+    }
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    let changed = db
+        .execute(
+            "UPDATE cli_adapters SET budget_calls=?1 WHERE id=?2",
+            rusqlite::params![budget_calls, id],
+        )
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err("未找到 CLI 适配器".into());
+    }
+    write_audit(
+        &db,
+        "agent_budget_updated",
+        &format!("adapter_id={id}; budget_calls={budget_calls:?}"),
+        &RiskLevel::L1,
+    );
     Ok(())
 }
 
@@ -1423,17 +1496,18 @@ async fn test_channel(
 
 #[tauri::command]
 pub async fn cmd_test_channel_config(app: AppHandle, id: String) -> Result<Option<u32>, String> {
-    let (provider, account_id, credential_ref) = {
+    let (provider, account_id, credential_ref, old_status) = {
         let daemon = app.state::<Daemon>();
         let db = daemon.db.lock().unwrap();
         db.query_row(
-            "SELECT provider,account_id,credential_ref FROM channel_configs WHERE id=?1",
+            "SELECT provider,account_id,credential_ref,status FROM channel_configs WHERE id=?1",
             [&id],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
                 ))
             },
         )
@@ -1444,6 +1518,8 @@ pub async fn cmd_test_channel_config(app: AppHandle, id: String) -> Result<Optio
     let result = test_channel(&provider, &account_id, &secret).await;
     let daemon = app.state::<Daemon>();
     let db = daemon.db.lock().unwrap();
+    // 状态机跳转校验的生产接线（Issue #4-5）：认证结果落库前先过统一状态机。
+    ensure_status_transition(&old_status, if result.is_ok() { "ready" } else { "error" })?;
     db.execute(
         "UPDATE channel_configs SET status=?1,last_tested_at=?2,last_error=?3 WHERE id=?4",
         rusqlite::params![
@@ -1603,6 +1679,13 @@ fn connection_object_from_channel(config: ChannelConfig) -> ConnectionObject {
         &config.status,
         config.has_secret,
     ));
+    // 诚实状态（Issue #4-4）：在线通道本版只有认证测试，没有数据同步。
+    // 认证通过不冒充"已连接"，如实降级为"仅认证通过"。
+    let state = if state == crate::connection::ConnectionState::Connected {
+        crate::connection::ConnectionState::AuthenticatedOnly
+    } else {
+        state
+    };
     ConnectionObject {
         id: config.id,
         kind: "application".into(),
@@ -2603,6 +2686,26 @@ mod connection_object_tests {
         assert_eq!(object.state, "temporarily_failed");
         assert_eq!(object.recovery_action.as_deref(), Some("retry"));
         assert_eq!(object.detail.as_deref(), Some("通道认证失败"));
+    }
+
+    #[test]
+    fn channel_object_maps_connected_to_authenticated_only() {
+        // Issue #4-4 诚实状态：通道认证通过不冒充"已连接"，如实标注仅认证通过。
+        let config = ChannelConfig {
+            id: "ch1".into(),
+            name: "团队飞书".into(),
+            provider: "feishu".into(),
+            account_id: "app".into(),
+            space: "work".into(),
+            enabled: true,
+            status: "ready".into(),
+            has_secret: true,
+            last_tested_at: None,
+            last_error: None,
+        };
+        let object = connection_object_from_channel(config);
+        assert_eq!(object.state, "authenticated_only");
+        assert_eq!(object.recovery_action, None);
     }
 
     #[test]

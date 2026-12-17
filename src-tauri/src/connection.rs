@@ -42,7 +42,7 @@ impl ConnectionKind {
     }
 }
 
-/// 连接对象统一状态（14 个）。
+/// 连接对象统一状态（15 个）。
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ConnectionState {
@@ -58,6 +58,8 @@ pub enum ConnectionState {
     PermissionLimited,
     /// 测试通过、可用。
     Connected,
+    /// 在线通道仅认证通过：本版没有数据同步路径，不冒充"已连接"（哲学⑪）。
+    AuthenticatedOnly,
     /// 首次或增量同步进行中。
     Syncing,
     /// 目标设备不在线。
@@ -77,13 +79,14 @@ pub enum ConnectionState {
 }
 
 impl ConnectionState {
-    pub const ALL: [ConnectionState; 14] = [
+    pub const ALL: [ConnectionState; 15] = [
         ConnectionState::NotDetected,
         ConnectionState::Connectable,
         ConnectionState::AwaitingAuthorization,
         ConnectionState::Authorized,
         ConnectionState::PermissionLimited,
         ConnectionState::Connected,
+        ConnectionState::AuthenticatedOnly,
         ConnectionState::Syncing,
         ConnectionState::DeviceOffline,
         ConnectionState::AuthorizationExpired,
@@ -102,6 +105,7 @@ impl ConnectionState {
             ConnectionState::Authorized => "authorized",
             ConnectionState::PermissionLimited => "permission_limited",
             ConnectionState::Connected => "connected",
+            ConnectionState::AuthenticatedOnly => "authenticated_only",
             ConnectionState::Syncing => "syncing",
             ConnectionState::DeviceOffline => "device_offline",
             ConnectionState::AuthorizationExpired => "authorization_expired",
@@ -130,6 +134,8 @@ impl ConnectionState {
             ConnectionState::Authorized => Some(RecoveryAction::TestConnection),
             ConnectionState::PermissionLimited => Some(RecoveryAction::GrantMissingPermissions),
             ConnectionState::Connected => Some(RecoveryAction::OpenResults),
+            // 仅认证通过没有独立恢复动作：本版没有数据同步路径，只如实说明状态。
+            ConnectionState::AuthenticatedOnly => None,
             ConnectionState::Syncing => Some(RecoveryAction::ViewProgressOrStop),
             ConnectionState::DeviceOffline => Some(RecoveryAction::BringDeviceOnline),
             ConnectionState::AuthorizationExpired => Some(RecoveryAction::Reauthorize),
@@ -171,6 +177,7 @@ impl ConnectionState {
             ],
             ConnectionState::Authorized => &[
                 ConnectionState::Connected,
+                ConnectionState::AuthenticatedOnly,
                 ConnectionState::Syncing,
                 ConnectionState::PermissionLimited,
                 ConnectionState::AuthorizationExpired,
@@ -186,9 +193,17 @@ impl ConnectionState {
             ],
             ConnectionState::Connected => &[
                 ConnectionState::Syncing,
+                ConnectionState::AuthenticatedOnly,
                 ConnectionState::DeviceOffline,
                 ConnectionState::AuthorizationExpired,
                 ConnectionState::PermissionChanged,
+                ConnectionState::TemporarilyFailed,
+                ConnectionState::Disconnected,
+            ],
+            // 仅认证通过：接通数据同步后进入同步态；认证失效或用户断开也可到达。
+            ConnectionState::AuthenticatedOnly => &[
+                ConnectionState::Syncing,
+                ConnectionState::AuthorizationExpired,
                 ConnectionState::TemporarilyFailed,
                 ConnectionState::Disconnected,
             ],
@@ -380,10 +395,13 @@ mod tests {
             assert!(keys.insert(key), "重复状态键：{key}");
             ConnectionState::from_str(key).unwrap();
         }
-        assert_eq!(keys.len(), 14);
-        // 平台不支持没有恢复动作，其余状态必须给出唯一动作。
+        assert_eq!(keys.len(), 15);
+        // 平台不支持与仅认证通过没有恢复动作，其余状态必须给出唯一动作。
         for state in ConnectionState::ALL {
-            if state == ConnectionState::UnsupportedPlatform {
+            if matches!(
+                state,
+                ConnectionState::UnsupportedPlatform | ConnectionState::AuthenticatedOnly
+            ) {
                 assert!(state.recovery_action().is_none());
             } else {
                 assert!(

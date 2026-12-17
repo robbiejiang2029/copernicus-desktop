@@ -131,6 +131,7 @@ pub fn run() {
             daemon::cmd_test_connector_config,
             daemon::cmd_mark_connector_synced,
             daemon::cmd_delete_connector_config,
+            daemon::cmd_set_agent_budget,
             daemon::cmd_list_channel_configs,
             daemon::cmd_save_channel_config,
             daemon::cmd_test_channel_config,

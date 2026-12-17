@@ -1133,6 +1133,7 @@ const CONNECTION_STATE_LABELS = {
   authorized: '已授权，待测试',
   permission_limited: '权限受限',
   connected: '已连接',
+  authenticated_only: '仅认证通过',
   syncing: '同步中',
   device_offline: '目标设备离线',
   authorization_expired: '授权已过期',
@@ -1318,6 +1319,27 @@ async function loadAgents() {
       const budget = document.createElement('div');
       budget.textContent = `${uiText('预算（执行次数）：')}${agent.budget_used}${agent.budget_calls == null ? uiText(' / 未设置上限') : ' / ' + agent.budget_calls}`;
       card.append(budget);
+      // 预算设置入口（Issue #4-5）：budget_calls 可视可调，不再是只读摆设。
+      // 已撤权卡片不渲染任何操作行（诚实规则：没有执行路径就没有按钮）。
+      if (['connected', 'awaiting_authorization'].includes(agent.state)) {
+        const budgetRow = document.createElement('div'); budgetRow.className = 'row';
+        const budgetInput = document.createElement('input');
+        budgetInput.type = 'number'; budgetInput.min = '0'; budgetInput.placeholder = uiText('留空不限');
+        budgetInput.style.cssText = 'width:110px';
+        if (agent.budget_calls != null) budgetInput.value = agent.budget_calls;
+        const budgetSave = document.createElement('button'); budgetSave.className = 'btn';
+        budgetSave.textContent = uiText('设上限');
+        budgetSave.onclick = async () => {
+          const raw = budgetInput.value.trim();
+          try {
+            await invoke('cmd_set_agent_budget', { id: agent.id, budgetCalls: raw === '' ? null : Number(raw) });
+            showToast(uiText('已保存'));
+            await loadAgents();
+          } catch (error) { showToast(String(error)); }
+        };
+        budgetRow.append(budgetInput, budgetSave);
+        card.append(budgetRow);
+      }
       if (agent.latest_task) {
         const latest = document.createElement('small');
         latest.textContent = `${uiText('最近任务：')}${agent.latest_task.title} · ${agent.latest_task.status}`;
@@ -1490,7 +1512,7 @@ async function loadConnectionOverview() {
         button(uiText('测试'), async () => { await invoke('cmd_test_connector_config', { id: connectorConfig.id }); await Promise.all([loadConnectionOverview(), loadConnectorConfigs()]); });
       } else if (connectorConfig && ['connectable', 'disconnected', 'not_detected'].includes(object.state)) {
         button(uiText('编辑'), () => editConnectorConfig(connectorConfig));
-      } else if (channelConfig && ['authorized', 'temporarily_failed'].includes(object.state)) {
+      } else if (channelConfig && ['authenticated_only', 'authorized', 'temporarily_failed'].includes(object.state)) {
         button(uiText('测试认证'), async () => { try { await invoke('cmd_test_channel_config', { id: channelConfig.id }); showToast(uiText('通道认证成功')); } catch (error) { showToast(String(error)); } await Promise.all([loadConnectionOverview(), loadChannelConfigs()]); });
       } else if (channelConfig && ['awaiting_authorization', 'connectable', 'disconnected', 'not_detected'].includes(object.state)) {
         button(uiText('编辑'), () => editChannelConfig(channelConfig));
@@ -1658,7 +1680,9 @@ async function loadChannelConfigs() {
     for (const config of configs) {
       const card=document.createElement('article'); card.className='task-item';
       const title=document.createElement('strong'); title.textContent=config.name;
-      const status=document.createElement('div'); status.textContent=`${channelProviderLabel(config.provider)} · ${config.space === 'life' ? uiText('生活') : uiText('工作')} · ${config.enabled ? uiText('已启用') : uiText('已停用')} · ${config.status}`;
+      const status=document.createElement('div');
+      // 诚实状态：通道本版只有认证测试，没有数据同步——"ready"如实显示为仅认证通过。
+      status.textContent=`${channelProviderLabel(config.provider)} · ${config.space === 'life' ? uiText('生活') : uiText('工作')} · ${config.enabled ? uiText('已启用') : uiText('已停用')} · ${config.status === 'ready' ? uiText('仅认证通过') : config.status}`;
       const account=document.createElement('small'); account.textContent=config.account_id;
       const actions=document.createElement('div'); actions.className='row';
       const button=(label,action)=>{const el=document.createElement('button');el.className='btn';el.textContent=label;el.onclick=action;actions.append(el);};
