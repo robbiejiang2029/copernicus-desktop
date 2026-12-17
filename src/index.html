@@ -146,7 +146,6 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
 @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
 #topbar-right { margin-left: auto; display: flex; align-items: center; gap: 10px; min-width: 0; }
 #lbl-provider { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#work-mode { width: 112px; flex: 0 0 112px; padding: 5px 30px 5px 10px; border-radius: 8px; font-size: 12px; }
 #secretary-kind { margin-top: 2px; }
 @media (max-width: 720px) {
   #topbar { gap: 7px; padding: 0 10px; }
@@ -338,9 +337,6 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
   <!-- TOP BAR -->
   <div id="topbar">
     <span class="logo">COPERNICUS</span>
-    <select id="work-mode" aria-label="助手模式" title="选择助手模式" onchange="changeDraftSpace(this.value); setWorkMode(this.value)">
-      <option value="life">生活</option><option value="work">日常工作</option><option value="coding">代码开发</option><option value="video">视频制作</option>
-    </select>
     <div class="mode-pill">
       <button id="pill-today" onclick="switchView('today')">今天</button>
       <button id="pill-panel"      onclick="switchView('panel')">对话</button>
@@ -797,6 +793,7 @@ const { listen } = window.__TAURI__.event;
 // ── State ──────────────────────────────────────────────────────
 let currentView = 'today';
 let currentMode = 'spotlight';
+let workMode = 'work';
 let messages = [];
 let activeExecution = null;
 let lastEscapeAt = 0;
@@ -807,11 +804,11 @@ async function boot() {
   try {
     const state = await invoke('cmd_get_state');
     currentMode = state.mode;
-    document.getElementById('work-mode').value = state.work_mode || 'work';
+    workMode = state.work_mode || 'work';
     updateStatusBar(state);
     autoWakeLocalModel(state.local_model_ok);
     updateModeCards(currentMode);
-    changeDraftSpace(state.work_mode || 'work');
+    changeDraftSpace(workMode);
     switchView(currentMode === 'fullscreen' ? 'fullscreen' : 'today');
     await loadLocalModelConfig();
     await loadAll();
@@ -824,12 +821,12 @@ async function boot() {
   listen('task-updated', async e => {
     loadAll();
     const update = e.payload || {};
-    const visibleSpace = document.getElementById('work-mode')?.value === 'life' ? 'life' : 'work';
+    const visibleSpace = workMode === 'life' ? 'life' : 'work';
     if (update.status !== 'done' || update.deferred || update.space !== visibleSpace || !update.id) return;
     const seq = ++taskUpdateSeq;
     try {
       const result = await invoke('cmd_get_task_result', { id: update.id });
-      const latestSpace = document.getElementById('work-mode')?.value === 'life' ? 'life' : 'work';
+      const latestSpace = workMode === 'life' ? 'life' : 'work';
       if (seq !== taskUpdateSeq || latestSpace !== update.space || !result) return;
       appendMessage('chat-messages', 'assistant', '【任务结果】\n' + result);
       appendMessage('fs-chat-messages', 'assistant', '【任务结果】\n' + result);
@@ -860,26 +857,11 @@ async function boot() {
   });
   listen('mode-changed',      e => { currentMode = e.payload; updateModeCards(currentMode); });
   listen('work-mode-changed', e => {
-    document.getElementById('work-mode').value = e.payload;
-    refreshOntologySpaceView(e.payload);
+    workMode = e.payload || 'work';
+    refreshOntologySpaceView(workMode);
   });
 }
 
-async function setWorkMode(mode) {
-  try {
-    await invoke('cmd_set_work_mode', { mode });
-    changeDraftSpace(mode);
-    showToast(uiText('已切换为 ') + modeLabel(mode));
-  } catch (e) {
-    const state = await invoke('cmd_get_state');
-    document.getElementById('work-mode').value = state.work_mode;
-    showToast(String(e));
-  }
-}
-
-function modeLabel(mode) {
-  return {life:uiText('生活'),work:uiText('日常工作'),coding:uiText('代码开发'),video:uiText('视频制作'),focus:uiText('专注')}[mode] || uiText('助手');
-}
 
 async function inspectCodeProject() {
   const button = document.getElementById('inspect-code-project');
@@ -1113,7 +1095,7 @@ function clearConnectorEditor() {
   document.getElementById('connector-id').value = '';
   document.getElementById('connector-name').value = '';
   document.getElementById('connector-kind').value = 'calendar_ics';
-  document.getElementById('connector-space').value = document.getElementById('work-mode').value === 'life' ? 'life' : 'work';
+  document.getElementById('connector-space').value = workMode === 'life' ? 'life' : 'work';
   document.getElementById('connector-path').value = '';
   document.getElementById('connector-enabled').checked = true;
   document.getElementById('connector-config-result').textContent = '';
