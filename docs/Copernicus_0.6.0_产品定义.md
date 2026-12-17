@@ -132,6 +132,10 @@ Copernicus 吸收以下交互原则。
 
 **授权码交换链路已接入（2026-12-18 本批）**：发起（`cmd_start_channel_oauth`）为通道登记 pending 并生成本方 state（64 位，10 分钟 TTL，同通道旧请求自动作废，可随时取消 `cmd_cancel_channel_oauth`）；回调（`cmd_handle_deep_link` 唯一入口）复用偏执校验判定，state 必须匹配本方 pending（防 CSRF，一次性消费防重放），随后向通道配置的 token endpoint 发起标准 OAuth2 form 交换（grant_type=authorization_code），交换客户端 no_proxy 直连（凭证请求不经代理，缩小 secret 暴露面）；access_token 只存系统凭证库（`channel:{id}:access_token`），交换成功后通道回到「未测试」状态由用户走既有「测试认证」确认，不冒充已验证。token endpoint 白名单 fail-closed：https 任意主机，http 仅限本机回环（127.0.0.1/localhost，本地联测口径）。失败一律机器标签如实落审计（state_unknown/state_consumed/state_expired/secret_missing/http_<n>/no_access_token 等），token/code/state 本体只记长度。诚实边界：交换逻辑已用本地真实 HTTP 端点验证请求编码与响应解析，**尚未与真实第三方 OAuth 服务联测**（需用户配置真实通道后实测）；授权页由前端经外链唯一打开路径进系统浏览器，登录不进客户端窗口。
 
+### 通道断开范围声明（实现注记，2026-12-18）
+
+通道断开确认按 Today 断开确认范式改为三段式如实声明（设计哲学⑬范式库实证）：①只删什么——`cmd_get_channel_disconnect_scope` 在确认前返回真实数据规模（该通道同步的索引条目数、同步进度记录数、系统凭证库凭证存在性），确认框逐项列出；②保留什么——已导入「我的资料」的本体对象与证据、任务、聊天记录、审计日志均不随断开删除；③第三方口径——断开只影响本机，如需让凭证在第三方服务失效请前往该服务的账号设置。范围查询与删除（`cmd_delete_channel_config`）同源（channel_disconnect_scope），删除后 `channel_revoked` 审计带 scope_source_items/scope_sync_state/scope_credential 明细，声明与实际删除可核对；断开失败如实 toast 不吞错。
+
 ## 七、桌面多智能体与群聊
 
 ### 桌面多智能体管理
