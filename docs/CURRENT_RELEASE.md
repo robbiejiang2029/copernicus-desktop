@@ -76,3 +76,15 @@ Windows 仍为优先平台。Intel Mac x86_64 必须生成 DMG 并在用户 Inte
 诊断结论：该机器当前会话所有**新** Chromium 进程全部秒崩（证据：装机版 0.4.0 同样崩溃排除 0.5.0 构建问题；全新 WebView2 配置、--disable-gpu、清环境变量均无效；Edge 浏览器也无法启动新进程）。疑因：computer-use 独立桌面当天 29 次 RDP 子会话尝试破坏会话状态。用户决定 2026-12-18 重启修复后，再补做完整 UI 视觉验证并回填本记录。
 
 0.5.0 Release 两份安装包本身不受此影响；自动化质量门（Rust 168 / Node 19 / fmt / check）与 GitHub CI Windows 构建成功的结论不变。诚实边界新增：像素级 UI 实机验证在 2026-12-18 重启前未完成。
+
+## Intel Mac x86_64 DMG 已产出（2026-12-17，自动化构建）
+
+GitHub Release `v0.5.0` 新增 Intel Mac 资产 `Copernicus_0.5.0_x64.dmg`（资产 id 893791553，state=uploaded，4,539,243 字节 ≈ 4.33 MiB）。由 GitHub Actions `build-intel-mac.yml`（run 49966806042，head 提交 243da41）在 macos-15 ARM runner 上交叉编译 `x86_64-apple-darwin` 产出，工作流内已通过验收：Node 测试门、`hdiutil verify`（DMG 校验和 VALID）、挂载 DMG 后对 `Copernicus.app/Contents/MacOS/copernicus` 执行 `lipo -verify_arch x86_64` 通过。
+
+- DMG 文件名：`Copernicus_0.5.0_x64.dmg`
+- Intel Mac x86_64 SHA-256：`37608988e765d2d7938807922605fb37f01d0a45001394472e47889585d27c38`
+- 哈希来源：从 Release 资产真实下载（https://github.com/robbiejiang2029/copernicus-desktop/releases/download/v0.5.0/Copernicus_0.5.0_x64.dmg）后用 bash `sha256sum` 计算，与 CI 工件逐字节一致（cmp 验证）。
+
+过程说明：run 49966806042 的 intel-mac job 全部成功，但 attach-release job 因 `gh release upload` 缺少仓库上下文失败（已修复为 `-R "$GITHUB_REPOSITORY"`，提交 7716fb9）；本次 DMG 由自动化直接从 CI 工件 API 上传至 Release，内容与 CI 产出逐字节一致，不改变构建事实。
+
+诚实边界：DMG 未签名、未公证；**原机验收仍需用户在 Intel Mac 上执行六项：① 启动 ② TCC 权限 ③ 资料扫描 ④ Keychain ⑤ 连接器 ⑥ 卸载**。Intel Mac 原机验收完成前，不宣称 0.5.0 Intel 平台发行验证完成。
