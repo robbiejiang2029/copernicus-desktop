@@ -611,14 +611,20 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         <h2>云端模型</h2>
         <label>默认模型<select id="default-model"></select></label>
         <p>选择云端模型后，普通对话会发送到该服务。敏感请求仅在本机处理。</p>
+        <!-- 哲学⑧：服务商点选卡片，地址协议自动填好，用户只粘贴 Key -->
+        <div id="cloud-provider-cards" class="preset-catalog" aria-live="polite"></div>
         <form id="cloud-editor">
           <label>编辑配置<select id="cloud-list"></select></label>
           <label>配置名称<input id="cloud-name" required maxlength="50" placeholder="My AI"></label>
-          <label>接口协议<select id="cloud-protocol"><option value="openai">OpenAI · Chat Completions</option><option value="anthropic">Anthropic · Messages</option></select></label>
-          <label>服务地址<input type="url" required id="cloud-url" placeholder="https://api.example.com/v1"></label>
-          <label>模型 ID<input required id="cloud-model" list="cloud-model-options" placeholder="model-id"><datalist id="cloud-model-options"></datalist></label>
-          <label>API Key<input type="password" id="cloud-key" autocomplete="new-password" placeholder="留空沿用此地址的密钥"></label>
-          <p>中转站：粘贴服务地址与密钥可自动拆分；填好地址和 Key 后可拉取模型列表直接选择。测试连接会发送一条固定短句，可能产生费用。</p>
+          <label>模型 ID<input required id="cloud-model" list="cloud-model-options" placeholder="粘贴 Key 拉取列表后点选"><datalist id="cloud-model-options"></datalist></label>
+          <label>API Key<input type="password" id="cloud-key" autocomplete="new-password" placeholder="粘贴服务商提供的 Key"></label>
+          <details id="cloud-advanced"><summary>高级设置：自定义服务地址或协议</summary>
+            <div style="margin-top:10px">
+              <label>接口协议<select id="cloud-protocol"><option value="openai">OpenAI · Chat Completions</option><option value="anthropic">Anthropic · Messages</option></select></label>
+              <label>服务地址<input type="url" required id="cloud-url" placeholder="https://api.example.com/v1"></label>
+            </div>
+          </details>
+          <p>点选服务商卡片自动填好地址与协议；粘贴 Key 后「获取模型列表」即可点选模型。中转站：粘贴服务地址与密钥可自动拆分。测试连接会发送一条固定短句，可能产生费用。</p>
           <div class="row">
             <button class="btn btn-primary" type="submit">保存配置</button>
             <button class="btn" id="cloud-test" type="button">测试连接</button>
@@ -657,6 +663,9 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         <h2>连接器</h2>
         <p>连接你导出的标准日历或邮件文件夹。数据只在本机整理，成果会进入助手与个人本体。</p>
         <div id="connector-preset-catalog" class="preset-catalog" aria-live="polite"></div>
+        <!-- 哲学⑧：ICS/EML 文件类连接器是技术参数路径，收进高级设置；主路径是预设卡片点选 -->
+        <details id="connector-advanced" style="margin-top:10px">
+          <summary>高级设置：连接本地日历/邮件文件夹</summary>
         <form id="connector-editor">
           <input type="hidden" id="connector-id">
           <label>连接器名称<input id="connector-name" maxlength="80" required placeholder="例如：工作日历"></label>
@@ -669,6 +678,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
           <div class="row"><button class="btn btn-primary" type="submit">保存配置</button><button class="btn" type="button" onclick="clearConnectorEditor()">新建</button></div>
           <output id="connector-config-result" aria-live="polite"></output>
         </form>
+        </details>
         <div id="connector-configs" style="margin-top:12px"></div>
       </div>
 
@@ -1553,6 +1563,8 @@ function renderConnectorPresets() {
 }
 function applyConnectorPreset(preset) {
   if (preset.configMode === 'local_folder') {
+    const advanced = document.getElementById('connector-advanced');
+    if (advanced) advanced.open = true;
     document.getElementById('connector-kind').value = preset.id === 'local_ics' ? 'calendar_ics' : 'email_eml';
     document.getElementById('connector-name').value = preset.name;
     document.getElementById('connector-editor').scrollIntoView({block:'center'});
@@ -1560,10 +1572,12 @@ function applyConnectorPreset(preset) {
     return;
   }
   if (preset.configMode === 'app_credentials') {
+    const advanced = document.getElementById('channel-advanced');
+    if (advanced) advanced.open = true;
     document.getElementById('channel-provider').value = preset.id;
     document.getElementById('channel-name').value = preset.name;
     document.getElementById('channel-editor').scrollIntoView({block:'center'});
-    document.getElementById('channel-account').focus();
+    document.getElementById('channel-paste')?.focus();
   }
 }
 document.getElementById('connector-editor').onsubmit = async event => {
