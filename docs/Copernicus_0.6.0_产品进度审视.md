@@ -1,6 +1,6 @@
 # Copernicus 0.6.0 产品进度审视（按设计哲学逐条对照）
 
-日期：2026-12-17 首版 · **2026-12-18 05:43 随批刷新（本文件此后随功能批次同步更新，不再滞留过时差距）** · 分支：`fix/issue-2-mac-usability`（PR #3 待审） · 基线：Rust 259/259 · Node 31 文件全绿
+日期：2026-12-17 首版 · **2026-12-18 06:43 随批刷新（本文件此后随功能批次同步更新，不再滞留过时差距）** · 分支：`fix/issue-2-mac-usability`（PR #3 待审） · 基线：Rust 261/261 · Node 31 文件全绿
 
 准绳：0.6.0 产品定义、AI_Shell_6.3 设计哲学（13 条）、桌面助手产品定义 V3.0。
 本审视只记录已核实的现状与差距；模拟数据不得冒充已交付（哲学⑪）。
@@ -50,6 +50,7 @@
 | CLI Agent 接入管理 | ✅ | 设置页"连接 Agent" |
 | AI 桌面客户端检测 | ✅ 诚实标注"没有程序执行路径，不支持派活" | `detect_client_agents_in_bases`，哲学⑪范例 |
 | 多智能体管理（Paseo 式）/ Pachat 群聊 | ✅ 已实现（五表编排+管理页+群聊面板，c24e36f 起含发言资料披露与来源标注） | 产品定义第七章 |
+| 通道凭证拒绝独立态（Today reauthorization_required 范式） | ✅ 凭证被第三方拒绝落 auth_failed（统一态=授权过期，恢复动作=重新填写凭证），网络/限流维持 error 可重试；connection.rs channel_failure_kind 分类纯函数 | daemon.rs 四态落库 + test-channel-config ⑪节 |
 
 **差距与下一步**：~~成果一键建任务~~ ✅ 已做（createTaskFromInsight，走既有闸门）。
 
@@ -107,6 +108,7 @@
 - 深链回调偏执校验（2026-12-18 新增，Pachat 范式校验层前置落地，见第九章 Pachat ①）：deep_links.rs + cmd_handle_deep_link，通道 OAuth 交换接入前先把回调校验与静默忽略口径立住。
 - 通道 OAuth 授权码交换链路接入（2026-12-18 新增，Pachat ① 校验层后续，见第九章 Pachat ①）：cmd_start_channel_oauth 登记 pending + 本方 state（64 位，10 分钟 TTL，旧请求自动作废可取消）→ 回调经 cmd_handle_deep_link 唯一入口复用偏执校验 → state 匹配本方 pending（防 CSRF + 一次性消费防重放）→ 标准 OAuth2 form 交换（no_proxy 直连）→ access_token 只入系统凭证库，通道回「未测试」由用户走既有「测试认证」确认。
 - 最小版本门控（2026-12-18 新增，Pachat ② 范式提前落地，见第九章 Pachat ②）：version_gate.rs + cmd_get_version_gate，latest.json 可选 min_client_version，低于即前端钉住强制更新层；不可判定 fail-open 放行如实落标签。
+- 通道凭证拒绝独立态（2026-12-18 新增，Today 范式 reauthorization_required 落地，见第九章 Today 已落地）：channel_failure_kind 分类纯函数——token 端点是纯凭证校验，限流/系统繁忙白名单（飞书 99991400、企微 -1/45009、Slack ratelimited）之外的一律判凭证被拒；四态落库 auth_failed/error/permission_limited/ready；auth_failed 映射统一态 AuthorizationExpired（恢复动作=重新填写凭证，保存后自动重测清态，重试无效不画假按钮）；TemporarilyFailed→AuthorizationExpired 跳转合法化（重试可揭示凭证问题）；审计带 auth_rejected 标记；设置页异常自动展开+总览编辑入口；i18n 新键×7。cargo 261/261、Node 31 文件全绿。
 
 ## 九、连接与本地授权范式库（2026-12-18，解包实证）
 
@@ -121,7 +123,7 @@
 
 ### Today 已落地（f6886da + 7fa76aa）
 
-说明卡+分步引导+状态徽标；成功/断开以连接名播报；断开确认范围声明；凭证边界如实（第三方失效去服务设置）。未搬：搜索/分类/平台门槛（预设少、单机形态）；「已连接但第三方账号缺权限」独立态留给通道数据同步开通时使用。
+说明卡+分步引导+状态徽标；成功/断开以连接名播报；断开确认范围声明；凭证边界如实（第三方失效去服务设置）。**凭证拒绝独立态（2026-12-18 落地）**：Today 账号状态机 active / reauthorization_required / disconnected 中的 reauthorization_required 已映射进哥白尼统一状态机——通道凭证被第三方拒绝落 auth_failed（统一态=授权过期），唯一恢复动作=重新填写凭证（既有"保存即重测"自动清态），网络/限流维持暂时失败可重试；「已连接但第三方账号缺权限」（permission_limited）已在此前批次落地。未搬：账号级 reauthorize 动作（数据同步开通时启用，当前凭证直连型通道重新保存凭证即等价）。
 
 ### Pachat 0.1.11 可借鉴模式（2026-12-18 补，用户已装并登录）
 
@@ -163,6 +165,7 @@
 |---|---|---|---|
 | 连接前告知 | 说明卡+真实步骤 | — | — |
 | 状态播报 | 以连接名播报已连接/已断开 | — | — |
+| 凭证失效独立态 | reauthorization_required ✅（2026-12-18 落地为 auth_failed） | — | — |
 | 断开范围声明 | 只删什么/保留什么/第三方失效口径 | — | — |
 | 会话权限 | — | deny-by-default+受信 origin fail-closed | — |
 | 外链授权 | — | 四段式+generation guard | — |
