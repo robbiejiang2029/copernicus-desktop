@@ -105,6 +105,10 @@ fn ollama_candidates() -> Vec<std::path::PathBuf> {
     if let Some(path) = std::env::var_os("COPERNICUS_OLLAMA_PATH") {
         candidates.push(PathBuf::from(path));
     }
+    // Copernicus 托管的命令行版安装（一键安装产物）优先于系统安装位置。
+    if let Some(exe) = crate::ollama_install::managed_ollama_exe() {
+        candidates.push(exe);
+    }
     let executable_name = if cfg!(windows) {
         "ollama.exe"
     } else {
@@ -137,7 +141,7 @@ fn ollama_candidates() -> Vec<std::path::PathBuf> {
     candidates
 }
 
-fn start_installed_ollama() -> Result<(), String> {
+pub(crate) fn start_installed_ollama() -> Result<(), String> {
     let executable = resolve_ollama_candidate(ollama_candidates()).ok_or_else(|| {
         "本机未找到 Ollama，请安装、启动 Ollama，或设置 COPERNICUS_OLLAMA_PATH".to_string()
     })?;

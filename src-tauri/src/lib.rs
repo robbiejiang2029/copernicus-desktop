@@ -4,6 +4,7 @@ pub mod daemon;
 pub mod document_parser;
 pub mod employees;
 pub mod multi_agent;
+pub mod ollama_install;
 pub mod permissions;
 pub mod privacy;
 pub mod router;
@@ -159,6 +160,7 @@ pub fn run() {
             daemon::cmd_set_permission_grant,
             daemon::cmd_open_system_settings,
             daemon::cmd_open_ollama_download,
+            ollama_install::cmd_install_ollama_cli,
             daemon::cmd_get_channel_sync_summary,
             daemon::cmd_get_morning_report,
             daemon::cmd_chat,

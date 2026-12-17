@@ -631,7 +631,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         <p style="font-size:12px;color:var(--muted);margin-bottom:12px"></p>
         <button class="btn btn-primary" id="btn-test-local-model" onclick="testLocalModel()">测试本机 AI</button>
         <div id="local-model-test-result" aria-live="polite" style="margin-top:8px;font-size:12px;color:var(--muted)"></div>
-        <div id="local-model-guide" hidden style="margin-top:8px;font-size:12px;color:var(--muted)">本机 AI 未安装。Ollama 是免费的本地模型运行器，安装后 Copernicus 会自动接入：<button class="btn btn-ghost" onclick="openOllamaDownload()">打开 Ollama 下载页</button></div>
+        <div id="local-model-guide" hidden style="margin-top:8px;font-size:12px;color:var(--muted)">本机 AI 未安装。Ollama 是免费的本地模型运行器，安装后 Copernicus 会自动接入：<button class="btn btn-primary" id="btn-ollama-cli-install" onclick="installOllamaCli()">一键安装命令行版（免客户端）</button> <button class="btn btn-ghost" onclick="openOllamaDownload()">打开 Ollama 下载页</button><div id="ollama-install-status" style="margin-top:6px;white-space:pre-wrap"></div></div>
         <details class="advanced-settings" style="margin-top:12px"><summary>高级配置</summary><div style="margin-top:12px">
         <div class="form-row">
           <div class="form-label">本机 AI 服务地址</div>
@@ -2981,6 +2981,40 @@ async function openOllamaDownload() {
     showToast(uiText('已在浏览器打开 Ollama 下载页'));
   } catch (error) {
     showToast(uiText('打开失败：') + error);
+  }
+}
+
+// Ollama 命令行版一键安装：免客户端，一次确认后下载→解压→拉起→自动接入全程自动（哲学⑧）。
+// 进度与失败原因如实展示（哲学⑪）；确认框告知来源、体积、安装目录（哲学⑥：副作用才确认）。
+listen('ollama-install-progress', e => {
+  const el = document.getElementById('ollama-install-status');
+  if (!el) return;
+  const p = e.payload || {};
+  if (p.stage === 'download') {
+    const total = p.total ? ` / ${(p.total/1048576).toFixed(0)}MB` : '';
+    el.textContent = `${uiText('正在下载命令行版 Ollama…')} ${(p.downloaded/1048576).toFixed(0)}MB${total}`;
+  } else if (p.stage === 'extract') {
+    el.textContent = uiText('正在解压安装…');
+  } else if (p.stage === 'starting') {
+    el.textContent = uiText('安装完成，正在拉起本机 AI 服务…');
+  }
+});
+async function installOllamaCli() {
+  const button = document.getElementById('btn-ollama-cli-install');
+  const status = document.getElementById('ollama-install-status');
+  const message = uiText('将下载并安装命令行版 Ollama（免客户端）：约 1.7GB，来自官方 GitHub Release，安装在本机应用数据目录，不写注册表、不影响其他软件。继续？');
+  if (!confirm(message)) return;
+  if (button) button.disabled = true;
+  if (status) status.textContent = uiText('正在下载命令行版 Ollama…');
+  try {
+    const result = await invoke('cmd_install_ollama_cli', { urlOverride: null });
+    if (status) status.textContent = `${uiText('命令行版 Ollama 已装好')} ${result.version}`;
+    showToast(uiText('本机 AI 已装好，正在自动接入…'));
+    autoWakeLocalModel(false);
+  } catch (error) {
+    if (status) status.textContent = uiText('安装失败：') + error;
+  } finally {
+    if (button) button.disabled = false;
   }
 }
 
