@@ -261,7 +261,7 @@ impl Daemon {
     }
 }
 
-fn init_schema(conn: &Connection) {
+pub(crate) fn init_schema(conn: &Connection) {
     migrate_schema(conn).expect("init schema");
 }
 
@@ -538,6 +538,17 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             last_tested_at TEXT,
             last_error TEXT,
             created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS channel_oauth_pending (
+            state TEXT PRIMARY KEY,
+            channel_id TEXT NOT NULL,
+            token_url TEXT NOT NULL,
+            client_id TEXT NOT NULL,
+            redirect_uri TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'waiting' CHECK(status IN ('waiting','exchanged','failed','cancelled')),
+            error_reason TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS permission_grants (
             capability_id TEXT PRIMARY KEY,
