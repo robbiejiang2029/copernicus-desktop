@@ -1670,11 +1670,11 @@ async function loadConnectionOverview() {
       const connectorConfig = isConnector ? connectors.find(c => c.id === object.id) : undefined;
       const channelConfig = !isConnector ? channels.find(c => c.id === object.id) : undefined;
       if (connectorConfig && ['authorized', 'temporarily_failed'].includes(object.state)) {
-        button(uiText('测试'), async () => { await invoke('cmd_test_connector_config', { id: connectorConfig.id }); await Promise.all([loadConnectionOverview(), loadConnectorConfigs()]); });
+        button(uiText('测试'), async () => { await invoke('cmd_test_connector_config', { id: connectorConfig.id }); showToast(`${connectorConfig.name} ${uiText('已连接')}`); await Promise.all([loadConnectionOverview(), loadConnectorConfigs()]); });
       } else if (connectorConfig && ['connectable', 'disconnected', 'not_detected'].includes(object.state)) {
         button(uiText('编辑'), () => editConnectorConfig(connectorConfig));
       } else if (channelConfig && ['authenticated_only', 'authorized', 'temporarily_failed'].includes(object.state)) {
-        button(uiText('测试认证'), async () => { try { await invoke('cmd_test_channel_config', { id: channelConfig.id }); showToast(uiText('通道认证成功')); } catch (error) { showToast(String(error)); } await Promise.all([loadConnectionOverview(), loadChannelConfigs()]); });
+        button(uiText('测试认证'), async () => { try { const count = await invoke('cmd_test_channel_config', { id: channelConfig.id }); showChannelTestResult(count, channelConfig.name); } catch (error) { showToast(String(error)); } await Promise.all([loadConnectionOverview(), loadChannelConfigs()]); });
       } else if (channelConfig && ['awaiting_authorization', 'connectable', 'disconnected', 'not_detected'].includes(object.state)) {
         button(uiText('编辑'), () => editChannelConfig(channelConfig));
       }
@@ -1708,7 +1708,7 @@ async function loadConnectorConfigs() {
         const actions = document.createElement('div'); actions.className = 'row';
         const button = (label, action) => { const el=document.createElement('button'); el.className='btn'; el.textContent=label; el.onclick=action; actions.append(el); };
         button(uiText('编辑'), () => editConnectorConfig(config));
-        button(uiText('测试'), async () => { await invoke('cmd_test_connector_config',{id:config.id}); await loadConnectorConfigs(); });
+        button(uiText('测试'), async () => { await invoke('cmd_test_connector_config',{id:config.id}); showToast(`${config.name} ${uiText('已连接')}`); await loadConnectorConfigs(); });
         button(uiText('同步'), async () => {
           if (!config.enabled) return showToast(uiText('请先启用此连接器'));
           await indexDirectory(config.path);
@@ -1716,8 +1716,8 @@ async function loadConnectorConfigs() {
           await Promise.all([loadConnectorConfigs(),loadConnectorInsights()]);
         });
         button(uiText('删除'), async () => {
-          if (!confirm(uiText('删除此连接器配置？已索引资料可在“我的资料”中单独撤权。'))) return;
-          await invoke('cmd_delete_connector_config',{id:config.id}); await loadConnectorConfigs();
+          if (!confirm(uiText('断开此连接？') + '\n' + uiText('只删除此连接配置，不再自动整理该来源。已索引的资料保留，可在“我的资料”中单独撤权或删除。'))) return;
+          await invoke('cmd_delete_connector_config',{id:config.id}); showToast(`${config.name} ${uiText('已断开')}`); await loadConnectorConfigs();
         });
         card.append(title,status,path,actions); target.append(card);
       }
@@ -1860,6 +1860,7 @@ document.getElementById('connector-editor').onsubmit = async event => {
     // Today §4.2：保存即自动测试，不用用户自己找测试按钮；结果如实展示。
     try {
       await invoke('cmd_test_connector_config',{id:saved.id});
+      showToast(`${config.name} ${uiText('已连接')}`);
       result.textContent = uiText('已保存并自动测试通过');
     } catch (testError) {
       result.textContent = `${uiText('已保存，但自动测试失败：')}${testError}`;
@@ -1904,9 +1905,9 @@ function parseChannelPaste(raw) {
   if (segments.length !== 2 || segments.some(s => !s)) return null;
   return { account: segments[0], secret: segments[1] };
 }
-function showChannelTestResult(count) {
-  if (count == null) showToast(uiText('通道认证成功'));
-  else showToast(uiText('通道认证成功：可见') + ' ' + count + ' ' + uiText('个会话'));
+function showChannelTestResult(count, name) {
+  if (count == null) showToast(`${name} ${uiText('已连接')}`);
+  else showToast(`${name} ${uiText('已连接')}：${count} ${uiText('个会话')}`);
 }
 // 已配置通道：与连接器列表一致的折叠摘要（避免与「连接总览」平铺重复）；error 状态自动展开。
 async function loadChannelConfigs() {
@@ -1932,8 +1933,8 @@ async function loadChannelConfigs() {
         const actions=document.createElement('div'); actions.className='row';
         const button=(label,action)=>{const el=document.createElement('button');el.className='btn';el.textContent=label;el.onclick=action;actions.append(el);};
         button(uiText('编辑'),()=>editChannelConfig(config));
-        button(uiText('测试认证'),async()=>{try{const count=await invoke('cmd_test_channel_config',{id:config.id});showChannelTestResult(count);}catch(error){showToast(String(error));}await loadChannelConfigs();});
-        button(uiText('删除'),async()=>{if(!confirm(uiText('删除此通道配置和系统凭证？')))return;await invoke('cmd_delete_channel_config',{id:config.id});await loadChannelConfigs();});
+        button(uiText('测试认证'),async()=>{try{const count=await invoke('cmd_test_channel_config',{id:config.id});showChannelTestResult(count, config.name);}catch(error){showToast(String(error));}await loadChannelConfigs();});
+        button(uiText('删除'),async()=>{if(!confirm(uiText('断开此通道？') + '\n' + uiText('将清除本机保存的凭证并断开连接；如需让凭证在第三方服务失效，请前往该服务的账号设置。')))return;await invoke('cmd_delete_channel_config',{id:config.id});showToast(`${config.name} ${uiText('已断开')}`);await loadChannelConfigs();});
         card.append(title,status,account);
         if(config.last_error){const error=document.createElement('div');error.style.color='var(--danger)';error.textContent=config.last_error;card.append(error);}
         card.append(actions);target.append(card);
@@ -1954,8 +1955,7 @@ document.getElementById('channel-editor').onsubmit = async event => {
     // Today §4.2：保存即自动测试认证；失败原因直接给出，不让用户自己排查。
     try {
       const count=await invoke('cmd_test_channel_config',{id:saved.id});
-      if (count == null) showToast(uiText('通道认证成功'));
-      else showToast(uiText('通道认证成功：可见') + ' ' + count + ' ' + uiText('个会话'));
+      showToast(count == null ? `${saved.name} ${uiText('已连接')}` : `${saved.name} ${uiText('已连接')}：${count} ${uiText('个会话')}`);
       document.getElementById('channel-result').textContent = count == null
         ? uiText('已保存并自动测试认证通过')
         : uiText('已保存并自动测试认证通过：可见') + ' ' + count + ' ' + uiText('个会话');
