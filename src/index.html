@@ -870,6 +870,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
   <div style="background:#fff;border-radius:14px;padding:28px;max-width:520px;max-height:70vh;overflow-y:auto;box-shadow:0 8px 32px rgba(0,0,0,.15)" onclick="event.stopPropagation()">
     <div style="font-size:14px;font-weight:700;margin-bottom:12px" id="task-modal-title">任务详情</div>
     <div id="task-modal-body" style="font-size:13px;line-height:1.7;white-space:pre-wrap"></div>
+    <div id="task-modal-actions" style="margin-top:12px"></div>
     <button class="btn" style="margin-top:16px" onclick="document.getElementById('task-modal').style.display='none'">关闭</button>
   </div>
 </div>
@@ -2041,6 +2042,49 @@ async function takeoverTask(event, id) {
 function taskArtifactKindLabel(kind) {
   return {markdown:uiText('Markdown 文稿'),code:uiText('代码'),video_materials:uiText('视频制作材料'),calendar_report:uiText('日历报告'),email_report:uiText('邮件报告')}[kind] || kind;
 }
+function isVideoArtifact(path) {
+  return /\.(mp4|mov|mkv|avi|webm|m4v|wmv|flv)$/i.test(path || '');
+}
+async function verifyVideoInModal(taskId, path) {
+  const actions = document.getElementById('task-modal-actions');
+  actions.innerHTML = `<span style="font-size:12px;color:var(--muted)">${uiText('正在核对成片…')}</span>`;
+  try {
+    const r = await invoke('cmd_verify_video', { path });
+    const lines = [];
+    lines.push(`${uiText('输出路径')}：${r.file_exists ? uiText('存在') + `（${r.file_size} bytes）` : uiText('文件不存在')}`);
+    lines.push(`${uiText('时长')}：${r.duration_seconds != null ? r.duration_seconds + 's' : uiText('读取失败')}`);
+    lines.push(`${uiText('分辨率')}：${r.width != null && r.height != null ? r.width + '×' + r.height : uiText('读取失败')}`);
+    if (r.fps != null) lines.push(`${uiText('帧率')}：${r.fps}fps`);
+    if (r.video_codec) lines.push('Codec：' + r.video_codec);
+    lines.push(`${uiText('音轨')}：${r.audio_present ? uiText('有音轨') + (r.audio_codec ? ' (' + r.audio_codec + ')' : '') : uiText('无音轨')}`);
+    lines.push(`${uiText('字幕轨')}：${r.subtitle_present ? uiText('有字幕轨') : uiText('无字幕轨')}`);
+    if (r.head_decodable === true && r.tail_decodable === true) lines.push(`${uiText('首尾帧')}：${uiText('首尾帧可解码')}`);
+    if (r.head_decodable === false) lines.push(`${uiText('首尾帧')}：${uiText('首帧解码失败')}`);
+    if (r.tail_decodable === false) lines.push(`${uiText('首尾帧')}：${uiText('尾帧解码失败')}`);
+    const verdict = r.issues.length === 0
+      ? uiText('核对通过')
+      : uiText('核对未通过：') + r.issues.join('；');
+    const body = document.getElementById('task-modal-body');
+    body.textContent += `\n\n${uiText('成片核对结果')}：\n${lines.join('\n')}\n${verdict}`;
+    try {
+      await invoke('cmd_record_task_verification', { id: taskId, method: 'ffprobe ' + uiText('成片核对'), result: verdict.replace(/^核对/, '') });
+    } catch (e) { /* 记录失败不影响展示，如实留痕在控制台 */ console.warn('verification record failed:', e); }
+    actions.innerHTML = '';
+    const btn = document.createElement('button');
+    btn.className = 'btn btn-ghost';
+    btn.textContent = uiText('核对成片');
+    btn.onclick = () => verifyVideoInModal(taskId, path);
+    actions.appendChild(btn);
+  } catch (error) {
+    actions.innerHTML = '';
+    const btn = document.createElement('button');
+    btn.className = 'btn btn-ghost';
+    btn.textContent = uiText('核对成片');
+    btn.onclick = () => verifyVideoInModal(taskId, path);
+    actions.appendChild(btn);
+    showToast(uiText('核对未通过：') + error);
+  }
+}
 async function deleteTask(event, id, title) {
   event.stopPropagation();
   if (!confirm(`从任务记录中移除“${title}”？这不会删除你的原始文件。`)) return;
@@ -2064,6 +2108,16 @@ async function showTaskResult(id) {
     // 不提供假打开按钮（真实能力才进入产品界面）。
     if (detail.artifact_path) {
       lines.push(`${uiText('成果产物')}：${detail.artifact_path}（${taskArtifactKindLabel(detail.artifact_kind)}）`);
+    }
+    const actions = document.getElementById('task-modal-actions');
+    actions.innerHTML = '';
+    if (detail.artifact_path && isVideoArtifact(detail.artifact_path)) {
+      // 成片核对（产品定义第五章：时长/分辨率/音轨/字幕/首尾/输出路径）
+      const btn = document.createElement('button');
+      btn.className = 'btn btn-ghost';
+      btn.textContent = uiText('核对成片');
+      btn.onclick = () => verifyVideoInModal(detail.id, detail.artifact_path);
+      actions.appendChild(btn);
     }
     if (detail.verification && detail.verification.length) {
       lines.push(`${uiText('验证记录')}：`);

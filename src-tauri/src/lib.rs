@@ -11,6 +11,7 @@ pub mod router;
 pub mod semantic;
 pub mod store;
 pub mod updater;
+pub mod video_verify;
 
 use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconEvent},
@@ -213,6 +214,7 @@ pub fn run() {
             semantic::cmd_semantic_search,
             updater::cmd_check_update,
             updater::cmd_install_update,
+            video_verify::cmd_verify_video,
             brain::cmd_list_ontology,
             brain::cmd_save_project_progress,
             brain::cmd_project_progress,
