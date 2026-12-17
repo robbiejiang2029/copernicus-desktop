@@ -419,6 +419,8 @@ const translations = {
   "份正文": ["份正文","text","テキスト","텍스트","Text","texte","texto"],
   "份待语义索引": ["份待語義索引","Semantic indexing","セマンティックインデックス作成","의미론적 인덱싱","Semantische Indizierung","Indexation sémantique","indexación semántica"],
   "连接新文件夹（高级）": ["連接新資料夾（高級）","Connect a new folder (advanced)","新しいフォルダを接続（詳細）","새 폴더 연결(고급)","Neuen Ordner verbinden (Erweitert)","Connecter un nouveau dossier (Avancé)","Conectar carpeta nueva (Avanzado)"],
+  "整理此对象（确认 · 更正 · 合并 · 排除）": ["整理此對象（確認 · 更正 · 合併 · 排除）","Manage this object (confirm · correct · merge · reject)","このオブジェクトを整理（確認 · 修正 · 統合 · 除外）","이 객체 정리(확인 · 수정 · 병합 · 제외)","Dieses Objekt verwalten (Bestätigen · Korrigieren · Zusammenführen · Ausschließen)","Gérer cet objet (confirmer · corriger · fusionner · exclure)","Gestionar este objeto (confirmar · corregir · fusionar · excluir)"],
+  "备份与导出": ["備份與匯出","Backup & export","バックアップとエクスポート","백업 및 내보내기","Sicherung & Export","Sauvegarde et export","Copia de seguridad y exportación"],
   "资料搜索正在后台自动更新…": ["資料搜索正在後台自動更新…","Search index updating in background…","検索インデックスをバックグラウンドで更新中…","검색 인덱스 백그라운드 업데이트 중…","Suchindex wird im Hintergrund aktualisiert…","Index de recherche en cours de mise à jour…","Índice de búsqueda actualizándose en segundo plano…"],
   "资料搜索已是最新": ["資料搜索已是最新","Search index is up to date","検索インデックスは最新です","검색 인덱스가 최신입니다","Suchindex ist aktuell","Index de recherche à jour","Índice de búsqueda al día"],
   "资料搜索后台更新未完成：": ["資料搜索後台更新未完成：","Background search index update failed:","バックグラウンドのインデックス更新が未完了:","백그라운드 검색 인덱스 업데이트 미완료:","Hintergrund-Update des Suchindex nicht abgeschlossen:","Mise à jour en arrière-plan de l'index non terminée :","Actualización en segundo plano del índice incompleta:"],

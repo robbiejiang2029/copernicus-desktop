@@ -19,6 +19,19 @@ const sourcesSection = html.indexOf('id="sources"');
 assert.ok(sourcesSection > foldAt, 'sources 表单应位于 details#sources-fold 内');
 assert.match(html, /<details class="panel-fold" id="sources-fold">/, 'sources 未收进 details');
 
+// ①-b 本体区块浏览优先：类型筛选与对象列表在查找表单之前；整理动作与备份收进 details
+const browserAt = html.indexOf('id="ontology-browser"');
+const chipsAt = html.indexOf("filterOntology('')");
+const searchAt = html.indexOf('id="ontology-search"');
+assert.ok(chipsAt > 0 && browserAt > chipsAt, '类型筛选应存在');
+assert.ok(browserAt < searchAt, '浏览优先：本体对象列表应排在名称查找表单之前');
+assert.match(html, /<details class="panel-fold" id="ontology-actions-fold"/, '整理动作应收进 details#ontology-actions-fold');
+const actionsAt = html.indexOf('id="ontology-actions-fold"');
+const reviewAt = html.indexOf('id="ontology-review"');
+assert.ok(reviewAt > actionsAt, '整理工具条应位于整理 details 内');
+assert.match(html, /actionsFold\.open = true/, '选中对象时应自动展开整理折叠区');
+assert.match(html, /<summary>备份与导出<\/summary>/, '导出导入应收进备份 details');
+
 // ② switchView('library') 进页自动加载浏览数据，无需任何配置动作
 assert.match(html, /if \(v === 'library'\) \{[\s\S]*?loadOntologyStats[\s\S]*?filterOntology[\s\S]*?loadOntologyEdges/, "switchView 未在 library 视图自动加载浏览数据");
 
