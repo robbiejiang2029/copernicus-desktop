@@ -110,7 +110,9 @@ button:disabled { filter:grayscale(.8); opacity:.6 }
 body { user-select:none; -webkit-user-select:none }
 input, textarea, [contenteditable="true"],
 #chat-messages, #fs-chat-messages, #legacy-chat-results,
-#ontology-evidence, #task-modal-body, .msg-bubble {
+#ontology-evidence, #task-modal-body, .msg-bubble,
+/* 连接说明卡内容区可复制（对齐 Today：连接界面的说明文字默认可选） */
+.preset-intro-section {
   user-select:text; -webkit-user-select:text; cursor:text
 }
 button, summary, select { user-select:none!important; -webkit-user-select:none!important; cursor:pointer }

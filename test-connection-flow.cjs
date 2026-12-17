@@ -18,6 +18,7 @@ ok(css.includes('user-select:none!important; -webkit-user-select:none!important'
 for (const sel of ['#chat-messages', '#fs-chat-messages', '#legacy-chat-results', '#ontology-evidence', '#task-modal-body', 'input, textarea']) {
   ok(css.includes(sel), `恢复可选场景：${sel}`);
 }
+ok(css.includes('.preset-intro-section'), '连接说明卡内容区可复制（对齐 Today 范式：连接界面说明文字可选）');
 
 // ② today 页连接引导：无连接器时的唯一入口（哲学⑧：不用去设置页翻）
 ok(today.includes("invoke('cmd_list_connector_configs')"), 'today 拉取连接器配置');
