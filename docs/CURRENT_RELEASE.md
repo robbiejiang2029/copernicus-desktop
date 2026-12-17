@@ -89,6 +89,21 @@ GitHub Release `v0.5.0` 新增 Intel Mac 资产 `Copernicus_0.5.0_x64.dmg`（资
 
 诚实边界：DMG 未签名、未公证；**原机验收仍需用户在 Intel Mac 上执行六项：① 启动 ② TCC 权限 ③ 资料扫描 ④ Keychain ⑤ 连接器 ⑥ 卸载**。Intel Mac 原机验收完成前，不宣称 0.5.0 Intel 平台发行验证完成。
 
+### 2026-12-17 14:30 Intel Mac 原机验收回填（用户测试记录归档）
+
+测试方在 Intel Mac 原机（macOS 15.7.4）完成验收并产出测试记录，已归档为 `docs/Copernicus_0.5.0_IntelMac用户测试记录.md`。六项原机验收的真实状态：
+
+- ① 启动 ✅（菜单栏出现 Copernicus，无 Gatekeeper 拦截）；二进制 `file` 确认 x86_64
+- ④ Keychain ✅ 空态正确（无凭证条目，与 connector/channel 全空一致）
+- ② TCC ⚠️ 部分受限（测试终端无屏幕录制/辅助功能权限，UI 自动化截屏未做；Info.plist 无 NS*UsageDescription，与阶段 2 计划一致）
+- ③ 资料扫描 ⏭️ 未实跑（需要真实目录授权触发 TCC 弹窗，留人工）
+- ⑤ 连接器 ⏭️ 未配置（connector/channel 全空，端到端待真实数据；但飞书/企业微信/Slack 端点用假密钥实测 3/3 可达且返回字段与解析逻辑匹配，配真 Key 即通）
+- ⑥ 卸载 ⏭️ 跳过（用户在用，不做破坏性验证）
+
+质量门：Node 回归 18/18 全绿（零回归）、`node --check` 2/2、`hdiutil verify` VALID；Rust cargo 测试因原机无工具链未执行（Windows 侧 170/170 与 GitHub CI 已覆盖）。数据迁移验证：34 张表、旧数据保留（messages 109 条、audit_logs 6 条未丢）、设备身份自动注册（macos/x86_64 + 四项能力快照）。深度验证确认通道配 Key→Keychain、目录授权→真实读盘、扫盘→自动建本体（六类规则抽取+置信度+复核治理）、防假授权设计均真实现。
+
+**Intel Mac 结论：阶段 0-3 底座可用；剩余为 ①人工 UI 走查（补 TCC 授权后自动化）、②真实连接器/通道端到端、③有 Rust 工具链机器补 cargo 全量。整体发行验证状态以此为准，不再宣称"原机验收未开始"。**
+
 ### 2026-12-17 12:10 重启后复验：UI 视觉验证完成；"机器级 Chromium 故障"结论被推翻，根因修正
 
 用户重启机器后复验，**昨日"该机器所有新 Chromium 进程全部故障"的结论不成立**，如实更正：
