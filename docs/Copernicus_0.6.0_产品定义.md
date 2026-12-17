@@ -124,9 +124,11 @@ Copernicus 吸收以下交互原则。
 
 聊天里的外部链接按 Paseo 四段式授权打开（设计哲学⑬范式库实证）：①先分类——网页链接（http/https）点击后直接在系统浏览器打开，其他协议一律先授权（deny-by-default），javascript/data/file 等可执行或本地资源类协议在命令层一律拒绝，http(s) 内嵌账号凭证的链接一律拒绝；②协议级持久化允许清单 + "始终允许该协议"复选框（默认不勾选），打开动作全应用只经 `cmd_open_external_link` 一条命令路径，不直接 shell open；③确认框同 URL 去重防风暴；④generation guard——设置页重置清单时递增世代号，过期确认框的授权写入被服务端丢弃。设置 › 资料与隐私 › 外链授权 可查看、逐项撤回或重置，全部动作写审计，审计中的 URL 先过敏感键值脱敏。
 
-### 深链回调校验（实现注记，2026-12-18）
+### 深链回调校验与 OAuth 授权码交换（实现注记，2026-12-18）
 
-通道 OAuth 回调走自定义深链 `copernicus-connector://auth?code=…&state=…`，入口按 Pachat 偏执校验口径（设计哲学⑬范式库实证）：state 过严格白名单（base64url 43–128，本方生成）、code 过保守白名单（只拒注入向量）、结构逐项拒绝（不允许 username/password/port，host 恰为 auth，无 path/fragment，code/state 各恰好一个，总长 ≤2048）；三分类 auth/website/ignored，**格式不符一律静默忽略只记 reason（机器标签），不弹窗不打扰**；website 交外链唯一打开路径，全部动作写审计且 token 值不入日志。诚实边界：OAuth 交换链路尚未接入，校验通过不登录只审计（`cmd_handle_deep_link` 为唯一入口，交换接入时复用判定结果）。
+通道 OAuth 回调走自定义深链 `copernicus-connector://auth?code=…&state=…`，入口按 Pachat 偏执校验口径（设计哲学⑬范式库实证）：state 过严格白名单（base64url 43–128，本方生成）、code 过保守白名单（只拒注入向量）、结构逐项拒绝（不允许 username/password/port，host 恰为 auth，无 path/fragment，code/state 各恰好一个，总长 ≤2048）；三分类 auth/website/ignored，**格式不符一律静默忽略只记 reason（机器标签），不弹窗不打扰**；website 交外链唯一打开路径，全部动作写审计且 token 值不入日志。
+
+**授权码交换链路已接入（2026-12-18 本批）**：发起（`cmd_start_channel_oauth`）为通道登记 pending 并生成本方 state（64 位，10 分钟 TTL，同通道旧请求自动作废，可随时取消 `cmd_cancel_channel_oauth`）；回调（`cmd_handle_deep_link` 唯一入口）复用偏执校验判定，state 必须匹配本方 pending（防 CSRF，一次性消费防重放），随后向通道配置的 token endpoint 发起标准 OAuth2 form 交换（grant_type=authorization_code），交换客户端 no_proxy 直连（凭证请求不经代理，缩小 secret 暴露面）；access_token 只存系统凭证库（`channel:{id}:access_token`），交换成功后通道回到「未测试」状态由用户走既有「测试认证」确认，不冒充已验证。token endpoint 白名单 fail-closed：https 任意主机，http 仅限本机回环（127.0.0.1/localhost，本地联测口径）。失败一律机器标签如实落审计（state_unknown/state_consumed/state_expired/secret_missing/http_<n>/no_access_token 等），token/code/state 本体只记长度。诚实边界：交换逻辑已用本地真实 HTTP 端点验证请求编码与响应解析，**尚未与真实第三方 OAuth 服务联测**（需用户配置真实通道后实测）；授权页由前端经外链唯一打开路径进系统浏览器，登录不进客户端窗口。
 
 ## 七、桌面多智能体与群聊
 
