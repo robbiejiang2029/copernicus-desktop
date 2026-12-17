@@ -20,6 +20,16 @@ for (const sel of ['#chat-messages', '#fs-chat-messages', '#legacy-chat-results'
 }
 ok(css.includes('.preset-intro-section'), '连接说明卡内容区可复制（对齐 Today 范式：连接界面说明文字可选）');
 
+// ①-b 控制台直达：路径替用户铺好，只差复制 key（哲学⑧）；后端白名单 fail-closed
+const libRs = fs.readFileSync('src-tauri/src/lib.rs', 'utf8');
+const daemonRs = fs.readFileSync('src-tauri/src/daemon.rs', 'utf8');
+ok(libRs.includes('cmd_open_connector_console'), '后端命令已注册：cmd_open_connector_console');
+ok(daemonRs.includes('fn connector_console_url') && daemonRs.includes('https://api.slack.com/apps'), '控制台 URL 白名单在代码内（feishu/wecom/slack）');
+ok(html.includes('preset-intro-console'), '说明卡有打开控制台按钮');
+ok(html.includes("cmd_open_connector_console'") || html.includes('cmd_open_connector_console'), '前端调用控制台直达命令');
+ok(html.includes('preset-intro-console-url'), '备用路径：控制台 URL 以可选文本展示');
+ok(langsPost.includes('"打开控制台"') && langsPost.includes('"已在系统浏览器打开控制台"'), '控制台直达 i18n 键在位');
+
 // ② today 页连接引导：无连接器时的唯一入口（哲学⑧：不用去设置页翻）
 ok(today.includes("invoke('cmd_list_connector_configs')"), 'today 拉取连接器配置');
 ok(today.includes('把日历、邮箱接入哥白尼，成果进对话与本体'), '引导文案在位');

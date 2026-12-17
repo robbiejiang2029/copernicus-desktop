@@ -425,6 +425,10 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
     <section class="preset-intro-section" id="preset-intro-steps-section">
       <strong id="preset-intro-steps-title"></strong>
       <ol id="preset-intro-steps"></ol>
+      <div class="row" id="preset-intro-console-row" style="margin:8px 0 0;align-items:center" hidden>
+        <button type="button" class="btn" id="preset-intro-console"></button>
+        <span id="preset-intro-console-url" style="font-size:11px;color:var(--muted);word-break:break-all"></span>
+      </div>
     </section>
     <div class="row" style="margin-top:10px">
       <button type="button" class="btn" onclick="document.getElementById('preset-intro-dialog').close()"></button>
@@ -1821,6 +1825,15 @@ function openPresetIntro(preset) {
   // 分步引导：有真实凭证路径的才给步骤（planned/limited 没有执行路径，不画假步骤）
   const steps = PRESET_CREDENTIAL_STEPS[preset.configMode === 'local_folder' ? 'local_folder' : preset.id];
   const section = document.getElementById('preset-intro-steps-section');
+  // 控制台直达（哲学⑧：路径替用户铺好，只差复制 key 那一步）。
+  // URL 来自前端常量映射，后端另有白名单二次校验，未知平台直接拒绝。
+  const CONSOLE_URLS = {
+    feishu: 'https://open.feishu.cn/app',
+    wecom: 'https://work.weixin.qq.com/wework_admin/frame#apps',
+    slack: 'https://api.slack.com/apps'
+  };
+  const consoleRow = document.getElementById('preset-intro-console-row');
+  const consoleUrl = CONSOLE_URLS[preset.id];
   if (steps) {
     section.hidden = false;
     document.getElementById('preset-intro-steps-title').textContent = uiText('如何获取凭证');
@@ -1831,8 +1844,24 @@ function openPresetIntro(preset) {
       item.textContent = uiText(step);
       list.append(item);
     }
+    if (consoleUrl) {
+      consoleRow.hidden = false;
+      const consoleButton = document.getElementById('preset-intro-console');
+      consoleButton.textContent = uiText('打开控制台');
+      consoleButton.onclick = async () => {
+        try {
+          await invoke('cmd_open_connector_console', { platform: preset.id });
+          showToast(uiText('已在系统浏览器打开控制台'));
+        } catch (error) { showToast(String(error)); }
+      };
+      // 备用路径：按钮打不开时用户可复制 URL 自行粘贴到浏览器（说明卡内容区可选）
+      document.getElementById('preset-intro-console-url').textContent = consoleUrl;
+    } else {
+      consoleRow.hidden = true;
+    }
   } else {
     section.hidden = true;
+    consoleRow.hidden = true;
   }
   const cancel = dialog.querySelector('.row .btn');
   cancel.textContent = uiText('稍后再说');

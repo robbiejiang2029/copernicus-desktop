@@ -2082,6 +2082,68 @@ pub async fn cmd_open_ollama_download() -> Result<(), String> {
     }
 }
 
+/// 连接器/通道凭证控制台白名单（代码内常量，不接外部输入）。
+/// Paseo 式 fail-closed：不在清单一律拒绝打开。
+fn connector_console_url(platform: &str) -> Option<&'static str> {
+    match platform {
+        "feishu" => Some("https://open.feishu.cn/app"),
+        "wecom" => Some("https://work.weixin.qq.com/wework_admin/frame#apps"),
+        "slack" => Some("https://api.slack.com/apps"),
+        _ => None,
+    }
+}
+
+/// 打开连接器/通道的凭证控制台页（系统浏览器）。哲学⑧：把路径替用户铺好，
+/// 用户只需到控制台复制 key；URL 全部来自代码内白名单，未知平台直接拒绝。
+#[tauri::command]
+pub async fn cmd_open_connector_console(platform: String) -> Result<(), String> {
+    let url = connector_console_url(&platform)
+        .ok_or_else(|| format!("未知的连接平台，已拒绝打开：{platform}"))?;
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(url)
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+    #[cfg(all(not(target_os = "macos"), target_os = "windows"))]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        Err(format!("请手动访问 {url}"))
+    }
+}
+
+#[cfg(test)]
+mod connector_console_tests {
+    use super::connector_console_url;
+
+    #[test]
+    fn whitelist_returns_known_consoles() {
+        assert_eq!(connector_console_url("feishu"), Some("https://open.feishu.cn/app"));
+        assert_eq!(
+            connector_console_url("wecom"),
+            Some("https://work.weixin.qq.com/wework_admin/frame#apps")
+        );
+        assert_eq!(connector_console_url("slack"), Some("https://api.slack.com/apps"));
+    }
+
+    #[test]
+    fn rejects_unknown_platforms_fail_closed() {
+        assert_eq!(connector_console_url("local_folder"), None);
+        assert_eq!(connector_console_url(""), None);
+        assert_eq!(connector_console_url("https://evil.example.com"), None);
+        assert_eq!(connector_console_url("FEISHU"), None);
+    }
+}
+
 /// 已授权目录路径清单（静默重扫用）。读失败返回空清单：重扫是增益动作，
 /// 没有目录就什么都不做，不编造也不报错打扰。
 fn list_indexed_root_paths(db: &Connection) -> Vec<String> {
