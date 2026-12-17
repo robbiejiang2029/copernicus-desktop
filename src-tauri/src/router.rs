@@ -456,6 +456,62 @@ pub async fn cmd_test_local_model(app: AppHandle) -> Result<bool, String> {
         .is_ok())
 }
 
+/// 启动时自动唤醒的结果分类：状态稳定键由前端渲染。
+/// ready/awake = 可用；not_installed = 本机未安装；not_running = 已安装但拉起失败；
+/// unreachable = 服务地址不可达（自定义地址不代为拉起）。
+#[derive(Serialize)]
+pub struct LocalModelWake {
+    pub status: String,
+    pub base_url: String,
+    pub model: String,
+}
+
+#[tauri::command]
+pub async fn cmd_wake_local_model(app: AppHandle) -> Result<LocalModelWake, String> {
+    let daemon = app.state::<crate::daemon::Daemon>();
+    let router = daemon.router.lock().await;
+    let base_url = router.local_url.trim_end_matches('/').to_string();
+    let model = router.local_model.clone();
+    drop(router);
+    let wake = |status: &str| {
+        Ok(LocalModelWake {
+            status: status.to_string(),
+            base_url: base_url.clone(),
+            model: model.clone(),
+        })
+    };
+    let client = ollama_client(&base_url)
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let url = format!("{base_url}/api/tags");
+    if client.get(&url).send().await.is_ok() {
+        return wake("ready");
+    }
+    // 只有本机默认地址才代为拉起；自定义地址不属于可控进程，不代启。
+    if base_url != "http://127.0.0.1:11434" {
+        return wake("unreachable");
+    }
+    if tokio::net::TcpStream::connect("127.0.0.1:11434")
+        .await
+        .is_ok()
+    {
+        // 端口有监听但 /api/tags 失败：服务异常，不做拉起动作，如实上报。
+        return wake("unreachable");
+    }
+    if resolve_ollama_candidate(ollama_candidates()).is_none() {
+        return wake("not_installed");
+    }
+    start_installed_ollama()?;
+    for _ in 0..20 {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        if client.get(&url).send().await.is_ok() {
+            return wake("awake");
+        }
+    }
+    wake("not_running")
+}
+
 #[derive(Serialize)]
 pub struct LocalModelStatus {
     pub base_url: String,

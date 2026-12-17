@@ -1332,7 +1332,11 @@ pub async fn cmd_save_channel_config(
         .ok_or_else(|| "通道保存失败".into())
 }
 
-async fn test_channel(provider: &str, account_id: &str, secret: &str) -> Result<(), String> {
+async fn test_channel(
+    provider: &str,
+    account_id: &str,
+    secret: &str,
+) -> Result<Option<u32>, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
         .build()
@@ -1373,22 +1377,52 @@ async fn test_channel(provider: &str, account_id: &str, secret: &str) -> Result<
         "slack" => body.get("ok").and_then(|value| value.as_bool()) == Some(true),
         _ => false,
     };
-    if success {
-        Ok(())
-    } else {
-        Err(format!(
+    if !success {
+        return Err(format!(
             "通道认证失败（HTTP {status}）：{}",
             body.get("msg")
                 .or_else(|| body.get("errmsg"))
                 .or_else(|| body.get("error"))
                 .and_then(|value| value.as_str())
                 .unwrap_or("请核对应用标识、密钥和权限")
-        ))
+        ));
     }
+    // 认证通过后的第一条真实成果：飞书用刚取到的凭证真实查询机器人所在会话数。
+    // 查询失败（权限未开通等）不影响连接成立，如实返回 None 不编造数字。
+    let first_result = match provider {
+        "feishu" => {
+            let Some(token) = body
+                .get("tenant_access_token")
+                .and_then(|value| value.as_str())
+            else {
+                return Ok(None);
+            };
+            let chats = client
+                .get("https://open.feishu.cn/open-apis/im/v1/chats")
+                .query(&[("page_size", "100")])
+                .bearer_auth(token)
+                .send()
+                .await;
+            match chats {
+                Ok(chats) => chats
+                    .json::<serde_json::Value>()
+                    .await
+                    .ok()
+                    .and_then(|body| {
+                        body["data"]["items"]
+                            .as_array()
+                            .map(|items| items.len() as u32)
+                    }),
+                Err(_) => None,
+            }
+        }
+        _ => None,
+    };
+    Ok(first_result)
 }
 
 #[tauri::command]
-pub async fn cmd_test_channel_config(app: AppHandle, id: String) -> Result<(), String> {
+pub async fn cmd_test_channel_config(app: AppHandle, id: String) -> Result<Option<u32>, String> {
     let (provider, account_id, credential_ref) = {
         let daemon = app.state::<Daemon>();
         let db = daemon.db.lock().unwrap();
@@ -1638,15 +1672,30 @@ fn load_grant(
     }))
 }
 
-fn folder_exists_for(
+/// 授权动作的真实回赠：对目标文件夹真实 read_dir 计数顶层条目。
+/// 这个真实读取在 macOS 上会触发 TCC 弹窗；被拒绝时返回 Denied 信号，不冒充成功。
+fn grant_folder_feedback(
     capability: &crate::permissions::PermissionCapability,
+    recorded_folder: Option<&str>,
     home: Option<&std::path::Path>,
-) -> bool {
-    match capability.default_relative_path {
-        None => true,
-        Some(relative) => home
-            .map(|home| home.join(relative).is_dir())
-            .unwrap_or(false),
+) -> (Option<u64>, bool) {
+    if capability.kind != "folder" {
+        return (None, false);
+    }
+    let target: std::path::PathBuf = match recorded_folder {
+        Some(path) => std::path::PathBuf::from(path),
+        None => match capability.default_relative_path.zip(home) {
+            Some((relative, home)) => home.join(relative),
+            None => return (None, false),
+        },
+    };
+    match std::fs::read_dir(&target) {
+        Ok(entries) => {
+            let count = entries.filter_map(Result::ok).count() as u64;
+            (Some(count), false)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => (None, true),
+        Err(_) => (None, false),
     }
 }
 
@@ -1665,20 +1714,22 @@ fn capability_views_with_home(
     let mut views = Vec::new();
     for capability in crate::permissions::CAPABILITIES {
         let grant = load_grant(db, capability.capability_id)?;
-        // 文件夹真实信号："其他本地文件夹"按用户选择的路径判断存在性，
-        // 未选路径即信号缺失（不算已授权）；默认文件夹能力按主目录下默认路径判断；
-        // 路径失效如实降级，不冒充已连接。
+        // 文件夹真实信号：真实 read_dir 读盘分类（可读/被拒/缺失），
+        // 不做纯存在性推断——"其他本地文件夹"未选路径即信号缺失（不算已授权）；
+        // 路径失效或系统拒绝读取都如实降级，不冒充已连接。
         let recorded_folder = grant.as_ref().and_then(|record| record.folder.as_deref());
-        let folder_ok =
+        let folder_signal =
             if capability.capability_id == "local.custom_folder" || recorded_folder.is_some() {
                 recorded_folder
-                    .map(|path| std::path::Path::new(path).is_dir())
-                    .unwrap_or(false)
+                    .map(|path| crate::permissions::FolderSignal::probe(std::path::Path::new(path)))
+                    .unwrap_or(crate::permissions::FolderSignal::Missing)
             } else {
-                folder_exists_for(capability, home)
+                home.and_then(|home| folder_default_path(capability, home))
+                    .map(|path| crate::permissions::FolderSignal::probe(&path))
+                    .unwrap_or(crate::permissions::FolderSignal::Missing)
             };
         let (state, detail_key) =
-            crate::permissions::derive_capability_state(capability, grant.as_ref(), folder_ok);
+            crate::permissions::derive_capability_state(capability, grant.as_ref(), folder_signal);
         views.push(PermissionCapabilityView {
             capability_id: capability.capability_id.to_string(),
             kind: capability.kind.to_string(),
@@ -1694,6 +1745,16 @@ fn capability_views_with_home(
         });
     }
     Ok(views)
+}
+
+/// 文件夹类能力在主目录下的默认路径（供授权回赠与信号探测共用）。
+fn folder_default_path(
+    capability: &crate::permissions::PermissionCapability,
+    home: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    capability
+        .default_relative_path
+        .map(|relative| home.join(relative))
 }
 
 #[tauri::command]
@@ -1739,13 +1800,26 @@ fn resolve_grant_folder(
     }
 }
 
+/// 授权动作的真实回赠结果：授权成功时携带真实读盘证据；
+/// 系统拒绝读取时给稳定键，前端渲染「打开系统设置」入口。
+#[derive(Debug, Serialize)]
+pub struct PermissionGrantOutcome {
+    pub capability_id: String,
+    pub decision: String,
+    pub folder: Option<String>,
+    /// 真实 read_dir 读到的顶层条目数（授权即真实读取，非占位值）。
+    pub entries_seen: Option<u64>,
+    /// 系统拒绝读取时为 detail_permission_folder_denied，前端提供打开系统设置入口。
+    pub detail_key: Option<String>,
+}
+
 #[tauri::command]
 pub async fn cmd_set_permission_grant(
     app: AppHandle,
     capability_id: String,
     decision: String,
     folder: Option<String>,
-) -> Result<(), String> {
+) -> Result<PermissionGrantOutcome, String> {
     if !crate::permissions::valid_decision(&decision) {
         return Err("授权决定只能是 granted、skipped 或 revoked".into());
     }
@@ -1763,7 +1837,55 @@ pub async fn cmd_set_permission_grant(
         rusqlite::params![capability.capability_id, decision, folder_path],
     )
     .map_err(|error| error.to_string())?;
-    Ok(())
+    // 授权即真实读盘回赠：计数顶层条目（macOS 上此读取触发 TCC 弹窗）；
+    // 被系统拒绝时如实返回拒绝说明键，不冒充授权成功。
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .ok()
+        .map(std::path::PathBuf::from);
+    let (entries_seen, denied) = if decision == "granted" {
+        grant_folder_feedback(capability, folder_path.as_deref(), home.as_deref())
+    } else {
+        (None, false)
+    };
+    Ok(PermissionGrantOutcome {
+        capability_id: capability.capability_id.to_string(),
+        decision,
+        folder: folder_path,
+        entries_seen,
+        detail_key: if denied {
+            Some(crate::permissions::DETAIL_FOLDER_DENIED.to_string())
+        } else {
+            None
+        },
+    })
+}
+
+/// 打开系统的隐私权限设置面板（macOS 打开 TCC 隐私页；Windows 打开系统设置）。
+/// 供文件夹授权被系统拒绝（macOS TCC）后的真实恢复路径使用。
+#[tauri::command]
+pub async fn cmd_open_system_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+    #[cfg(all(not(target_os = "macos"), target_os = "windows"))]
+    {
+        // Windows 没有 TCC 文件夹授权；打开系统设置的隐私页作为通用入口。
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", "ms-settings:privacy"])
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        Err("当前平台没有已接线的系统设置入口".into())
+    }
 }
 
 // ── 设备对象（0.5.0 阶段 3）─────────────────────────────────────────────────
@@ -3635,7 +3757,7 @@ mod writing_draft_tests {
 }
 
 #[tauri::command]
-pub fn cmd_export_writing_draft(
+pub async fn cmd_export_writing_draft(
     app: AppHandle,
     title: String,
     content: String,
@@ -3652,15 +3774,20 @@ pub fn cmd_export_writing_draft(
     } else {
         title.trim().chars().take(120).collect()
     };
-    let Some(path) = app
-        .dialog()
-        .file()
-        .set_title("保存可编辑文稿")
-        .set_file_name(writing_draft_file_name(&title))
-        .add_filter("Markdown 文稿", &["md"])
-        .blocking_save_file()
-        .and_then(|path| path.into_path().ok())
-    else {
+    // 对话框在专用阻塞线程打开，避免占死 macOS 主线程
+    let dialog_title = title.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("保存可编辑文稿")
+            .set_file_name(writing_draft_file_name(&dialog_title))
+            .add_filter("Markdown 文稿", &["md"])
+            .blocking_save_file()
+            .and_then(|path| path.into_path().ok())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(path) = picked else {
         return Ok(None);
     };
     write_new_writing_draft(&path, &title, &content)?;
@@ -4655,7 +4782,11 @@ mod business_flow_tests {
             .find(|c| c.capability_id == "capture.screen")
             .unwrap();
         let grant_row = load_grant(&db, "capture.screen").unwrap();
-        let (state, _) = derive_capability_state(screen, grant_row.as_ref(), true);
+        let (state, _) = derive_capability_state(
+            screen,
+            grant_row.as_ref(),
+            crate::permissions::FolderSignal::Readable,
+        );
         assert_eq!(
             state.as_str(),
             "unsupported_platform",
@@ -5779,14 +5910,20 @@ fn inspect_code_project(path: &str, git: &std::path::Path) -> Result<CodeProject
 }
 
 #[tauri::command]
-pub fn cmd_pick_code_project(app: AppHandle) -> Option<String> {
+pub async fn cmd_pick_code_project(app: AppHandle) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
-    app.dialog()
-        .file()
-        .set_title("选择代码项目")
-        .blocking_pick_folder()
-        .and_then(|path| path.into_path().ok())
-        .map(|path| path.to_string_lossy().into_owned())
+    // 对话框在专用阻塞线程打开，避免占死 macOS 主线程
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("选择代码项目")
+            .blocking_pick_folder()
+            .and_then(|path| path.into_path().ok())
+            .map(|path| path.to_string_lossy().into_owned())
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[tauri::command]
@@ -9443,39 +9580,57 @@ pub struct BackupReport {
 }
 
 #[tauri::command]
-pub fn cmd_pick_index_directory(app: AppHandle) -> Option<String> {
+pub async fn cmd_pick_index_directory(app: AppHandle) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
-    app.dialog()
-        .file()
-        .set_title("选择要建立本地知识库的文件夹")
-        .blocking_pick_folder()
-        .and_then(|path| path.into_path().ok())
-        .map(|path| path.to_string_lossy().into_owned())
+    // 对话框在专用阻塞线程打开，避免占死 macOS 主线程
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("选择要建立本地知识库的文件夹")
+            .blocking_pick_folder()
+            .and_then(|path| path.into_path().ok())
+            .map(|path| path.to_string_lossy().into_owned())
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[tauri::command]
-pub fn cmd_pick_database_backup_destination(app: AppHandle) -> Option<String> {
+pub async fn cmd_pick_database_backup_destination(app: AppHandle) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
-    app.dialog()
-        .file()
-        .set_title("保存 Copernicus 完整备份")
-        .set_file_name("Copernicus-Backup.db")
-        .add_filter("SQLite 数据库", &["db"])
-        .blocking_save_file()
-        .and_then(|path| path.into_path().ok())
-        .map(|path| path.to_string_lossy().into_owned())
+    // 对话框在专用阻塞线程打开，避免占死 macOS 主线程
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("保存 Copernicus 完整备份")
+            .set_file_name("Copernicus-Backup.db")
+            .add_filter("SQLite 数据库", &["db"])
+            .blocking_save_file()
+            .and_then(|path| path.into_path().ok())
+            .map(|path| path.to_string_lossy().into_owned())
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[tauri::command]
-pub fn cmd_pick_database_restore_source(app: AppHandle) -> Option<String> {
+pub async fn cmd_pick_database_restore_source(app: AppHandle) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
-    app.dialog()
-        .file()
-        .set_title("选择 Copernicus 完整备份")
-        .add_filter("SQLite 数据库", &["db"])
-        .blocking_pick_file()
-        .and_then(|path| path.into_path().ok())
-        .map(|path| path.to_string_lossy().into_owned())
+    // 对话框在专用阻塞线程打开，避免占死 macOS 主线程
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("选择 Copernicus 完整备份")
+            .add_filter("SQLite 数据库", &["db"])
+            .blocking_pick_file()
+            .and_then(|path| path.into_path().ok())
+            .map(|path| path.to_string_lossy().into_owned())
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 fn sqlite_integrity(conn: &Connection) -> Result<(), String> {

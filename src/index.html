@@ -673,20 +673,29 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
 
       <div class="settings-section">
         <h2>通道</h2>
-        <p>连接协作与消息服务。密钥只保存在系统凭证库，首版只测试认证与只读权限。</p>
-        <form id="channel-editor">
-          <input type="hidden" id="channel-id">
-          <label>通道名称<input id="channel-name" maxlength="80" required placeholder="例如：公司飞书"></label>
-          <label>服务<select id="channel-provider"><option value="feishu">飞书</option><option value="wecom">企业微信</option><option value="slack">Slack</option></select></label>
-          <label>应用标识<input id="channel-account" required placeholder="飞书 App ID、企业微信 Corp ID；Slack 可填工作区名称"></label>
-          <label>应用密钥或令牌<input id="channel-secret" type="password" autocomplete="new-password" placeholder="留空沿用已保存的凭证"></label>
-          <label>所属空间<select id="channel-space"><option value="work">工作</option><option value="life">生活</option></select></label>
-          <label><input type="checkbox" id="channel-enabled" checked style="width:auto"> 启用此通道</label>
-          <div class="row"><button class="btn btn-primary" type="submit">保存通道</button><button class="btn" type="button" onclick="clearChannelEditor()">新建</button></div>
-          <output id="channel-result" aria-live="polite"></output>
-        </form>
+        <p>连接协作与消息服务。密钥只保存在系统凭证库，保存后自动测试认证。</p>
+        <div class="row" id="channel-quick-actions">
+          <button class="btn btn-primary" type="button" onclick="quickConnectChannel('feishu')">连接飞书</button>
+          <button class="btn btn-primary" type="button" onclick="quickConnectChannel('wecom')">连接企业微信</button>
+          <button class="btn btn-primary" type="button" onclick="quickConnectChannel('slack')">连接 Slack</button>
+        </div>
+        <details id="channel-advanced" style="margin-top:10px">
+          <summary>高级设置</summary>
+          <form id="channel-editor">
+            <input type="hidden" id="channel-id">
+            <label>一段码连接（可选）<input id="channel-paste" autocomplete="off" placeholder="粘贴 应用标识:密钥，自动拆分填充"></label>
+            <label>通道名称<input id="channel-name" maxlength="80" required placeholder="例如：公司飞书"></label>
+            <label>服务<select id="channel-provider"><option value="feishu">飞书</option><option value="wecom">企业微信</option><option value="slack">Slack</option></select></label>
+            <label>应用标识<input id="channel-account" required placeholder="飞书 App ID、企业微信 Corp ID；Slack 可填工作区名称"></label>
+            <label>应用密钥或令牌<input id="channel-secret" type="password" autocomplete="off" placeholder="留空沿用已保存的凭证"></label>
+            <label>所属空间<select id="channel-space"><option value="work">工作</option><option value="life">生活</option></select></label>
+            <label><input type="checkbox" id="channel-enabled" checked style="width:auto"> 启用此通道</label>
+            <div class="row"><button class="btn btn-primary" type="submit">保存通道</button><button class="btn" type="button" onclick="clearChannelEditor()">新建</button></div>
+            <output id="channel-result" aria-live="polite"></output>
+          </form>
+        </details>
         <div id="channel-configs" style="margin-top:12px"></div>
-        <p style="font-size:11px;color:var(--muted)">个人微信等待官方开放能力或稳定、可回执的用户控制路径，不使用非官方接口。</p>
+        <p style="font-size:11px;color:var(--muted)">个人微信等待官方开放能力或稳定、可回执的用户控制路径，不使用非官方接口。扫码 / OAuth 接入需在渠道开放平台配置回调，当前版本尚未接入；一段码粘贴是本版的一键路径。</p>
       </div>
 
       <div class="settings-section">
@@ -799,6 +808,7 @@ async function boot() {
     currentMode = state.mode;
     document.getElementById('work-mode').value = state.work_mode || 'work';
     updateStatusBar(state);
+    autoWakeLocalModel(state.local_model_ok);
     updateModeCards(currentMode);
     changeDraftSpace(state.work_mode || 'work');
     switchView(currentMode === 'fullscreen' ? 'fullscreen' : 'today');
@@ -971,6 +981,29 @@ function updateStatusBar(state) {
   document.getElementById('lbl-provider').textContent = state.cloud_provider && state.cloud_provider !== 'local' ? state.cloud_provider : (state.local_model_ok ? uiText('本机 AI') : uiText('本机 AI 离线'));
 }
 
+// 本机 AI 启动自动检测并拉起已安装的 Ollama：全程不用用户动手。
+// 中间态「检测中/唤醒中」；未安装与未启动分开提示，不冒充可用。
+async function autoWakeLocalModel(localModelOk) {
+  const dot = document.getElementById('dot-local');
+  const label = document.getElementById('lbl-provider');
+  if (localModelOk) return;
+  dot.className = 'status-dot dot-off';
+  label.textContent = uiText('本机 AI 检测中…');
+  let wake;
+  try { wake = await invoke('cmd_wake_local_model'); }
+  catch (error) { label.textContent = uiText('本机 AI 离线'); return; }
+  if (wake.status === 'ready' || wake.status === 'awake') {
+    dot.className = 'status-dot dot-ok';
+    label.textContent = uiText('本机 AI');
+    if (wake.status === 'awake') showToast(uiText('本机 AI 已自动唤醒'));
+    return;
+  }
+  label.textContent = wake.status === 'not_installed' ? uiText('本机 AI 未安装') : uiText('本机 AI 离线');
+  if (wake.status === 'not_installed') showToast(uiText('本机 AI 未安装：本机没有找到 Ollama，安装后自动接入'));
+  else if (wake.status === 'not_running') showToast(uiText('本机 AI 已安装但自动启动未成功，可手动打开 Ollama 后重试'));
+  else showToast(uiText('本机 AI 服务地址不可达，请检查本机 AI 服务地址设置'));
+}
+
 // ── Mode cards (settings) ──────────────────────────────────────
 function updateModeCards(mode) {
   ['spotlight','panel','fullscreen'].forEach(m => {
@@ -1123,8 +1156,15 @@ const PERMISSION_DETAIL_KEYS = {
   detail_permission_skipped: '你选择跳过。之后可随时在设置中授权',
   detail_permission_revoked: '已撤销。对应能力立即停用；已索引数据可在“我的资料”单独撤权',
   detail_permission_folder_missing: '默认文件夹当前不可用，可改用“其他本地文件夹”授权',
+  detail_permission_folder_denied: '系统拒绝了文件夹读取。点“打开系统设置”完成授权后回来重试',
   detail_permission_not_grantable: '当前版本没有此能力，不提供授权入口'
 };
+// 授权的真实回赠：展示真实读盘到的条目数；被系统拒绝时如实说明并引导打开系统设置。
+function showGrantOutcome(outcome) {
+  if (!outcome) return;
+  if (outcome.entries_seen != null) showToast(uiText('授权成功：已真实读取该文件夹') + ' ' + outcome.entries_seen + ' ' + uiText('项'));
+  if (outcome.detail_key === 'detail_permission_folder_denied') showToast(uiText('系统拒绝了文件夹读取，可打开系统设置授权后重试'));
+}
 async function loadPermissionCapabilities() {
   const target = document.getElementById('permission-capabilities');
   if (!target) return;
@@ -1143,6 +1183,18 @@ async function loadPermissionCapabilities() {
         const detail = document.createElement('small'); detail.textContent = uiText(detailKey);
         card.append(detail);
       }
+      // 系统拒绝读取（macOS TCC 等）：给真实恢复路径——打开系统设置，不冒充已连接。
+      if (capability.detail_key === 'detail_permission_folder_denied') {
+        const deniedActions = document.createElement('div'); deniedActions.className = 'row';
+        const openSettings = document.createElement('button'); openSettings.className = 'btn';
+        openSettings.textContent = uiText('打开系统设置');
+        openSettings.onclick = async () => {
+          try { await invoke('cmd_open_system_settings'); }
+          catch (error) { showToast(uiText('打开系统设置失败：') + error); }
+        };
+        deniedActions.append(openSettings);
+        card.append(deniedActions);
+      }
       // 真实信号透明：用户选过的文件夹路径直接展示，不藏在状态后面。
       if (capability.folder) {
         const folderLine = document.createElement('small');
@@ -1152,14 +1204,15 @@ async function loadPermissionCapabilities() {
       // 动作只接真实路径：授权/跳过/撤销写授权位；不可授权能力（屏幕捕获）不渲染按钮。
       // "其他本地文件夹"授权必须先经系统对话框真实选择路径，取消选择即不授权。
       const actions = document.createElement('div'); actions.className = 'row';
-      const button = (text, decision) => { const el = document.createElement('button'); el.className = 'btn'; el.textContent = text; el.onclick = async () => { await invoke('cmd_set_permission_grant', { capabilityId: capability.capability_id, decision }); await loadPermissionCapabilities(); }; actions.append(el); };
+      const button = (text, decision) => { const el = document.createElement('button'); el.className = 'btn'; el.textContent = text; el.onclick = async () => { try { const outcome = await invoke('cmd_set_permission_grant', { capabilityId: capability.capability_id, decision }); showGrantOutcome(outcome); } catch (error) { showToast(uiText('授权失败：') + error); } await loadPermissionCapabilities(); }; actions.append(el); };
       const grantCustomFolder = async () => {
         let selected;
         try { selected = await invoke('cmd_pick_index_directory'); }
         catch (error) { showToast(uiText('选择文件夹失败：') + error); return; }
         if (!selected) return;
         try {
-          await invoke('cmd_set_permission_grant', { capabilityId: capability.capability_id, decision: 'granted', folder: selected });
+          const outcome = await invoke('cmd_set_permission_grant', { capabilityId: capability.capability_id, decision: 'granted', folder: selected });
+          showGrantOutcome(outcome);
           await loadPermissionCapabilities();
         } catch (error) { showToast(uiText('授权失败：') + error); }
       };
@@ -1539,7 +1592,7 @@ function channelProviderLabel(provider) {
   return {feishu:uiText('飞书'),wecom:uiText('企业微信'),slack:'Slack'}[provider] || provider;
 }
 function clearChannelEditor() {
-  for (const id of ['channel-id','channel-name','channel-account','channel-secret']) document.getElementById(id).value = '';
+  for (const id of ['channel-id','channel-name','channel-account','channel-secret','channel-paste']) document.getElementById(id).value = '';
   document.getElementById('channel-provider').value = 'feishu';
   document.getElementById('channel-space').value = 'work';
   document.getElementById('channel-enabled').checked = true;
@@ -1554,6 +1607,24 @@ function editChannelConfig(config) {
   document.getElementById('channel-space').value = config.space;
   document.getElementById('channel-enabled').checked = config.enabled;
   document.getElementById('channel-editor').scrollIntoView({block:'center'});
+}
+// 一键连接：默认视图只有连接按钮；展开高级设置并预选服务，聚焦一段码粘贴框。
+function quickConnectChannel(provider) {
+  const editor = document.getElementById('channel-advanced');
+  if (editor) editor.open = true;
+  clearChannelEditor();
+  document.getElementById('channel-provider').value = provider;
+  document.getElementById('channel-paste')?.focus();
+}
+// WPS 式一段码：粘贴「应用标识:密钥」自动拆分填充；拆不出恰好两段时如实报错，不猜。
+function parseChannelPaste(raw) {
+  const segments = raw.split(/[:：;；,，\s|]+/).map(s => s.trim()).filter(Boolean);
+  if (segments.length !== 2 || segments.some(s => !s)) return null;
+  return { account: segments[0], secret: segments[1] };
+}
+function showChannelTestResult(count) {
+  if (count == null) showToast(uiText('通道认证成功'));
+  else showToast(uiText('通道认证成功：可见') + ' ' + count + ' ' + uiText('个会话'));
 }
 async function loadChannelConfigs() {
   const target = document.getElementById('channel-configs');
@@ -1570,7 +1641,7 @@ async function loadChannelConfigs() {
       const actions=document.createElement('div'); actions.className='row';
       const button=(label,action)=>{const el=document.createElement('button');el.className='btn';el.textContent=label;el.onclick=action;actions.append(el);};
       button(uiText('编辑'),()=>editChannelConfig(config));
-      button(uiText('测试认证'),async()=>{try{await invoke('cmd_test_channel_config',{id:config.id});showToast(uiText('通道认证成功'));}catch(error){showToast(String(error));}await loadChannelConfigs();});
+      button(uiText('测试认证'),async()=>{try{const count=await invoke('cmd_test_channel_config',{id:config.id});showChannelTestResult(count);}catch(error){showToast(String(error));}await loadChannelConfigs();});
       button(uiText('删除'),async()=>{if(!confirm(uiText('删除此通道配置和系统凭证？')))return;await invoke('cmd_delete_channel_config',{id:config.id});await loadChannelConfigs();});
       card.append(title,status,account);
       if(config.last_error){const error=document.createElement('div');error.style.color='var(--danger)';error.textContent=config.last_error;card.append(error);}
@@ -1588,13 +1659,28 @@ document.getElementById('channel-editor').onsubmit = async event => {
     document.getElementById('channel-result').textContent=uiText('已保存，正在自动测试认证…');
     // Today §4.2：保存即自动测试认证；失败原因直接给出，不让用户自己排查。
     try {
-      await invoke('cmd_test_channel_config',{id:saved.id});
-      document.getElementById('channel-result').textContent=uiText('已保存并自动测试认证通过');
+      const count=await invoke('cmd_test_channel_config',{id:saved.id});
+      if (count == null) showToast(uiText('通道认证成功'));
+      else showToast(uiText('通道认证成功：可见') + ' ' + count + ' ' + uiText('个会话'));
+      document.getElementById('channel-result').textContent = count == null
+        ? uiText('已保存并自动测试认证通过')
+        : uiText('已保存并自动测试认证通过：可见') + ' ' + count + ' ' + uiText('个会话');
     } catch (testError) {
       document.getElementById('channel-result').textContent=`${uiText('已保存，但自动测试认证失败：')}${testError}`;
     }
     await Promise.all([loadChannelConfigs(), loadConnectionOverview()]);
   } catch(error) { document.getElementById('channel-result').textContent=String(error); }
+};
+// 一段码输入：自动拆分填充应用标识与密钥。
+document.getElementById('channel-paste').oninput = event => {
+  const parsed = parseChannelPaste(event.target.value);
+  if (!parsed) return;
+  const account = document.getElementById('channel-account');
+  const secret = document.getElementById('channel-secret');
+  if (!account.value) account.value = parsed.account;
+  if (!secret.value) secret.value = parsed.secret;
+  event.target.value = '';
+  showToast(uiText('已自动拆分填充，核对后点“保存通道”'));
 };
 window.addEventListener('languagechange-ui', renderConnectorPresets);
 
