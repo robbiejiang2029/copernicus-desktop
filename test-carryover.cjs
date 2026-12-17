@@ -30,7 +30,7 @@ ok(today.includes("confirm(uiText('恢复后任务将按原指令继续执行。
 ok(today.includes("'任务已恢复，原指令不变'"), '成功提示复用既有文案');
 ok(today.includes("'恢复失败：'"), '失败如实展示');
 ok(today.includes('refreshToday()'), '恢复后刷新今天页');
-ok(today.includes('messages,tasks,approvals,progress,carryover,nightly]'), '拉取失败纳入统一失败态');
+ok(today.includes('messages,tasks,approvals,progress,carryover,nightly,connectors]'), '拉取失败纳入统一失败态');
 
 // ③ i18n ×7
 const keys = ['之前没做完的事', '暂停中', '恢复后任务将按原指令继续执行。继续？', '恢复失败：'];

@@ -738,7 +738,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
           <output id="connector-config-result" aria-live="polite"></output>
         </form>
         </details>
-        <div id="connector-configs" style="margin-top:12px"></div>
+        <div id="connector-configs-fold" style="margin-top:12px"></div>
       </div>
 
       <div class="settings-section">
@@ -764,7 +764,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
             <output id="channel-result" aria-live="polite"></output>
           </form>
         </details>
-        <div id="channel-configs" style="margin-top:12px"></div>
+        <div id="channel-configs-fold" style="margin-top:12px"></div>
         <p style="font-size:11px;color:var(--muted)">个人微信等待官方开放能力或稳定、可回执的用户控制路径，不使用非官方接口。扫码 / OAuth 接入需在渠道开放平台配置回调，当前版本尚未接入；一段码粘贴是本版的一键路径。</p>
       </div>
 
@@ -1255,6 +1255,8 @@ function editConnectorConfig(config) {
   document.getElementById('connector-space').value = config.space;
   document.getElementById('connector-path').value = config.path;
   document.getElementById('connector-enabled').checked = config.enabled;
+  // 编辑入口可能来自连接总览（折叠区此时未展开）：先展开再定位，避免滚不到
+  document.getElementById('connector-advanced').open = true;
   document.getElementById('connector-editor').scrollIntoView({block:'center'});
 }
 const CONNECTION_STATE_LABELS = {
@@ -1653,36 +1655,48 @@ async function loadConnectionOverview() {
     }
   } catch (error) { target.textContent = uiText('连接总览读取失败：') + error; }
 }
+// 已配置连接器：折叠成数量摘要，避免与「连接总览」平铺重复（2026-12-18 用户反馈整理）；
+// 有异常状态（empty/error）时自动展开，正常则收起。
 async function loadConnectorConfigs() {
-  const target = document.getElementById('connector-configs');
-  if (!target) return;
+  const host = document.getElementById('connector-configs-fold');
+  if (!host) return;
   try {
     const configs = await invoke('cmd_list_connector_configs');
-    target.replaceChildren();
-    if (!configs.length) { target.textContent = uiText('尚未配置连接器——从下方预设选择日历（ICS）或邮箱（EML），选好文件夹保存后自动测试接入'); return; }
-    for (const config of configs) {
-      const card = document.createElement('article'); card.className = 'task-item';
-      const title = document.createElement('strong'); title.textContent = config.name;
-      const status = document.createElement('div');
-      status.textContent = `${connectorKindLabel(config.kind)} · ${config.space === 'life' ? uiText('生活') : uiText('工作')} · ${config.enabled ? uiText('已启用') : uiText('已停用')} · ${config.item_count} 项 · ${config.status}`;
-      const path = document.createElement('small'); path.textContent = displayPath(config.path);
-      const actions = document.createElement('div'); actions.className = 'row';
-      const button = (label, action) => { const el=document.createElement('button'); el.className='btn'; el.textContent=label; el.onclick=action; actions.append(el); };
-      button(uiText('编辑'), () => editConnectorConfig(config));
-      button(uiText('测试'), async () => { await invoke('cmd_test_connector_config',{id:config.id}); await loadConnectorConfigs(); });
-      button(uiText('同步'), async () => {
-        if (!config.enabled) return showToast(uiText('请先启用此连接器'));
-        await indexDirectory(config.path);
-        await invoke('cmd_mark_connector_synced',{id:config.id});
-        await Promise.all([loadConnectorConfigs(),loadConnectorInsights()]);
-      });
-      button(uiText('删除'), async () => {
-        if (!confirm(uiText('删除此连接器配置？已索引资料可在“我的资料”中单独撤权。'))) return;
-        await invoke('cmd_delete_connector_config',{id:config.id}); await loadConnectorConfigs();
-      });
-      card.append(title,status,path,actions); target.append(card);
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = `${uiText('已配置的连接器')}（${configs.length}）`;
+    details.append(summary);
+    const target = document.createElement('div');
+    details.append(target);
+    if (!configs.length) {
+      target.textContent = uiText('尚未配置连接器——从上方预设选择日历（ICS）或邮箱（EML），选好文件夹保存后自动测试接入');
+    } else {
+      for (const config of configs) {
+        const card = document.createElement('article'); card.className = 'task-item';
+        const title = document.createElement('strong'); title.textContent = config.name;
+        const status = document.createElement('div');
+        status.textContent = `${connectorKindLabel(config.kind)} · ${config.space === 'life' ? uiText('生活') : uiText('工作')} · ${config.enabled ? uiText('已启用') : uiText('已停用')} · ${config.item_count} 项 · ${config.status}`;
+        const path = document.createElement('small'); path.textContent = displayPath(config.path);
+        const actions = document.createElement('div'); actions.className = 'row';
+        const button = (label, action) => { const el=document.createElement('button'); el.className='btn'; el.textContent=label; el.onclick=action; actions.append(el); };
+        button(uiText('编辑'), () => editConnectorConfig(config));
+        button(uiText('测试'), async () => { await invoke('cmd_test_connector_config',{id:config.id}); await loadConnectorConfigs(); });
+        button(uiText('同步'), async () => {
+          if (!config.enabled) return showToast(uiText('请先启用此连接器'));
+          await indexDirectory(config.path);
+          await invoke('cmd_mark_connector_synced',{id:config.id});
+          await Promise.all([loadConnectorConfigs(),loadConnectorInsights()]);
+        });
+        button(uiText('删除'), async () => {
+          if (!confirm(uiText('删除此连接器配置？已索引资料可在“我的资料”中单独撤权。'))) return;
+          await invoke('cmd_delete_connector_config',{id:config.id}); await loadConnectorConfigs();
+        });
+        card.append(title,status,path,actions); target.append(card);
+      }
+      if (configs.some(c => c.status === 'empty' || c.status === 'error')) details.open = true;
     }
-  } catch (error) { target.textContent = uiText('连接器配置读取失败：') + error; }
+    host.replaceChildren(details);
+  } catch (error) { host.textContent = uiText('连接器配置读取失败：') + error; }
 }
 function presetStatusLabel(status) {
   return {
@@ -1781,6 +1795,8 @@ function editChannelConfig(config) {
   document.getElementById('channel-secret').value = '';
   document.getElementById('channel-space').value = config.space;
   document.getElementById('channel-enabled').checked = config.enabled;
+  // 编辑入口可能来自连接总览：先展开高级设置再定位（同连接器）
+  document.getElementById('channel-advanced').open = true;
   document.getElementById('channel-editor').scrollIntoView({block:'center'});
 }
 // 一键连接：默认视图只有连接按钮；展开高级设置并预选服务，聚焦一段码粘贴框。
@@ -1801,30 +1817,40 @@ function showChannelTestResult(count) {
   if (count == null) showToast(uiText('通道认证成功'));
   else showToast(uiText('通道认证成功：可见') + ' ' + count + ' ' + uiText('个会话'));
 }
+// 已配置通道：与连接器列表一致的折叠摘要（避免与「连接总览」平铺重复）；error 状态自动展开。
 async function loadChannelConfigs() {
-  const target = document.getElementById('channel-configs');
-  if (!target) return;
+  const host = document.getElementById('channel-configs-fold');
+  if (!host) return;
   try {
     const configs = await invoke('cmd_list_channel_configs');
-    target.replaceChildren();
-    if (!configs.length) { target.textContent = uiText('尚未配置通道——选择飞书 / 企业微信 / Slack，填入账号密钥保存后自动测试认证'); return; }
-    for (const config of configs) {
-      const card=document.createElement('article'); card.className='task-item';
-      const title=document.createElement('strong'); title.textContent=config.name;
-      const status=document.createElement('div');
-      // 诚实状态：通道本版只有认证测试，没有数据同步——"ready"如实显示为仅认证通过。
-      status.textContent=`${channelProviderLabel(config.provider)} · ${config.space === 'life' ? uiText('生活') : uiText('工作')} · ${config.enabled ? uiText('已启用') : uiText('已停用')} · ${config.status === 'ready' ? uiText('仅认证通过') : config.status}`;
-      const account=document.createElement('small'); account.textContent=config.account_id;
-      const actions=document.createElement('div'); actions.className='row';
-      const button=(label,action)=>{const el=document.createElement('button');el.className='btn';el.textContent=label;el.onclick=action;actions.append(el);};
-      button(uiText('编辑'),()=>editChannelConfig(config));
-      button(uiText('测试认证'),async()=>{try{const count=await invoke('cmd_test_channel_config',{id:config.id});showChannelTestResult(count);}catch(error){showToast(String(error));}await loadChannelConfigs();});
-      button(uiText('删除'),async()=>{if(!confirm(uiText('删除此通道配置和系统凭证？')))return;await invoke('cmd_delete_channel_config',{id:config.id});await loadChannelConfigs();});
-      card.append(title,status,account);
-      if(config.last_error){const error=document.createElement('div');error.style.color='var(--danger)';error.textContent=config.last_error;card.append(error);}
-      card.append(actions);target.append(card);
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = `${uiText('已配置的通道')}（${configs.length}）`;
+    details.append(summary);
+    const target = document.createElement('div');
+    details.append(target);
+    if (!configs.length) { target.textContent = uiText('尚未配置通道——选择飞书 / 企业微信 / Slack，填入账号密钥保存后自动测试认证'); }
+    else {
+      for (const config of configs) {
+        const card=document.createElement('article'); card.className='task-item';
+        const title=document.createElement('strong'); title.textContent=config.name;
+        const status=document.createElement('div');
+        // 诚实状态：通道本版只有认证测试，没有数据同步——"ready"如实显示为仅认证通过。
+        status.textContent=`${channelProviderLabel(config.provider)} · ${config.space === 'life' ? uiText('生活') : uiText('工作')} · ${config.enabled ? uiText('已启用') : uiText('已停用')} · ${config.status === 'ready' ? uiText('仅认证通过') : config.status}`;
+        const account=document.createElement('small'); account.textContent=config.account_id;
+        const actions=document.createElement('div'); actions.className='row';
+        const button=(label,action)=>{const el=document.createElement('button');el.className='btn';el.textContent=label;el.onclick=action;actions.append(el);};
+        button(uiText('编辑'),()=>editChannelConfig(config));
+        button(uiText('测试认证'),async()=>{try{const count=await invoke('cmd_test_channel_config',{id:config.id});showChannelTestResult(count);}catch(error){showToast(String(error));}await loadChannelConfigs();});
+        button(uiText('删除'),async()=>{if(!confirm(uiText('删除此通道配置和系统凭证？')))return;await invoke('cmd_delete_channel_config',{id:config.id});await loadChannelConfigs();});
+        card.append(title,status,account);
+        if(config.last_error){const error=document.createElement('div');error.style.color='var(--danger)';error.textContent=config.last_error;card.append(error);}
+        card.append(actions);target.append(card);
+      }
+      if (configs.some(c => c.status === 'error')) details.open = true;
     }
-  } catch(error) { target.textContent=uiText('通道配置读取失败：')+error; }
+    host.replaceChildren(details);
+  } catch(error) { host.textContent=uiText('通道配置读取失败：')+error; }
 }
 document.getElementById('channel-editor').onsubmit = async event => {
   event.preventDefault();

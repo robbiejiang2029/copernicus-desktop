@@ -7,7 +7,7 @@ const commands = fs.readFileSync(`${__dirname}/src-tauri/src/lib.rs`, 'utf8');
 
 // User-configurable local connector center.
 assert.match(html, /id="connector-editor"/);
-assert.match(html, /id="connector-configs"/);
+assert.match(html, /id="connector-configs-fold"/);
 assert.match(html, /cmd_save_connector_config/);
 assert.match(html, /cmd_test_connector_config/);
 assert.match(html, /cmd_mark_connector_synced/);

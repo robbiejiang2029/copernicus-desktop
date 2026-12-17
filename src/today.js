@@ -160,12 +160,22 @@ async function refreshToday() {
   const request = ++todayRequest;
   dayItems.replaceChildren();
   renderSky();
-  const [messages, tasks, approvals, progress, carryover, nightly] = await Promise.allSettled([
+  const [messages, tasks, approvals, progress, carryover, nightly, connectors] = await Promise.allSettled([
     invoke('cmd_get_messages'), invoke('cmd_get_tasks'), invoke('cmd_get_pending_approvals'),
-    invoke('cmd_project_progress'), invoke('cmd_get_day_carryover'), invoke('cmd_get_nightly_status')
+    invoke('cmd_project_progress'), invoke('cmd_get_day_carryover'), invoke('cmd_get_nightly_status'),
+    invoke('cmd_list_connector_configs')
   ]);
   if (request !== todayRequest || mode !== workMode) return;
   renderProgress(progress.value || []);
+  // 连接引导：还没有任何连接器时，今天页给出唯一的入口（哲学⑧：不用去设置页里翻）
+  if (!(connectors.value || []).length) {
+    dayRow(uiText('连接'), uiText('把日历、邮箱接入哥白尼，成果进对话与本体'), uiText('去连接'), () => {
+      switchView('settings');
+      const group = document.getElementById('settings-group-connect');
+      if (group) group.open = true;
+      document.getElementById('connector-preset-catalog')?.scrollIntoView({block:'center'});
+    });
+  }
   // 跨天续做（V3.0 路线图承诺）：昨天开始前未完成的任务，专门入口 + 一次确认后恢复（恢复属副作用，哲学⑥）
   const carry = carryover.value || [];
   if (carry.length) {
@@ -221,7 +231,7 @@ async function refreshToday() {
   for (const task of (tasks.value || []).slice(0, 3 - dayItems.childElementCount)) {
     dayRow(taskLabel(task.status), task.title, uiText('查看任务'), () => showTaskResult(task.id));
   }
-  if ([messages,tasks,approvals,progress,carryover,nightly].some(item => item.status === 'rejected')) {
+  if ([messages,tasks,approvals,progress,carryover,nightly,connectors].some(item => item.status === 'rejected')) {
     dayRow(uiText('加载失败'), uiText('部分记录暂时无法读取'), uiText('重试'), refreshToday);
   } else if (!dayItems.childElementCount && !progressEntries.length) {
     const example = {

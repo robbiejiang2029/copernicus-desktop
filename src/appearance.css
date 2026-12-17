@@ -105,6 +105,16 @@ button:disabled { filter:grayscale(.8); opacity:.6 }
 @media(max-width:950px) { #topbar .mode-pill { order:3; width:100%; justify-content:space-around } .day-content { padding-top:104px } .skyline { transform:translateY(-12px) scale(.85); transform-origin:top } }
 @media(prefers-reduced-motion:reduce) { * { transition:none!important; animation:none!important } }
 
+/* 桌面应用不是网页：普通 UI 文字（标题、按钮、卡片、状态行）不响应拖选；
+   真正需要复制的内容场景恢复可选（0.6 用户反馈）。 */
+body { user-select:none; -webkit-user-select:none }
+input, textarea, [contenteditable="true"],
+#chat-messages, #fs-chat-messages, #legacy-chat-results,
+#ontology-evidence, #task-modal-body, .msg-bubble {
+  user-select:text; -webkit-user-select:text; cursor:text
+}
+button, summary, select { user-select:none!important; -webkit-user-select:none!important; cursor:pointer }
+
 #execution-overlay {
   position:fixed; z-index:10020; top:64px; right:18px;
   width:min(430px,calc(100vw - 36px)); box-sizing:border-box; display:flex; align-items:center;
