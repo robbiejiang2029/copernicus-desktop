@@ -1299,7 +1299,7 @@ async function loadAgents() {
     if (!agents.length) {
       // 傻瓜化空态：直接给出"自动检测已装 Agent"的真实路径（Today §4.4）。
       const empty = document.createElement('div'); empty.className = 'empty-state';
-      empty.textContent = uiText('尚未接入任何 Agent——点"自动检测已装 Agent"，一键以只读档接入本机已装的 CLI Agent');
+      empty.textContent = uiText('尚未接入任何 Agent——点"自动检测已装 Agent"，一键接入本机已装的 CLI Agent 与 AI 客户端');
       const detect = document.createElement('button'); detect.className = 'btn';
       detect.textContent = uiText('自动检测已装 Agent');
       detect.onclick = () => showDetectedAgents(target);
@@ -1402,18 +1402,19 @@ async function pickWhitelistedArg(agent) {
   if (selected === null) return null;
   return clean(selected);
 }
-// Today §4.4：自动检测已安装的常见 CLI Agent，发现后一键以只读档接入（最小权限默认）。
+// Today §4.4：自动检测已安装的常见 CLI Agent 与 AI 客户端。
+// CLI Agent 一键只读档接入（可派活）；客户端没有程序执行路径，只展示 + 可打开，不冒充可派活。
 async function showDetectedAgents(target) {
   target.replaceChildren();
   const hint = document.createElement('div'); hint.className = 'empty-state';
-  hint.textContent = uiText('正在检测本机 PATH 中的常见 CLI Agent…');
+  hint.textContent = uiText('正在检测本机已装的 CLI Agent 与 AI 客户端…');
   target.append(hint);
   let report;
   try { report = await invoke('cmd_detect_installed_agents'); }
   catch (error) { hint.textContent = uiText('检测失败：') + error; return; }
   target.replaceChildren();
-  if (!report.agents.length) {
-    hint.textContent = uiText('未在常见位置发现 CLI Agent；仍可在下方手动登记（需要可执行文件路径与工作目录）');
+  if (!report.agents.length && !(report.clients || []).length) {
+    hint.textContent = uiText('未在常见位置发现 CLI Agent 或 AI 客户端；仍可在下方手动登记 CLI Agent（需要可执行文件路径与工作目录）');
     target.append(hint); return;
   }
   for (const agent of report.agents) {
@@ -1433,6 +1434,23 @@ async function showDetectedAgents(target) {
       } catch (error) { showToast(uiText('接入失败：') + error); }
     };
     actions.append(add);
+    card.append(title, path, note, actions);
+    target.append(card);
+  }
+  for (const client of report.clients || []) {
+    const card = document.createElement('article'); card.className = 'task-item';
+    const title = document.createElement('strong'); title.textContent = `${uiText('发现 AI 客户端：')}${client.name}`;
+    const path = document.createElement('small'); path.textContent = client.path;
+    const note = document.createElement('small');
+    note.textContent = uiText('客户端应用没有程序执行路径，不支持派活；可一键打开配合使用。');
+    const actions = document.createElement('div'); actions.className = 'row';
+    const open = document.createElement('button'); open.className = 'btn';
+    open.textContent = uiText('打开客户端');
+    open.onclick = async () => {
+      try { await invoke('cmd_open_agent_client', { path: client.path }); }
+      catch (error) { showToast(uiText('打开失败：') + error); }
+    };
+    actions.append(open);
     card.append(title, path, note, actions);
     target.append(card);
   }

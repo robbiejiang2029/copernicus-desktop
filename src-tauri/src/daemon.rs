@@ -6101,6 +6101,32 @@ mod agent_tier_tests {
         );
         std::fs::remove_dir_all(a).unwrap();
     }
+
+    #[test]
+    fn client_detection_hits_known_layouts_only() {
+        // 客户端检测：命中已知安装布局；目录角色不匹配不冒充命中；空目录如实返回空。
+        let local = temp_dir("client-local");
+        std::fs::create_dir_all(local.join("AnthropicClaude")).unwrap();
+        std::fs::write(local.join("AnthropicClaude").join("claude.exe"), b"stub").unwrap();
+        let bases = vec![("localappdata", local.clone())];
+        let detected = super::detect_client_agents_in_bases(&bases);
+        assert_eq!(detected.len(), 1);
+        assert_eq!(detected[0].name, "Claude Desktop");
+        assert_eq!(
+            detected[0].path,
+            local
+                .join("AnthropicClaude")
+                .join("claude.exe")
+                .to_string_lossy()
+        );
+        // 目录角色不存在：如实空，不编造。
+        let empty = super::detect_client_agents_in_bases(&[]);
+        assert!(empty.is_empty());
+        // 角色不匹配（路径存在但角色标错）：不命中。
+        let mismatched = vec![("programfiles", local.clone())];
+        assert!(super::detect_client_agents_in_bases(&mismatched).is_empty());
+        std::fs::remove_dir_all(local).unwrap();
+    }
     use std::path::Path;
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
@@ -7047,14 +7073,17 @@ fn detect_installed_agents_in_dirs(dirs: &[std::path::PathBuf]) -> Vec<DetectedA
     detected
 }
 
-/// 自动检测结果：发现的 Agent 与系统推荐的默认授权目录（傻瓜化：不给用户抛路径问题）。
+/// 自动检测结果：发现的 CLI Agent、AI 客户端与系统推荐的默认授权目录
+/// （傻瓜化：不给用户抛路径问题）。
 #[derive(serde::Serialize, Debug, Clone)]
 pub struct AgentDetectionReport {
     pub agents: Vec<DetectedAgent>,
+    pub clients: Vec<DetectedClient>,
     pub default_workspace: String,
 }
 
-/// 自动检测本机已安装的常见 CLI Agent（Today §4.4：自动检测已安装应用、Agent、CLI），
+/// 自动检测本机已安装的常见 CLI Agent 与 AI 客户端
+/// （Today §4.4：自动检测已安装应用、Agent、CLI），
 /// 供界面一键以只读档接入。默认授权目录取用户主目录，只读档不执行任何任务，
 /// 升级档位时会要求重新确认目录。
 #[tauri::command]
@@ -7065,9 +7094,138 @@ pub async fn cmd_detect_installed_agents() -> Result<AgentDetectionReport, Strin
         .or_else(|_| std::env::var("HOME"))
         .unwrap_or_default();
     Ok(AgentDetectionReport {
+        clients: detect_client_agents_in_bases(&client_base_dirs()),
         agents: detect_installed_agents_in_dirs(&dirs),
         default_workspace: home,
     })
+}
+
+/// 本机已安装 AI 客户端（桌面 GUI 应用）的检测结果。客户端没有程序化执行路径，
+/// 不能像 CLI Agent 一样派活——接入方式只有"检测→展示→打开"，不冒充可执行。
+#[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct DetectedClient {
+    pub name: String,
+    pub path: String,
+}
+
+/// 客户端候选：展示名与各角色目录下的相对路径。目录角色：
+/// localappdata / programfiles（Windows）、applications（macOS /Applications）。
+/// 检测不到不等于未安装，只说明常见位置没有按名称命中。
+const CLIENT_CANDIDATES: &[(&str, &[(&str, &str)])] = &[
+    (
+        "Claude Desktop",
+        &[
+            ("localappdata", "AnthropicClaude/claude.exe"),
+            ("applications", "Claude.app"),
+        ],
+    ),
+    (
+        "ChatGPT",
+        &[
+            ("localappdata", "Programs/ChatGPT/ChatGPT.exe"),
+            ("applications", "ChatGPT.app"),
+        ],
+    ),
+    (
+        "Cherry Studio",
+        &[
+            ("localappdata", "Programs/CherryStudio/Cherry Studio.exe"),
+            ("applications", "CherryStudio.app"),
+        ],
+    ),
+    (
+        "ChatBox",
+        &[
+            ("localappdata", "Programs/ChatBox/ChatBox.exe"),
+            ("applications", "ChatBox.app"),
+        ],
+    ),
+    (
+        "Antigravity",
+        &[("localappdata", "Programs/antigravity/Antigravity.exe")],
+    ),
+    (
+        "Cursor",
+        &[
+            ("localappdata", "Programs/cursor/Cursor.exe"),
+            ("applications", "Cursor.app"),
+        ],
+    ),
+    (
+        "Windsurf",
+        &[
+            ("localappdata", "Programs/windsurf/Windsurf.exe"),
+            ("applications", "Windsurf.app"),
+        ],
+    ),
+];
+
+/// 各目录角色的真实基础路径（只读探测，不创建任何目录）。
+fn client_base_dirs() -> Vec<(&'static str, std::path::PathBuf)> {
+    let mut bases = Vec::new();
+    if let Ok(value) = std::env::var("LOCALAPPDATA") {
+        bases.push(("localappdata", std::path::PathBuf::from(value)));
+    }
+    if let Ok(value) = std::env::var("ProgramFiles") {
+        bases.push(("programfiles", std::path::PathBuf::from(value)));
+    }
+    if cfg!(target_os = "macos") {
+        bases.push(("applications", std::path::PathBuf::from("/Applications")));
+    }
+    bases
+}
+
+/// 从角色目录集合里探测客户端候选。独立成纯函数便于测试（传自定义目录）。
+fn detect_client_agents_in_bases(
+    bases: &[(&'static str, std::path::PathBuf)],
+) -> Vec<DetectedClient> {
+    let mut detected = Vec::new();
+    for (name, candidates) in CLIENT_CANDIDATES {
+        for (role, relative) in *candidates {
+            let hit = bases.iter().find_map(|(base_role, base)| {
+                let path = base.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
+                (base_role == role && path.exists()).then_some(path)
+            });
+            if let Some(path) = hit {
+                detected.push(DetectedClient {
+                    name: (*name).to_string(),
+                    path: path.to_string_lossy().into_owned(),
+                });
+                break;
+            }
+        }
+    }
+    detected
+}
+
+/// "打开客户端"白名单：路径必须来自本次真实检测结果，防止任意路径被启动。
+fn is_registered_client_path(path: &str) -> bool {
+    detect_client_agents_in_bases(&client_base_dirs())
+        .iter()
+        .any(|client| client.path == path)
+}
+
+/// 打开已检测到的 AI 客户端（Windows: cmd start；macOS: open）。
+/// 只允许打开检测白名单里的路径；失败如实报错，不假装已打开。
+#[tauri::command]
+pub async fn cmd_open_agent_client(path: String) -> Result<(), String> {
+    if !is_registered_client_path(&path) {
+        return Err("只能打开检测到的客户端应用".into());
+    }
+    let mut command = tokio::process::Command::new(if cfg!(target_os = "windows") {
+        "cmd"
+    } else {
+        "open"
+    });
+    if cfg!(target_os = "windows") {
+        command.args(["/C", "start", "", &path]);
+    } else {
+        command.arg(&path);
+    }
+    command
+        .spawn()
+        .map_err(|error| format!("打开客户端失败：{error}"))?;
+    Ok(())
 }
 
 async fn run_cli_adapter(
