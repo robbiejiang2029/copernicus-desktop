@@ -17,11 +17,11 @@
   --text2:    #3f3f46;
   --muted:    #71717a;
   --faint:    #a1a1aa;
-  /* accent: deep indigo */
-  --accent:   #312e81;
-  --accent2:  #4338ca;
-  --accent-bg:#eef2ff;
-  --accent-grad: linear-gradient(135deg,#312e81 0%,#4f46e5 100%);
+  /* accent: 黑（与官网统一黑白灰；Issue #4-6） */
+  --accent:   #111113;
+  --accent2:  #27272a;
+  --accent-bg:#e4e4e7;
+  --accent-grad: linear-gradient(135deg,#27272a 0%,#111113 100%);
   /* semantic */
   --danger: #dc2626; --danger-bg: #fef2f2;
   --warn:   #d97706; --warn-bg:   #fffbeb;
@@ -221,7 +221,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
   display: flex; align-items: center; justify-content: center;
   font-size: 13px; font-weight: 700; flex-shrink: 0; color: #fff;
 }
-.emp-avatar.c0 { background: linear-gradient(135deg,#6366f1,#4f46e5); }
+.emp-avatar.c0 { background: linear-gradient(135deg,#3f3f46,#18181b); }
 .emp-avatar.c1 { background: linear-gradient(135deg,#f59e0b,#d97706); }
 .emp-avatar.c2 { background: linear-gradient(135deg,#10b981,#059669); }
 .emp-info { flex: 1; min-width: 0; }
@@ -319,7 +319,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
 
 /* Morning report badge */
 .report-badge {
-  background: linear-gradient(135deg,#eef2ff 0%,#fafafa 100%);
+  background: linear-gradient(135deg,#e4e4e7 0%,#fafafa 100%);
   border: 1px solid var(--border); border-left: 3px solid var(--accent2);
   border-radius: var(--radius); padding: 12px 14px; margin-bottom: 10px;
 }
@@ -565,8 +565,8 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         <h2>外观与语言</h2>
         <label>语言<select id="settings-language"></select></label>
         <div class="theme-picker">
-          <button class="theme-choice" data-choice="mint">暖瓷薄荷</button>
-          <button class="theme-choice" data-choice="silver">雾银冰蓝</button>
+          <button class="theme-choice" data-choice="mint">经典浅灰</button>
+          <button class="theme-choice" data-choice="silver">冷调浅灰</button>
         </div>
       </section>
       <!-- Shell mode -->
