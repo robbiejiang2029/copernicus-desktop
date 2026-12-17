@@ -94,7 +94,7 @@ const elements = {};
       async invoke(command, args) {
         calls.push([command, args]);
         if (command === 'cmd_save_channel_config') return { id: 'k1' };
-        if (command === 'cmd_test_channel_config') return null;
+        if (command === 'cmd_test_channel_config') return { permission_note: null, session_count: null };
         throw new Error(command);
       },
       loadChannelConfigs: () => refreshed.push('channels'),

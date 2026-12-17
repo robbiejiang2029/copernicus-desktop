@@ -75,7 +75,7 @@ ok(html.includes("uiText('断开此连接？')") && html.includes("uiText('断�
 ok(html.includes('只删除此连接配置，不再自动整理该来源'), '连接器断开：说明只删什么、保留什么');
 ok(html.includes('将清除本机保存的凭证并断开连接；如需让凭证在第三方服务失效'), '通道断开：凭证边界如实（第三方失效去服务设置）');
 ok(html.includes("uiText('已断开')"), '断开后有结果确认');
-ok(html.includes('showChannelTestResult(count, config.name)') && html.includes('showChannelTestResult(count, channelConfig.name)'), '测试结果以连接名播报');
+ok(html.includes('showChannelTestResult(report, config.name)') && html.includes('showChannelTestResult(report, channelConfig.name)'), '测试结果以连接名播报');
 ok(!html.includes("uiText('通道认证成功')") && !html.includes('删除此连接器配置') && !html.includes('删除此通道配置和系统凭证'), '旧泛化文案已全部替换');
 const langsTodayVocab = fs.readFileSync('src/languages.js', 'utf8');
 for (const k of ['断开此连接？','断开此通道？','只删除此连接配置，不再自动整理该来源。已索引的资料保留，可在“我的资料”中单独撤权或删除。','将清除本机保存的凭证并断开连接；如需让凭证在第三方服务失效，请前往该服务的账号设置。']) {
