@@ -88,3 +88,14 @@ GitHub Release `v0.5.0` 新增 Intel Mac 资产 `Copernicus_0.5.0_x64.dmg`（资
 过程说明：run 49966806042 的 intel-mac job 全部成功，但 attach-release job 因 `gh release upload` 缺少仓库上下文失败（已修复为 `-R "$GITHUB_REPOSITORY"`，提交 7716fb9）；本次 DMG 由自动化直接从 CI 工件 API 上传至 Release，内容与 CI 产出逐字节一致，不改变构建事实。
 
 诚实边界：DMG 未签名、未公证；**原机验收仍需用户在 Intel Mac 上执行六项：① 启动 ② TCC 权限 ③ 资料扫描 ④ Keychain ⑤ 连接器 ⑥ 卸载**。Intel Mac 原机验收完成前，不宣称 0.5.0 Intel 平台发行验证完成。
+
+### 2026-12-17 12:10 重启后复验：UI 视觉验证完成；"机器级 Chromium 故障"结论被推翻，根因修正
+
+用户重启机器后复验，**昨日"该机器所有新 Chromium 进程全部故障"的结论不成立**，如实更正：
+
+- 全新 user-data-dir 的 Edge 进程树完全正常启动（15 个进程含 GPU 进程，无 FATAL）；SearchHost、GameViewer 的 WebView2 持续正常。昨日"Edge 也起不来"的测试被污染（启动前已有 8 个 msedge 进程，新窗口只是挂到现有实例，并非全新进程测试）。
+- 本应用 webview 崩溃的真实根因链（chrome_debug.log + minidump 解析确认）：GPU 子进程 spawn 即退出（exit_code=5 拒绝访问，连续 9 次）→ Chromium 判定 "GPU process isn't usable. Goodbye." 主动断言自杀（msedge.dll 内 EXCEPTION_BREAKPOINT）；`--in-process-gpu` 下浏览器进程存活但 renderer 子进程同样起不来；**`--no-sandbox` 后 renderer 正常创建、窗口标题 Copernicus、UI 完整渲染**。即：凡走 AppContainer/LPAC 沙箱的宿主子进程创建全部被拒，非沙箱子进程（crashpad-handler、service-sandbox-type=none 的 network utility）正常。
+- 系统侧证据：本机 HKLM/HKCU 的 `AppContainerFamilies` 注册表键整体缺失、`C:\ProgramData\Microsoft\Windows\AppContainer` 不存在（AppIDSvc/AppInfo/AppXSvc 服务均运行中）。打包宿主（SearchHost 等 MSIX）走 AppRepository 路径不受影响，普通 Win32 宿主（本应用）受影响。属本机系统级损伤，与 0.5.0/0.4.0 构建无关。
+- **UI 级视觉验证（诊断 flag 下 PrintWindow 逐屏截图核对，全部真实渲染）**：主界面（问候/输入框/接着做）；设置页全区块——外观与语言、默认打开方式、基础能力授权（屏幕捕获如实显示"当前平台不支持，不提供假授权入口"）、设备（本机 windows·x86_64·已连接，真实能力快照 chat/file_index/cli_execution/connector_sync）、Agent（诚实空态+自动检测按钮）、连接总览、连接器（工作日历 ICS ready）、通道（飞书表单+保存即自动测试指引）、隐私守门、备份与恢复、本机空间（真实数据库 232KB 路径、Ollama 模型 67.8GB 路径）、关于（Copernicus 0.5.0 · 体验预览）；工作台（任务进度、真实历史对话、12-17 晨报、资料概览条目 3/手件 2/会话 1、审计空态）。
+- 观察（非 bug）：连接器路径按 canonicalize 原样展示含 `\\?\` 前缀（数据库真实值如此），可后续做显示优化（展示时剥前缀）。
+- `--no-sandbox`/`--in-process-gpu` 仅作诊断，**产品不默认关闭沙箱**。Release v0.5.0 安装包在这台机器上直接启动仍会因系统级沙箱损伤而崩溃；系统修复（如管理员 `sfc /scannow`、核查注册表 ACL）后即可正常启动，不影响其他机器。
