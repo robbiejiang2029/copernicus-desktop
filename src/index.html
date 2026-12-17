@@ -1932,6 +1932,12 @@ function editChannelConfig(config) {
 }
 // 一键连接：默认视图只有连接按钮；展开高级设置并预选服务，聚焦一段码粘贴框。
 function quickConnectChannel(provider) {
+  // 设置页快连也先进说明卡（哲学⑥⑧：连接是授权动作；每次只让用户干一件事——
+  // 看清路径、点开控制台、只复制 key，回来粘贴一段码即完成）。
+  const preset = globalThis.CopernicusConnectorPresets
+    .list(document.documentElement.lang)
+    .find(p => p.id === provider && (p.status === 'available' || p.status === 'authentication_ready'));
+  if (preset) { openPresetIntro(preset); return; }
   const editor = document.getElementById('channel-advanced');
   if (editor) editor.open = true;
   clearChannelEditor();

@@ -28,6 +28,7 @@ ok(daemonRs.includes('fn connector_console_url') && daemonRs.includes('https://a
 ok(html.includes('preset-intro-console'), '说明卡有打开控制台按钮');
 ok(html.includes("cmd_open_connector_console'") || html.includes('cmd_open_connector_console'), '前端调用控制台直达命令');
 ok(html.includes('preset-intro-console-url'), '备用路径：控制台 URL 以可选文本展示');
+ok(/function quickConnectChannel\(provider\) \{[\s\S]*?openPresetIntro\(preset\)/.test(html), '设置页快连先进说明卡再进表单（每次只让用户干一件事）');
 ok(langsPost.includes('"打开控制台"') && langsPost.includes('"已在系统浏览器打开控制台"'), '控制台直达 i18n 键在位');
 
 // ② today 页连接引导：无连接器时的唯一入口（哲学⑧：不用去设置页翻）
