@@ -127,6 +127,21 @@
 3. **敏感信息防泄漏**（网络层）：重定向剥 SENSITIVE_REDIRECT_HEADERS（authorization/cookie/x-api-key/...）；SENSITIVE_FIELD_PATTERNS（token/password/secret/apikey/credential/passphrase/*key）用于日志与序列化脱敏。→ ✅ 已落地（2026-12-18）：connection.rs 增 redact_key_value_pairs（键值对+Bearer/Basic 方案头，键名含 secret/token/password/authorization/credential/apikey/passphrase/cookie 或 *key 结尾）+ redact_secret_values（已知密钥值替换，<8 字符保守跳过）+ redact_for_storage 统一入口；通道 last_error 持久化与 channel_saved/channel_tested 审计全部过脱敏（此前保存/测试无审计记录，一并补齐）。cargo 207/207。
 4. **登录走系统浏览器**：app 只经深链收 code/state 做交换，密码不进客户端窗口。→ 通道 OAuth 落地时遵循。
 
+### Today 连接对象清单（解包实录，2026-12-18 补）
+
+来自 dist/app/app/index.js 的 schema 枚举（服务端下发目录，客户端只留白名单）：
+
+**连接对象全集**（任务推荐 connectors 枚举，9 个）：google_workspace、google_calendar、apple_calendar、android_calendar、apple_reminders、apple_health、notion、slack、file_system_macos。
+
+**分层口径**：
+- 账号型（OAuth）：google_workspace（聚合）、microsoft（记忆构建枚举）；OAuth provider 全集 google/apple/github/microsoft，系统授权实际只启用 google+microsoft，回调 scheme=`today-connector`（自定义深链）。
+- Google 账号细粒度绑定：一次账号授权展开 4 个能力 bundle——gmail / google_calendar / google_drive / google_contacts；授权模式 multi_select + accountPolicy=same_account；账号目录带 maxGoogleAccounts 上限 + paging + accountSummary（totalCount/activeCount/attentionRequiredCount）。
+- 设备型（本机 sync，无 OAuth）：apple_calendar、apple_reminders（CalendarEvents/Reminders capability）、apple_health、android_calendar、file_system_macos。
+
+**账号/绑定状态机**：账号 active / reauthorization_required / disconnected；操作集 connect_capability / reauthorize / remove_account / add_account（账号级），disconnect_binding / replace_binding（绑定级）。
+
+**对哥白尼的映射**：一段码通道≈账号型（凭证一次粘贴，能力后续展开）；本机文件夹/日历文件≈设备型（local_folder 已有）；「已连接但第三方账号缺权限」独立态≈ reauthorization_required（数据同步开通时启用）；连接目录由服务端发布 + 客户端白名单校验的形态值得 0.7 云端预设目录沿用。
+
 ### 三应用范式速查
 
 | 场景 | Today | Paseo | Pachat |
