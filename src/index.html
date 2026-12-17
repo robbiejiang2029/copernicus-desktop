@@ -2611,7 +2611,8 @@ async function showOntologyEvidence(nodeId) {
     const evidence = await invoke('cmd_get_ontology_evidence', { nodeId });
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
     el.replaceChildren();
-    if (!evidence.length) { el.textContent = uiText('目前没有可追溯的来源证据。'); return; }
+    if (selected && !['document', 'directory'].includes(selected.kind)) renderOntologyFacts(el, nodeId, selected.props || {});
+    if (!evidence.length) { if (!el.childNodes.length) el.textContent = uiText('目前没有可追溯的来源证据。'); return; }
     for (const item of evidence) {
       const card = document.createElement('div');
       card.className = 'info-row';
@@ -2622,6 +2623,57 @@ async function showOntologyEvidence(nodeId) {
       card.append(path, excerpt, time); el.append(card);
     }
   } catch (error) { el.textContent = uiText('证据读取失败：') + error; }
+}
+
+// 事实级属性纠错：与后端 RESERVED_PROP_KEYS 保持一致；系统治理键不出现在纠错区。
+const ONTOLOGY_RESERVED_PROP_KEYS = ['id','kind','space','ts','source','confidence','review_status','reviewed_at','original_label','original_props'];
+function renderOntologyFacts(el, nodeId, props) {
+  const originals = props.original_props && typeof props.original_props === 'object' ? props.original_props : {};
+  const facts = Object.keys(props).filter(k => !ONTOLOGY_RESERVED_PROP_KEYS.includes(k));
+  if (!facts.length) return;
+  const header = document.createElement('div');
+  header.style.cssText = 'font-weight:600;margin-top:4px';
+  header.textContent = uiText('事实属性（资料里识别到的信息，可以更正）');
+  el.append(header);
+  for (const key of facts) {
+    const row = document.createElement('div');
+    row.className = 'info-row';
+    row.style.cssText = 'display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;margin-top:4px';
+    const name = document.createElement('strong'); name.textContent = key;
+    const value = document.createElement('span'); value.textContent = props[key] ?? '';
+    row.append(name, value);
+    if (originals[key] !== undefined) {
+      const undo = document.createElement('button');
+      undo.className = 'btn btn-ghost'; undo.style.cssText = 'font-size:11px;padding:1px 8px';
+      undo.textContent = uiText('撤销更正');
+      undo.onclick = () => correctOntologyProp(nodeId, key, '', true);
+      row.append(undo);
+    } else {
+      const edit = document.createElement('button');
+      edit.className = 'btn btn-ghost'; edit.style.cssText = 'font-size:11px;padding:1px 8px';
+      edit.textContent = uiText('更正');
+      edit.onclick = () => correctOntologyProp(nodeId, key, String(props[key] ?? ''), false);
+      row.append(edit);
+    }
+    el.append(row);
+  }
+}
+async function correctOntologyProp(nodeId, key, current, undo) {
+  let value = '';
+  if (undo) {
+    if (!confirm(uiText('撤销这条事实的更正，恢复资料里最初识别到的值？'))) return;
+  } else {
+    value = prompt(uiText('更正这条事实的值：') + key, current || '');
+    if (value === null || !value.trim()) return;
+    value = value.trim();
+    if (value === current) return;
+  }
+  try {
+    await invoke('cmd_correct_ontology_prop', { nodeId, key, value, undo });
+    await Promise.all([filterOntology(ontologyFilter), loadOntologyStats()]);
+    await showOntologyEvidence(nodeId);
+    showToast(undo ? uiText('已撤销这条事实的更正') : uiText('事实已更正'));
+  } catch (error) { showToast(uiText('事实更正失败：') + error); }
 }
 
 function reviewLabel(status) {

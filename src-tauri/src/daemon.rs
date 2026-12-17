@@ -2085,6 +2085,110 @@ pub fn spawn_scheduled_rescan(app: AppHandle, initial_delay_secs: u64) {
     });
 }
 
+/// 把数据库里的授权路径转成可用于 FS watch 与事件匹配的规范路径：
+/// 剥离 Windows canonicalize 遗留的 `\\?\` 前缀（事件路径不带该前缀）。
+fn normalize_watch_root(path: &str) -> std::path::PathBuf {
+    std::path::PathBuf::from(path.trim_start_matches(r"\\?\"))
+}
+
+/// 文件变更监控：监听已授权目录，文件新增/修改后触发该目录的增量重扫
+/// （走 cmd_index_directory 的 automatic 闸门，与启动重扫同一条链路）。
+/// 设计边界：
+/// - 已有扫描在跑则本轮诚实跳过，不排队不叠加（下一条事件自然重试）；
+/// - 每 10 分钟自愈一次：把新授权的目录加进监听、失效的目录移出；
+/// - 监听器建立失败（权限/平台限制）如实跳过该目录，不影响其他目录；
+/// - 事件静默窗口 15 秒后才触发重扫，避免编辑器保存风暴造成重复扫描。
+pub fn spawn_fs_watcher(app: AppHandle, initial_delay_secs: u64) {
+    tauri::async_runtime::spawn_blocking(move || {
+        if initial_delay_secs > 0 {
+            std::thread::sleep(std::time::Duration::from_secs(initial_delay_secs));
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        use notify::Watcher as _;
+        let mut watcher = match notify::recommended_watcher(tx) {
+            Ok(w) => w,
+            Err(_) => return, // 平台不支持 FS 监听：退回定时静默重扫，不冒充成功
+        };
+        let mut watched: Vec<String> = Vec::new();
+        loop {
+            // 自愈：对照数据库当前授权目录增删监听。
+            let roots: Vec<String> = {
+                let daemon = app.state::<Daemon>();
+                let db = daemon.db.lock().unwrap();
+                list_indexed_root_paths(&db)
+            };
+            for root in &roots {
+                if !watched.iter().any(|w| w == root) {
+                    if watcher
+                        .watch(
+                            normalize_watch_root(root).as_path(),
+                            notify::RecursiveMode::Recursive,
+                        )
+                        .is_ok()
+                    {
+                        watched.push(root.clone());
+                    }
+                }
+            }
+            watched.retain(|w| roots.iter().any(|r| r == w) && normalize_watch_root(w).is_dir());
+            match rx.recv_timeout(std::time::Duration::from_secs(600)) {
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue, // 纯自愈周期
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                Ok(Err(_)) => continue, // 单个事件错误不终止监控
+                Ok(Ok(event)) => {
+                    // 找出事件命中的授权根目录，再静默 15 秒收拢编辑风暴。
+                    let mut affected: Vec<String> = event
+                        .paths
+                        .iter()
+                        .filter_map(|p| {
+                            roots
+                                .iter()
+                                .find(|r| p.starts_with(normalize_watch_root(r)))
+                                .cloned()
+                        })
+                        .collect();
+                    affected.sort();
+                    affected.dedup();
+                    if affected.is_empty() {
+                        continue;
+                    }
+                    while let Ok(Ok(later)) = rx.recv_timeout(std::time::Duration::from_secs(15)) {
+                        for p in &later.paths {
+                            if let Some(r) = roots
+                                .iter()
+                                .find(|r| p.starts_with(normalize_watch_root(r)))
+                                .cloned()
+                            {
+                                if !affected.contains(&r) {
+                                    affected.push(r);
+                                }
+                            }
+                        }
+                    }
+                    if app
+                        .state::<Daemon>()
+                        .index_scan_running
+                        .load(Ordering::Acquire)
+                    {
+                        continue; // 扫描进行中：诚实跳过本轮，不打断在跑的扫描
+                    }
+                    for root in affected {
+                        let _ = tauri::async_runtime::block_on(cmd_index_directory(
+                            app.clone(),
+                            root,
+                            None,
+                            Some(true),
+                        ));
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// 事件路径与授权根目录的前缀匹配由 `Path::starts_with`（组件级）完成，
+/// 不会误匹配同名前缀字符串。
+
 // ── 设备对象（0.5.0 阶段 3）─────────────────────────────────────────────────
 
 /// 本机设备身份在 settings 表中的持久化键。键缺失即“身份丢失”。

@@ -37,6 +37,8 @@ pub fn run() {
             semantic::spawn_semantic_autobuild(handle.clone(), 45);
             // 启动后对已授权目录静默增量重扫（延迟 60s；automatic 闸门照常生效）。
             daemon::spawn_scheduled_rescan(handle.clone(), 60);
+            // 文件变更监控：监听已授权目录，变更后走同一条增量重扫链路。
+            daemon::spawn_fs_watcher(handle.clone(), 90);
 
             // Both pages invoke daemon commands as soon as they load.
             for window in &handle.config().app.windows {
@@ -206,6 +208,7 @@ pub fn run() {
             brain::cmd_project_progress,
             brain::cmd_review_ontology_node,
             brain::cmd_correct_ontology_node,
+            brain::cmd_correct_ontology_prop,
             brain::cmd_merge_ontology_node,
             brain::cmd_undo_ontology_merge,
             brain::cmd_list_ontology_edges,
