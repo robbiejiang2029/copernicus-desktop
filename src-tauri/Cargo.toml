@@ -2,6 +2,7 @@
 name = "copernicus"
 version = "0.5.0"
 description = "Copernicus AI Shell — Your Computer, Your AI Workforce"
+license = "PolyForm-Noncommercial-1.0.0"
 authors = ["Copernicus"]
 edition = "2021"
 

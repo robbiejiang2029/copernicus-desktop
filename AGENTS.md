@@ -12,6 +12,7 @@
 
 ## 硬纪律
 
+- 许可证：**PolyForm Noncommercial 1.0.0**（非商业免费、商用付费授权）。任何改动不得削弱 LICENSE 条款；版权声明与许可证文件不得移除或改写。
 - 治理红线：任何削弱隐私、审批或来源边界的修改 = 治理回归，不得合入。
 - 每次只提交任务直接相关文件，禁止批量提交无关文件。
 - 推送前必须通过质量门：`cargo fmt --check`、`cargo test --locked`（src-tauri/ 下）、全部 `node test-*.cjs`。
