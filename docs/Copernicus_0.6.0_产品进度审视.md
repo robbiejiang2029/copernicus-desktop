@@ -103,3 +103,18 @@
 - Ollama 命令行版一键安装（Windows/macOS）+ wake 候选托管优先。
 - 「我的资料」浏览形态重排（本体列表置顶、整理折叠、备份折叠）。
 - 文档纪律修正：本审视随功能批次同步更新（2026-12-18 起）。
+
+## 九、连接与本地授权范式库（2026-12-18，解包实证）
+
+方法：直接解包本机安装的参考应用（npx @electron/asar extract），读其连接器与授权层实现，比截图更完整。已拆：Today CN（连接状态机，见上方连接批次）、Paseo 0.21.3（本地授权与 CLI 安装纪律）。Pachat、Muse 本机未装，装后同法。
+
+### Paseo 可借鉴模式（欧美市场基准）
+
+1. **会话权限 deny-by-default + 受信 origin fail-closed**（features/session-permissions.js）：设备权限（USB/蓝牙/摄像头等）默认全拒；按 session 类型分允许清单（浏览器 webview 仅 fullscreen+剪贴板写，主应用另有通知/剪贴板读/纯音频）；只有受信主框架能获得权限，webview 子框架一律拒绝；origin 解析失败即拒绝（fail-closed）。→ 映射：Tauri capabilities 体系已等价覆盖当前形态；将来若嵌入浏览器视图（如打开网页预览），按此模式实现。
+2. **外链授权四段式**（protocol/external-protocol-policy.js）：先分类（web 链接自动放行、内部 paseo: 协议应用内路由、仅 OS 外部协议需授权）→ 协议级持久化允许清单 + "Always allow X links" 复选框（默认 Cancel）→ 提示排队 + 同 URL 去重防风暴 → **generation guard**：重置清单时递增世代号，过期写入被丢弃；设置可查看/重置已允许协议。→ 挂账：哥白尼聊天与文档目前不渲染可点击外链（安全默认）；将来支持可点击外链时按此四段式实现，不直接 shell open。
+3. **CLI 安装纪律**（integrations/cli-install）：安装前状态查询（getCliInstallStatus）——已有可用 CLI 就不重复装；**绝不覆盖用户自装**（"Left a paseo CLI this app did not install"）；多 shell rc 分别处理（bash/zsh/fish）。→ 已核对：哥白尼 Ollama 安装走独立托管目录+候选优先级，安装入口仅在 wake=not_installed 时展示，等价满足；用户自装的 Ollama 永不被触碰。
+4. **更新节奏**（features/app-update-pacing/rollout）：分批放量与节奏控制。→ 挂账：哥白尼 updater 已有双源+签名，放量策略待 0.7 考虑。
+
+### Today 已落地（f6886da + 7fa76aa）
+
+说明卡+分步引导+状态徽标；成功/断开以连接名播报；断开确认范围声明；凭证边界如实（第三方失效去服务设置）。未搬：搜索/分类/平台门槛（预设少、单机形态）；「已连接但第三方账号缺权限」独立态留给通道数据同步开通时使用。
