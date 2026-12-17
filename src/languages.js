@@ -692,5 +692,13 @@ const translations = {
   "覆盖模型 ID": ["覆蓋模型 ID","Override model ID","モデル ID を上書き","모델 ID 재정의","Modell-ID überschreiben","ID de modèle spécifique","ID de modelo alternativo"],
   "执行档位": ["執行檔位","Execution tier","実行レベル","실행 등급","Ausführungsstufe","Niveau d'exécution","Nivel de ejecución"],
   "移出选中": ["移出選中","Remove selected","選択を除外","선택 항목 제외","Auswahl entfernen","Retirer la sélection","Quitar selección"],
+  "所用资料：": ["所用資料：","Materials used:","使用した資料:","사용한 자료:","Verwendete Materialien:","Documents utilisés :","Materiales utilizados:"],
+  "正在检查更新…": ["正在檢查更新…","Checking for updates…","アップデートを確認中…","업데이트 확인 중…","Suche nach Updates…","Recherche de mises à jour…","Buscando actualizaciones…"],
+  "检查更新失败：": ["檢查更新失敗：","Update check failed:","アップデート確認に失敗:","업데이트 확인 실패:","Update-Prüfung fehlgeschlagen:","Échec de la vérification :","Error al comprobar:"],
+  "已是最新版本（当前 v": ["已是最新版本（目前 v","Already up to date (current v","最新版です（現在 v","이미 최신 버전입니다(현재 v","Bereits aktuell (aktuell v","Déjà à jour (actuel v","Ya está actualizado (actual v"],
+  "发现新版本 v": ["發現新版本 v","New version available: v","新しいバージョン v","새 버전 발견: v","Neue Version v","Nouvelle version v","Nueva versión v"],
+  "下载并安装": ["下載並安裝","Download and install","ダウンロードしてインストール","다운로드 후 설치","Herunterladen und installieren","Télécharger et installer","Descargar e instalar"],
+  "正在下载更新（安装完成后应用会自动重启）…": ["正在下載更新（安裝完成後應用會自動重啟）…","Downloading update (the app restarts automatically after install)…","アップデートをダウンロード中（完了後自動で再起動します）…","업데이트 다운로드 중(설치 후 자동 재시작)…","Update wird geladen (Neustart nach Installation)…","Téléchargement de la mise à jour (redémarrage auto après installation)…","Descargando actualización (reinicio automático tras instalar)…"],
+  "更新安装完成，应用即将重启。": ["更新安裝完成，應用即將重啟。","Update installed; the app will restart now.","アップデート完了。まもなく再起動します。","업데이트 설치 완료, 곧 재시작합니다.","Update installiert; Neustart erfolgt.","Mise à jour installée ; redémarrage imminent.","Actualización instalada; la app se reiniciará."],
 
 };

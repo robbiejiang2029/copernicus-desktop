@@ -9,6 +9,7 @@ pub mod privacy;
 pub mod router;
 pub mod semantic;
 pub mod store;
+pub mod updater;
 
 use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconEvent},
@@ -23,6 +24,7 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         // tauri-plugin-store removed: settings stored in SQLite
         .setup(|app| {
@@ -207,6 +209,8 @@ pub fn run() {
             brain::cmd_search_document_text,
             semantic::cmd_build_semantic_index,
             semantic::cmd_semantic_search,
+            updater::cmd_check_update,
+            updater::cmd_install_update,
             brain::cmd_list_ontology,
             brain::cmd_save_project_progress,
             brain::cmd_project_progress,

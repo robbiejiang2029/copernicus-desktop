@@ -834,7 +834,11 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       <!-- About -->
       <div class="settings-section">
         <h2>关于</h2>
-        <p style="font-size:12px;color:var(--muted)">Copernicus 0.5.0 · 体验预览 · 个人 AI 与本机个人本体</p>
+        <p style="font-size:12px;color:var(--muted)">Copernicus 0.6.0 · 体验预览 · 个人 AI 与本机个人本体</p>
+        <div class="row" style="margin-top:8px;gap:8px">
+          <button class="btn" id="btn-check-update" onclick="checkForUpdate()">检查更新</button>
+        </div>
+        <div id="update-status" aria-live="polite" style="margin-top:8px;font-size:12px;color:var(--muted)"></div>
       </div>
     </div>
   </div>
@@ -2263,6 +2267,8 @@ setInterval(async () => {
   }
 }, 300000);
 
+// 显示层剥掉 Windows canonicalize 的 \\?\ 前缀（数据库真实值仍含前缀，编辑回填时用原值）。
+function displayPath(p) { return String(p ?? '').replace(/^\\\\\?\\/, ''); }
 function sourceScanButton(root, hasCheckpoint) {
   const scan = document.createElement('button');
   scan.className = 'btn btn-ghost';
@@ -2928,8 +2934,45 @@ function addWritingDraftAction(message, content) {
   message.append(actions);
 }
 function esc(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;').replace(/\n/g,'<br>'); }
-// 显示层剥掉 Windows canonicalize 的 \\?\ 前缀（数据库真实值仍含前缀，编辑回填时用原值）
-function displayPath(p) { return String(p ?? '').replace(/^\\\\\?\\/, ''); }
+
+// ── 热更新（Tauri Updater）──
+let pendingUpdateVersion = null;
+async function checkForUpdate() {
+  const el = document.getElementById('update-status');
+  const btn = document.getElementById('btn-check-update');
+  if (!el || btn.disabled) return;
+  btn.disabled = true;
+  el.textContent = uiText('正在检查更新…');
+  try {
+    const r = await invoke('cmd_check_update');
+    if (r.error) { el.textContent = uiText('检查更新失败：') + r.error; return; }
+    if (!r.available) {
+      pendingUpdateVersion = null;
+      el.textContent = uiText('已是最新版本（当前 v') + r.current_version + '）';
+      return;
+    }
+    pendingUpdateVersion = r.version;
+    el.innerHTML = uiText('发现新版本 v') + esc(r.version) +
+      ' <button class="btn btn-primary" style="font-size:11px" onclick="installUpdateNow()">' + uiText('下载并安装') + '</button>';
+  } catch (error) {
+    el.textContent = uiText('检查更新失败：') + error;
+  } finally {
+    btn.disabled = false;
+  }
+}
+async function installUpdateNow() {
+  const el = document.getElementById('update-status');
+  if (!el || !pendingUpdateVersion) return;
+  el.textContent = uiText('正在下载更新（安装完成后应用会自动重启）…');
+  try {
+    await invoke('cmd_install_update');
+    el.textContent = uiText('更新安装完成，应用即将重启。');
+  } catch (error) {
+    el.textContent = uiText('更新失败：') + error;
+  }
+}
+// 显示层剥掉 Windows canonicalize 的 \\?\ 前缀（数据库真实值仍含前缀，编辑回填时用原值）。
+// 函数定义在本文件更前处（indexDirectory 之前），保证资料页脚本切片可用。
 
 // 未安装本机 AI 时的真实安装指引（哲学⑪：真实路径，不代劳不假授权）
 async function openOllamaDownload() {
@@ -3282,14 +3325,18 @@ async function refreshGroupChat() {
       ? '<select id="group-add-member" style="font-size:11px;max-width:180px"><option value="">' + uiText('添加成员…') + '</option></select>' +
         '<button class="btn" style="font-size:10px;padding:3px 8px" onclick="addGroupMember()">' + uiText('添加') + '</button>'
       : '');
-  const messages = (chat.messages || []).map(msg =>
-    '<div class="group-msg" data-kind="' + msg.kind + '">' +
+  const messages = (chat.messages || []).map(msg => {
+    const sources = (Array.isArray(msg.sources) && msg.sources.length)
+      ? '<div style="font-size:10px;color:var(--muted);margin-top:2px">' + uiText('所用资料：') +
+        esc(msg.sources.map(displayPath).join('、')) + '</div>'
+      : '';
+    return '<div class="group-msg" data-kind="' + msg.kind + '">' +
     '<div style="font-size:10px;color:var(--muted)">' + esc(nameOf(msg.sender)) +
     ' · ' + esc(kindLabel(msg.kind)) +
     ((msg.provider && msg.provider !== 'local') ? ' · ' + esc(msg.provider) + (msg.model ? ' / ' + esc(msg.model) : '') : ' · ' + uiText('本机模型')) +
     '</div>' +
-    '<div style="font-size:12px;margin-top:2px">' + esc(msg.content) + '</div></div>'
-  ).join('') || '<p style="font-size:11px;color:var(--muted)">' + uiText('还没有发言。推进一轮开始讨论。') + '</p>';
+    '<div style="font-size:12px;margin-top:2px">' + esc(msg.content) + '</div>' + sources + '</div>';
+  }).join('') || '<p style="font-size:11px;color:var(--muted)">' + uiText('还没有发言。推进一轮开始讨论。') + '</p>';
   const merge = chat.last_merge;
   const assignmentRows = merge && Array.isArray(merge.assignments) && merge.assignments.length
     ? '<div class="group-delivery" style="margin-top:8px"><div style="font-size:11px;font-weight:600">' + uiText('本轮分工') + '</div>' +

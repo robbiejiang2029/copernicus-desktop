@@ -7,6 +7,7 @@
 
 use crate::brain::Brain;
 use crate::daemon::{current_action_context, Daemon};
+use crate::semantic::{search_with_vector, SemanticHit};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -220,11 +221,90 @@ pub fn speaker_prompt(
     goal: &str,
     decision_context: &str,
     own_last: Option<&str>,
+    materials: &[(usize, String, String)],
 ) -> String {
     let own = own_last.unwrap_or("（首次发言）");
-    format!(
-        "你是群聊中的智能体「{name}」，职责：{responsibility}。\n群聊目标：{goal}\n主持人当前的决定与事实：\n{decision_context}\n你上一次的发言：\n{own}\n\n只在与你职责相关的范围内发言；引用事实时注明来源；直接给出观点或补充证据，不要重复他人结论。用中文回答，不超过 200 字。"
-    )
+    let mut prompt = format!(
+        "你是群聊中的智能体「{name}」，职责：{responsibility}。\n群聊目标：{goal}\n主持人当前的决定与事实：\n{decision_context}\n你上一次的发言：\n{own}\n"
+    );
+    if materials.is_empty() {
+        prompt.push_str("\n本次没有可引用的本机资料节选。\n");
+    } else {
+        prompt.push_str(
+            "\n可引用的本机资料节选（引用时在句末标注【资料N】，没有相关资料就不引用）：\n",
+        );
+        for (idx, path, excerpt) in materials {
+            prompt.push_str(&format!("【资料{idx}】{path}\n{excerpt}\n"));
+        }
+    }
+    prompt.push_str(
+        "\n只在与你职责相关的范围内发言；引用事实时注明来源；直接给出观点或补充证据，不要重复他人结论。用中文回答，不超过 200 字。",
+    );
+    prompt
+}
+
+/// 从语义检索结果构造发言可引用的资料节选（编号从 1 开始，节选限界）。
+pub fn build_materials(hits: &[SemanticHit], max: usize) -> Vec<(usize, String, String)> {
+    hits.iter()
+        .take(max)
+        .enumerate()
+        .map(|(i, hit)| {
+            let excerpt: String = hit.excerpt.chars().take(160).collect();
+            (i + 1, hit.path.clone(), excerpt)
+        })
+        .collect()
+}
+
+/// 解析发言里实际引用的资料编号（【资料N】/资料N/[N]/【N】 标记，容错去重限界）。
+pub fn parse_cited_materials(content: &str, offered: usize) -> Vec<usize> {
+    fn cite(n: usize, offered: usize, cited: &mut Vec<usize>) {
+        if (1..=offered).contains(&n) && !cited.contains(&n) {
+            cited.push(n);
+        }
+    }
+    if offered == 0 {
+        return vec![];
+    }
+    let mut cited: Vec<usize> = vec![];
+    let chars: Vec<char> = content.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '资' && i + 1 < chars.len() && chars[i + 1] == '料' {
+            // 「资料N」：跳过空格后读数字
+            let mut j = i + 2;
+            while j < chars.len() && (chars[j] == ' ' || chars[j] == '　') {
+                j += 1;
+            }
+            let mut digits = String::new();
+            while j < chars.len() && chars[j].is_ascii_digit() {
+                digits.push(chars[j]);
+                j += 1;
+            }
+            if let Ok(n) = digits.parse::<usize>() {
+                cite(n, offered, &mut cited);
+            }
+            i = j;
+            continue;
+        }
+        if chars[i] == '【' || chars[i] == '[' {
+            // 「【N】」/「[N]」：括号内纯数字才算引用
+            let close = if chars[i] == '【' { '】' } else { ']' };
+            let mut j = i + 1;
+            let mut digits = String::new();
+            while j < chars.len() && chars[j].is_ascii_digit() {
+                digits.push(chars[j]);
+                j += 1;
+            }
+            if !digits.is_empty() && j < chars.len() && chars[j] == close {
+                if let Ok(n) = digits.parse::<usize>() {
+                    cite(n, offered, &mut cited);
+                }
+            }
+        }
+        i += 1;
+    }
+    cited.sort_unstable();
+    cited
 }
 
 pub fn moderator_merge_prompt(goal: &str, statements: &[(String, String)]) -> String {
@@ -369,6 +449,7 @@ pub fn start_group_chat(
     Ok(chat_id)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn append_group_message(
     db: &Connection,
     chat_id: &str,
@@ -378,11 +459,13 @@ pub fn append_group_message(
     content: &str,
     provider: &str,
     model: &str,
+    sources: &[String],
 ) -> Result<String, String> {
     let id = uuid::Uuid::new_v4().to_string();
+    let sources_json = serde_json::to_string(sources).unwrap_or_else(|_| "[]".to_string());
     db.execute(
-        "INSERT INTO group_chat_messages(id,chat_id,round,sender,kind,content,provider,model,created_at)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        "INSERT INTO group_chat_messages(id,chat_id,round,sender,kind,content,provider,model,sources,created_at)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         rusqlite::params![
             id,
             chat_id,
@@ -392,6 +475,7 @@ pub fn append_group_message(
             content,
             provider,
             model,
+            sources_json,
             chrono::Utc::now().to_rfc3339()
         ],
     )
@@ -454,7 +538,17 @@ pub fn post_user_message(db: &Connection, chat_id: &str, content: &str) -> Resul
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
-    append_group_message(db, chat_id, round, "user", "statement", content, "user", "")?;
+    append_group_message(
+        db,
+        chat_id,
+        round,
+        "user",
+        "statement",
+        content,
+        "user",
+        "",
+        &[],
+    )?;
     db.execute(
         "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'group_chat_user_takeover',?2,'L0',?3)",
         rusqlite::params![uuid::Uuid::new_v4().to_string(), format!("chat={chat_id}; len={}", content.chars().count()), chrono::Utc::now().to_rfc3339()],
@@ -592,10 +686,13 @@ pub fn get_group_chat(db: &Connection, chat_id: &str) -> Result<serde_json::Valu
         .map_err(|e| e.to_string())?;
     let mut messages = db
         .prepare(
-            "SELECT id,round,sender,kind,content,provider,model,created_at FROM group_chat_messages WHERE chat_id=?1 ORDER BY created_at,rowid",
+            "SELECT id,round,sender,kind,content,provider,model,sources,created_at FROM group_chat_messages WHERE chat_id=?1 ORDER BY created_at,rowid",
         )
         .map_err(|e| e.to_string())?
         .query_map([chat_id], |r| {
+            let sources_raw: String = r.get(7)?;
+            let sources: Vec<String> =
+                serde_json::from_str(&sources_raw).unwrap_or_default();
             Ok(serde_json::json!({
                 "id": r.get::<_, String>(0)?,
                 "round": r.get::<_, i64>(1)?,
@@ -604,7 +701,8 @@ pub fn get_group_chat(db: &Connection, chat_id: &str) -> Result<serde_json::Valu
                 "content": r.get::<_, String>(4)?,
                 "provider": r.get::<_, String>(5)?,
                 "model": r.get::<_, String>(6)?,
-                "created_at": r.get::<_, String>(7)?,
+                "sources": sources,
+                "created_at": r.get::<_, String>(8)?,
             }))
         })
         .map_err(|e| e.to_string())?
@@ -786,14 +884,14 @@ pub async fn cmd_group_chat_round(
         }
     };
     // ── 段一：锁内取数 ──
-    let (goal, current_round, members, history) = {
+    let (goal, space, current_round, members, history) = {
         let daemon = app.state::<Daemon>();
         let db = daemon.db.lock().unwrap();
-        let (goal, current_round, status): (String, i64, String) = db
+        let (goal, space, current_round, status): (String, String, i64, String) = db
             .query_row(
-                "SELECT goal,round,status FROM group_chats WHERE id=?1",
+                "SELECT goal,space,round,status FROM group_chats WHERE id=?1",
                 [&chat_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .map_err(|_| "群聊不存在".to_string())?;
         if status != "active" {
@@ -832,12 +930,13 @@ pub async fn cmd_group_chat_round(
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
-        (goal, current_round, members, history)
+        (goal, space, current_round, members, history)
     };
 
     // ── 段二：锁外模型调用（主持人选人 → 成员发言 → 主持人合并） ──
     let daemon = app.state::<Daemon>();
     let router = daemon.router.lock().await;
+    let local_base = router.local_url.clone();
     let transcript = format_transcript(&history, 12);
     let round = current_round + 1;
     let moderator = &members[0];
@@ -891,6 +990,7 @@ pub async fn cmd_group_chat_round(
             "【决定】本轮无成员职责相关，等待目标更新。",
             &moderator.provider,
             &moderator.model,
+            &[],
         )?;
         db.execute(
             "UPDATE group_chats SET round=?2 WHERE id=?1",
@@ -915,6 +1015,8 @@ pub async fn cmd_group_chat_round(
         model: String,
         call: Option<RoundCall>,
         budget_hit: bool,
+        /// 发言实际引用的资料路径（【资料N】解析结果，如实披露；未引用为空）。
+        sources: Vec<String>,
     }
     let mut statements: Vec<Statement> = vec![];
     for member in &speakers {
@@ -927,9 +1029,27 @@ pub async fn cmd_group_chat_round(
                 model: member.model.clone(),
                 call: None,
                 budget_hit: false,
+                sources: vec![],
             });
             continue;
         }
+        // 本机资料检索：按群聊目标与成员职责查语义索引，取前 5 份节选供引用。
+        // 本机 AI 不可用 / 无索引时诚实降级为空（发言不引用资料，不冒充有据）。
+        let materials: Vec<(usize, String, String)> = match crate::semantic::embed(
+            &local_base,
+            &format!("{}\n{}", goal, member.responsibility),
+        )
+        .await
+        {
+            Ok(vec) if vec.len() >= 8 => {
+                let daemon = app.state::<Daemon>();
+                let db = daemon.db.lock().unwrap();
+                let hits = search_with_vector(&db, &vec, &space).unwrap_or_default();
+                build_materials(&hits, 5)
+            }
+            _ => Vec::new(),
+        };
+        let offered = materials.len();
         let own_last = history
             .iter()
             .rev()
@@ -943,24 +1063,38 @@ pub async fn cmd_group_chat_round(
                 &goal,
                 &last_decision,
                 own_last.as_deref(),
+                &materials,
             ),
         )];
         match router
             .chat_with_named_provider(Some(&member.provider), &prompt)
             .await
         {
-            Ok(text) if !text.trim().is_empty() => statements.push(Statement {
-                agent_id: member.id.clone(),
-                kind: "statement",
-                content: text.trim().to_string(),
-                provider: member.provider.clone(),
-                model: member.model.clone(),
-                call: Some(RoundCall {
-                    route: route_of(&member.provider),
-                    success: true,
-                }),
-                budget_hit: true,
-            }),
+            Ok(text) if !text.trim().is_empty() => {
+                let cited = parse_cited_materials(text.trim(), offered);
+                let sources = cited
+                    .iter()
+                    .filter_map(|n| {
+                        materials
+                            .iter()
+                            .find(|(idx, _, _)| idx == n)
+                            .map(|(_, path, _)| path.clone())
+                    })
+                    .collect();
+                statements.push(Statement {
+                    agent_id: member.id.clone(),
+                    kind: "statement",
+                    content: text.trim().to_string(),
+                    provider: member.provider.clone(),
+                    model: member.model.clone(),
+                    call: Some(RoundCall {
+                        route: route_of(&member.provider),
+                        success: true,
+                    }),
+                    budget_hit: true,
+                    sources,
+                });
+            }
             Ok(_) => statements.push(Statement {
                 agent_id: member.id.clone(),
                 kind: "failed",
@@ -972,6 +1106,7 @@ pub async fn cmd_group_chat_round(
                     success: false,
                 }),
                 budget_hit: false,
+                sources: vec![],
             }),
             Err(e) => statements.push(Statement {
                 agent_id: member.id.clone(),
@@ -984,6 +1119,7 @@ pub async fn cmd_group_chat_round(
                     success: false,
                 }),
                 budget_hit: false,
+                sources: vec![],
             }),
         }
     }
@@ -1053,6 +1189,7 @@ pub async fn cmd_group_chat_round(
         &decision_text,
         &moderator.provider,
         &moderator.model,
+        &[],
     )?;
     if let Some(merge) = &parsed_merge {
         store_merge(&db, &chat_id, merge)?;
@@ -1067,6 +1204,7 @@ pub async fn cmd_group_chat_round(
             &s.content,
             &s.provider,
             &s.model,
+            &s.sources,
         )?;
         if s.budget_hit {
             db.execute(
@@ -1282,7 +1420,7 @@ mod tests {
              CREATE TABLE group_chat_messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL,
                 round INTEGER NOT NULL, sender TEXT NOT NULL, kind TEXT NOT NULL,
                 content TEXT NOT NULL, provider TEXT NOT NULL DEFAULT '',
-                model TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
+                model TEXT NOT NULL DEFAULT '', sources TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL);
              CREATE TABLE group_chat_deliveries (chat_id TEXT PRIMARY KEY,
                 conclusion TEXT NOT NULL, rationale TEXT NOT NULL, unresolved TEXT NOT NULL,
                 artifacts TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -1376,7 +1514,18 @@ mod tests {
         assert!(set_member_status(&db, &chat, "a2", "bogus").is_err());
         set_member_status(&db, &chat, "a2", "active").unwrap();
         // 发言与查看
-        append_group_message(&db, &chat, 1, "a1", "statement", "材料在 /docs", "", "").unwrap();
+        append_group_message(
+            &db,
+            &chat,
+            1,
+            "a1",
+            "statement",
+            "材料在 /docs",
+            "",
+            "",
+            &[],
+        )
+        .unwrap();
         let view = get_group_chat(&db, &chat).unwrap();
         assert_eq!(view["messages"].as_array().unwrap().len(), 1);
         assert_eq!(view["members"].as_array().unwrap().len(), 2);
@@ -1395,6 +1544,45 @@ mod tests {
         assert!(text.contains("c29"));
         assert!(!text.contains("c17"));
         assert_eq!(text.lines().count(), 12);
+    }
+
+    #[test]
+    fn build_materials_truncates_and_numbers() {
+        let hits = (0..7)
+            .map(|i| SemanticHit {
+                path: format!("/d/f{i}.txt"),
+                score: 0.9,
+                excerpt: "x".repeat(300),
+            })
+            .collect::<Vec<_>>();
+        let m = build_materials(&hits, 5);
+        assert_eq!(m.len(), 5);
+        assert_eq!(m[0].0, 1);
+        assert_eq!(m[4].0, 5);
+        assert_eq!(m[0].2.chars().count(), 160);
+        assert!(build_materials(&[], 5).is_empty());
+    }
+
+    #[test]
+    fn parse_cited_materials_is_tolerant_and_bounded() {
+        assert_eq!(
+            parse_cited_materials("引用了【资料2】和[1]。", 5),
+            vec![1, 2]
+        );
+        assert_eq!(parse_cited_materials("见资料3", 5), vec![3]);
+        assert!(parse_cited_materials("没有引用", 5).is_empty());
+        assert!(parse_cited_materials("【资料9】越界不收录", 5).is_empty());
+        assert!(parse_cited_materials("【资料1】", 0).is_empty());
+        assert_eq!(parse_cited_materials("重复【资料1】【资料1】", 5), vec![1]);
+    }
+
+    #[test]
+    fn speaker_prompt_includes_materials_and_boundaries() {
+        let with = speaker_prompt("n", "r", "g", "d", None, &[(1, "/p".into(), "摘".into())]);
+        assert!(with.contains("【资料1】/p"));
+        assert!(with.contains("标注【资料N】"));
+        let without = speaker_prompt("n", "r", "g", "d", None, &[]);
+        assert!(without.contains("没有可引用的本机资料节选"));
     }
 
     #[test]

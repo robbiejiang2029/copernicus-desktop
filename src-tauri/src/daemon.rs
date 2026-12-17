@@ -487,6 +487,7 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             content TEXT NOT NULL,
             provider TEXT NOT NULL DEFAULT '',
             model TEXT NOT NULL DEFAULT '',
+            sources TEXT NOT NULL DEFAULT '[]',
             created_at TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS group_chat_deliveries (
@@ -659,6 +660,7 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
         "ALTER TABLE index_scan_results ADD COLUMN changed INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE index_scan_results ADD COLUMN unchanged INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE group_chats ADD COLUMN last_merge TEXT",
+        "ALTER TABLE group_chat_messages ADD COLUMN sources TEXT NOT NULL DEFAULT '[]'",
         "ALTER TABLE index_scan_results ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0",
     ] {
         let _ = conn.execute(migration, []);
