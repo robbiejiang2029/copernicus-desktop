@@ -927,6 +927,18 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
   <button type="button" id="execution-stop" onclick="controlExecution('stop')">停止</button>
 </aside>
 
+<!-- 最小版本门控（Pachat ②：版本过低钉住，宁可不让用；检查失败/未声明放行） -->
+<div id="version-gate-overlay" role="dialog" aria-modal="true" aria-labelledby="version-gate-title" style="display:none;position:fixed;inset:0;z-index:9999;background:var(--bg,#faf7f2);align-items:center;justify-content:center;">
+  <div style="max-width:420px;padding:28px 32px;border-radius:16px;background:var(--card,#fff);box-shadow:0 8px 40px rgba(0,0,0,.14);text-align:center;">
+    <strong id="version-gate-title" style="display:block;font-size:16px;margin-bottom:10px;">此版本过低，需更新后才能继续使用</strong>
+    <div id="version-gate-versions" style="font-size:13px;color:var(--muted,#777);margin-bottom:16px;">
+      <span>当前版本 v</span><span id="version-gate-current"></span><span>，最低要求 v</span><span id="version-gate-min"></span>
+    </div>
+    <button class="btn btn-primary" id="btn-version-gate-install" onclick="installUpdateNow()">下载并安装</button>
+    <div style="font-size:12px;color:var(--muted,#777);margin-top:12px;">更新完成后应用会自动重启。</div>
+  </div>
+</div>
+
 <!-- Toast -->
 <div id="toast"></div>
 
@@ -956,6 +968,8 @@ let lastEscapeAt = 0;
 // ── Boot ───────────────────────────────────────────────────────
 async function boot() {
   try {
+    // 最小版本门控：异步检查不阻塞启动；门控生效时覆盖层钉住（检查失败/未声明均放行）
+    initVersionGate();
     const state = await invoke('cmd_get_state');
     currentMode = state.mode;
     workMode = state.work_mode || 'work';
@@ -3385,6 +3399,25 @@ async function installUpdateNow() {
     el.textContent = uiText('更新安装完成，应用即将重启。');
   } catch (error) {
     el.textContent = uiText('更新失败：') + error;
+  }
+}
+// ── 最小版本门控（Pachat ② 范式，第九章范式库） ──
+// 版本过低 → 钉住覆盖层（不提供关闭，宁可不让用）；网络不可达/服务器未声明/
+// 检查命令报错一律放行（后端如实审计，桌面应用不因网络抖动绑架用户）。
+async function initVersionGate() {
+  const el = document.getElementById('version-gate-overlay');
+  if (!el) return;
+  try {
+    const r = await invoke('cmd_get_version_gate');
+    if (!r || !r.gated) return;
+    document.getElementById('version-gate-current').textContent = r.current_version;
+    document.getElementById('version-gate-min').textContent = r.min_client_version || '';
+    // 门控层内直接可装：修复路径不被门控拦截；latest.json 常规必有 version 字段，
+    // 缺失时不冒充版本号，仅放行安装守卫。
+    pendingUpdateVersion = r.latest_version || 'latest';
+    el.style.display = 'flex';
+  } catch (error) {
+    console.warn('version gate check failed', error);
   }
 }
 // 显示层剥掉 Windows canonicalize 的 \\?\ 前缀（数据库真实值仍含前缀，编辑回填时用原值）。

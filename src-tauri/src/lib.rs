@@ -14,6 +14,7 @@ pub mod router;
 pub mod semantic;
 pub mod store;
 pub mod updater;
+pub mod version_gate;
 pub mod video_verify;
 
 use tauri::{
@@ -220,6 +221,7 @@ pub fn run() {
             semantic::cmd_semantic_search,
             updater::cmd_check_update,
             updater::cmd_install_update,
+            version_gate::cmd_get_version_gate,
             video_verify::cmd_verify_video,
             external_links::cmd_open_external_link,
             external_links::cmd_list_external_link_protocols,
