@@ -68,7 +68,7 @@ jobs:
           name: Copernicus-Intel-Mac
           path: dmg
       - name: Upload DMG to release
-        run: gh release upload "$REF" dmg/*.dmg --clobber
+        run: gh release upload -R "$GITHUB_REPOSITORY" "$REF" dmg/*.dmg --clobber
         env:
           GH_TOKEN: ${{ github.token }}
           REF: ${{ inputs.release_ref }}
