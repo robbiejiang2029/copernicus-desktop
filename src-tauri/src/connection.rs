@@ -416,7 +416,11 @@ pub fn redact_key_value_pairs(detail: &str) -> String {
         .expect("脱敏正则编译失败");
     let out = scheme
         .replace_all(detail, |caps: &regex::Captures| {
-            format!("{} {}", caps.get(1).unwrap().as_str().to_lowercase(), REDACTED)
+            format!(
+                "{} {}",
+                caps.get(1).unwrap().as_str().to_lowercase(),
+                REDACTED
+            )
         })
         .into_owned();
     // ② 再处理键值对形式："app_secret": "xxx" / app_secret=xxx / Authorization: xxx
@@ -424,28 +428,27 @@ pub fn redact_key_value_pairs(detail: &str) -> String {
         r#"(?i)("?[A-Za-z0-9_.-]*(?:secret|token|password|passwd|authorization|credential|apikey|passphrase|cookie)[A-Za-z0-9_.-]*"?|[A-Za-z0-9_.-]*key)((?:\s*[:=]\s*))("([^"]*)"|[^\s,;&}]+)"#,
     )
     .expect("脱敏正则编译失败");
-    pair
-        .replace_all(&out, |caps: &regex::Captures| {
-            let key = caps.get(1).unwrap().as_str();
-            let sep = caps.get(2).unwrap().as_str();
-            match caps.get(3) {
-                Some(value) => {
-                    let raw = value.as_str();
-                    if raw.contains(REDACTED)
-                        || raw.eq_ignore_ascii_case("bearer")
-                        || raw.eq_ignore_ascii_case("basic")
-                    {
-                        // 已被方案头规则脱敏，或值本身就是方案词（非机密），保持原样。
-                        return caps.get(0).unwrap().as_str().to_string();
-                    }
-                    let quoted = raw.starts_with('"');
-                    let (prefix, suffix) = if quoted { ("\"", "\"") } else { ("", "") };
-                    format!("{}{}{}{}{}", key, sep, prefix, REDACTED, suffix)
+    pair.replace_all(&out, |caps: &regex::Captures| {
+        let key = caps.get(1).unwrap().as_str();
+        let sep = caps.get(2).unwrap().as_str();
+        match caps.get(3) {
+            Some(value) => {
+                let raw = value.as_str();
+                if raw.contains(REDACTED)
+                    || raw.eq_ignore_ascii_case("bearer")
+                    || raw.eq_ignore_ascii_case("basic")
+                {
+                    // 已被方案头规则脱敏，或值本身就是方案词（非机密），保持原样。
+                    return caps.get(0).unwrap().as_str().to_string();
                 }
-                None => caps.get(0).unwrap().as_str().to_string(),
+                let quoted = raw.starts_with('"');
+                let (prefix, suffix) = if quoted { ("\"", "\"") } else { ("", "") };
+                format!("{}{}{}{}{}", key, sep, prefix, REDACTED, suffix)
             }
-        })
-        .into_owned()
+            None => caps.get(0).unwrap().as_str().to_string(),
+        }
+    })
+    .into_owned()
 }
 
 /// 组合：先按键值对脱敏，再按已知密钥值替换。审计与 last_error 的统一入口。
@@ -487,7 +490,10 @@ mod tests {
             "认证失败 token=[已脱敏] 重试"
         );
         // 短值不动（误伤普通文本，如实保守）
-        assert_eq!(super::redact_secret_values("code=abc123", &["abc123"]), "code=abc123");
+        assert_eq!(
+            super::redact_secret_values("code=abc123", &["abc123"]),
+            "code=abc123"
+        );
     }
 
     #[test]
@@ -498,7 +504,6 @@ mod tests {
         assert!(!out.contains(secret), "密钥本体不得出现在持久化文本：{out}");
         assert!(out.contains("[已脱敏]"));
     }
-
 
     use super::*;
 

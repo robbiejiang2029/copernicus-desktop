@@ -213,7 +213,10 @@ fn ensure_tables(db: &rusqlite::Connection) {
             ON ontology_evidence_removals(target_id, undone_at);",
     );
     // 旧库迁移：建议表补 evidence_path 列（失效文件路径，应用建议时定位证据边）。
-    let _ = db.execute("ALTER TABLE nightly_suggestions ADD COLUMN evidence_path TEXT", []);
+    let _ = db.execute(
+        "ALTER TABLE nightly_suggestions ADD COLUMN evidence_path TEXT",
+        [],
+    );
 }
 
 fn scan_duplicates(db: &rusqlite::Connection, space: &str) -> Result<usize, String> {
@@ -399,17 +402,25 @@ pub(crate) fn apply_stale_evidence(
     }
     let snapshot = serde_json::json!(rows
         .iter()
-        .map(|(id, source, relation, target, ts, confirmed)| serde_json::json!({
-            "id": id, "source": source, "relation": relation,
-            "target": target, "ts": ts, "confirmed": confirmed,
-        }))
+        .map(
+            |(id, source, relation, target, ts, confirmed)| serde_json::json!({
+                "id": id, "source": source, "relation": relation,
+                "target": target, "ts": ts, "confirmed": confirmed,
+            })
+        )
         .collect::<Vec<_>>())
     .to_string();
     let removal_id = format!("er-{}", chrono::Utc::now().timestamp_millis());
     tx.execute(
         "INSERT INTO ontology_evidence_removals(id,target_id,path,snapshot,removed_at)
          VALUES(?1,?2,?3,?4,?5)",
-        rusqlite::params![removal_id, node_id, path, snapshot, chrono::Utc::now().to_rfc3339()],
+        rusqlite::params![
+            removal_id,
+            node_id,
+            path,
+            snapshot,
+            chrono::Utc::now().to_rfc3339()
+        ],
     )
     .map_err(|e| e.to_string())?;
     for (edge_id, ..) in &rows {
@@ -768,9 +779,7 @@ pub async fn cmd_undo_nightly_stale_evidence(
     nodeId: String,
 ) -> Result<String, String> {
     let space = with_db(&app, |db| Ok(crate::brain::selected_ontology_space(db)))?;
-    let result = with_db_mut(&app, |db| {
-        undo_stale_evidence_removal(db, &nodeId, &space)
-    })?;
+    let result = with_db_mut(&app, |db| undo_stale_evidence_removal(db, &nodeId, &space))?;
     with_db(&app, |db| {
         crate::daemon::write_audit(
             db,

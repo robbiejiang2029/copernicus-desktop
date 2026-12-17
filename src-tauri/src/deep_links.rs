@@ -61,7 +61,8 @@ pub fn is_strict_state_token(s: &str) -> bool {
     if !(STATE_MIN..=STATE_MAX).contains(&n) {
         return false;
     }
-    s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    s.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// code 保守格式：`^[A-Za-z0-9._~-]{16,1024}$`（无空格/控制符/引号/反斜杠等注入向量）。
@@ -84,17 +85,27 @@ pub fn is_provider_code(s: &str) -> bool {
 pub fn classify_deep_link(raw: &str) -> DeepLinkClass {
     let url = raw.trim();
     if url.is_empty() {
-        return DeepLinkClass::Ignored { reason: "empty".into() };
+        return DeepLinkClass::Ignored {
+            reason: "empty".into(),
+        };
     }
     if url.len() > MAX_URL_LEN {
-        return DeepLinkClass::Ignored { reason: "too_long".into() };
+        return DeepLinkClass::Ignored {
+            reason: "too_long".into(),
+        };
     }
     if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return DeepLinkClass::Ignored { reason: "invalid_chars".into() };
+        return DeepLinkClass::Ignored {
+            reason: "invalid_chars".into(),
+        };
     }
     let (scheme, rest) = match url.split_once("://") {
         Some(pair) => pair,
-        None => return DeepLinkClass::Ignored { reason: "no_scheme".into() },
+        None => {
+            return DeepLinkClass::Ignored {
+                reason: "no_scheme".into(),
+            }
+        }
     };
     let scheme = scheme.to_ascii_lowercase();
     match scheme.as_str() {
@@ -104,12 +115,16 @@ pub fn classify_deep_link(raw: &str) -> DeepLinkClass {
             // 凭证内嵌与缺主机名沿用外链口径；不足即静默忽略（深链入口不打扰用户）。
             let host_part = authority.rsplit('@').next().unwrap_or("");
             if authority.is_empty() || host_part.len() != authority.len() {
-                DeepLinkClass::Ignored { reason: "website_invalid".into() }
+                DeepLinkClass::Ignored {
+                    reason: "website_invalid".into(),
+                }
             } else {
                 DeepLinkClass::Website
             }
         }
-        _ => DeepLinkClass::Ignored { reason: "unknown_scheme".into() },
+        _ => DeepLinkClass::Ignored {
+            reason: "unknown_scheme".into(),
+        },
     }
 }
 
@@ -122,26 +137,38 @@ fn classify_auth_callback(rest: &str) -> DeepLinkClass {
 
     // ② username/password：authority 带 @ 即拒（auth host 不含凭证）。
     if authority.contains('@') {
-        return DeepLinkClass::Ignored { reason: "credentials".into() };
+        return DeepLinkClass::Ignored {
+            reason: "credentials".into(),
+        };
     }
     // ② port：host 后带 :port 即拒（深链回调不需要端口）。
     if authority.contains(':') {
-        return DeepLinkClass::Ignored { reason: "port".into() };
+        return DeepLinkClass::Ignored {
+            reason: "port".into(),
+        };
     }
     if authority != AUTH_HOST {
-        return DeepLinkClass::Ignored { reason: "host".into() };
+        return DeepLinkClass::Ignored {
+            reason: "host".into(),
+        };
     }
     // ② 无 path：host 之后直接进 query；出现 / 即拒。
     if tail.starts_with('/') {
-        return DeepLinkClass::Ignored { reason: "path".into() };
+        return DeepLinkClass::Ignored {
+            reason: "path".into(),
+        };
     }
     // 授权码只走 query：fragment（#）即拒（隐式流口径）。
     if tail.starts_with('#') {
-        return DeepLinkClass::Ignored { reason: "fragment".into() };
+        return DeepLinkClass::Ignored {
+            reason: "fragment".into(),
+        };
     }
     let query = tail.strip_prefix('?').unwrap_or("");
     if query.is_empty() {
-        return DeepLinkClass::Ignored { reason: "no_query".into() };
+        return DeepLinkClass::Ignored {
+            reason: "no_query".into(),
+        };
     }
 
     // ② code/state 各恰好一个。
@@ -158,13 +185,17 @@ fn classify_auth_callback(rest: &str) -> DeepLinkClass {
         match key {
             "code" => {
                 if code.is_some() {
-                    return DeepLinkClass::Ignored { reason: "duplicate_code".into() };
+                    return DeepLinkClass::Ignored {
+                        reason: "duplicate_code".into(),
+                    };
                 }
                 code = Some(value.to_string());
             }
             "state" => {
                 if state.is_some() {
-                    return DeepLinkClass::Ignored { reason: "duplicate_state".into() };
+                    return DeepLinkClass::Ignored {
+                        reason: "duplicate_state".into(),
+                    };
                 }
                 state = Some(value.to_string());
             }
@@ -173,19 +204,33 @@ fn classify_auth_callback(rest: &str) -> DeepLinkClass {
     }
     let (code, state) = match (code, state) {
         (Some(c), Some(s)) => (c, s),
-        (None, _) => return DeepLinkClass::Ignored { reason: "missing_code".into() },
-        (_, None) => return DeepLinkClass::Ignored { reason: "missing_state".into() },
+        (None, _) => {
+            return DeepLinkClass::Ignored {
+                reason: "missing_code".into(),
+            }
+        }
+        (_, None) => {
+            return DeepLinkClass::Ignored {
+                reason: "missing_state".into(),
+            }
+        }
     };
     if code.is_empty() || state.is_empty() {
-        return DeepLinkClass::Ignored { reason: "empty_param".into() };
+        return DeepLinkClass::Ignored {
+            reason: "empty_param".into(),
+        };
     }
     // ① state 严格白名单（本方生成，格式完全可控）。
     if !is_strict_state_token(&state) {
-        return DeepLinkClass::Ignored { reason: "state_format".into() };
+        return DeepLinkClass::Ignored {
+            reason: "state_format".into(),
+        };
     }
     // ① code 保守白名单（第三方格式不统一，只拒注入向量）。
     if !is_provider_code(&code) {
-        return DeepLinkClass::Ignored { reason: "code_format".into() };
+        return DeepLinkClass::Ignored {
+            reason: "code_format".into(),
+        };
     }
     DeepLinkClass::Auth { code, state }
 }
@@ -216,13 +261,25 @@ pub async fn cmd_handle_deep_link(app: AppHandle, url: String) -> Result<DeepLin
             };
             let outcome = match step {
                 ExchangeStep::Rejected(outcome) => outcome,
-                ExchangeStep::HttpNeeded { token_url, client_id, client_secret, redirect_uri, state } => {
+                ExchangeStep::HttpNeeded {
+                    token_url,
+                    client_id,
+                    client_secret,
+                    redirect_uri,
+                    state,
+                } => {
                     let http = exchange_code_for_token(
-                        &token_url, &code, &client_id, &client_secret, &redirect_uri,
+                        &token_url,
+                        &code,
+                        &client_id,
+                        &client_secret,
+                        &redirect_uri,
                     )
                     .await;
                     let db = daemon.db.lock().unwrap();
-                    finalize_exchange(&db, &state, http, |r, t| crate::router::store_provider_key(r, t))
+                    finalize_exchange(&db, &state, http, |r, t| {
+                        crate::router::store_provider_key(r, t)
+                    })
                 }
             };
             {
@@ -247,13 +304,29 @@ pub async fn cmd_handle_deep_link(app: AppHandle, url: String) -> Result<DeepLin
         }
         DeepLinkClass::Website => {
             let db = daemon.db.lock().unwrap();
-            crate::daemon::write_audit(&db, "deep_link_website_seen", &format!("url={redacted}"), &crate::daemon::RiskLevel::L0);
-            Ok(DeepLinkOutcome { class: "website".into(), reason: None })
+            crate::daemon::write_audit(
+                &db,
+                "deep_link_website_seen",
+                &format!("url={redacted}"),
+                &crate::daemon::RiskLevel::L0,
+            );
+            Ok(DeepLinkOutcome {
+                class: "website".into(),
+                reason: None,
+            })
         }
         DeepLinkClass::Ignored { reason } => {
             let db = daemon.db.lock().unwrap();
-            crate::daemon::write_audit(&db, "deep_link_ignored", &format!("reason={reason}; url={redacted}"), &crate::daemon::RiskLevel::L0);
-            Ok(DeepLinkOutcome { class: "ignored".into(), reason: Some(reason) })
+            crate::daemon::write_audit(
+                &db,
+                "deep_link_ignored",
+                &format!("reason={reason}; url={redacted}"),
+                &crate::daemon::RiskLevel::L0,
+            );
+            Ok(DeepLinkOutcome {
+                class: "ignored".into(),
+                reason: Some(reason),
+            })
         }
     }
 }
@@ -369,7 +442,10 @@ pub fn start_oauth(
         &format!("channel_id={channel_id}; token_url={redacted_url}; client_id={client_id}; state_len={}; ttl_secs={OAUTH_TTL_SECS}", state.len()),
         &crate::daemon::RiskLevel::L1,
     );
-    Ok(StartedOauth { state, expires_in_secs: OAUTH_TTL_SECS })
+    Ok(StartedOauth {
+        state,
+        expires_in_secs: OAUTH_TTL_SECS,
+    })
 }
 
 /// 交换终态 / 需要真实 HTTP 的分流结果。
@@ -399,7 +475,11 @@ pub struct ExchangeOutcome {
 
 impl ExchangeOutcome {
     fn failed(reason: &str) -> Self {
-        ExchangeOutcome { status: "failed".into(), reason: Some(reason.into()), channel_id: None }
+        ExchangeOutcome {
+            status: "failed".into(),
+            reason: Some(reason.into()),
+            channel_id: None,
+        }
     }
 }
 
@@ -415,12 +495,22 @@ pub fn prepare_exchange(
     // code 再过一次保守白名单（深链入口已校验，此处防御式双保险，fail-closed）。
     if !is_strict_state_token(state) {
         let outcome = ExchangeOutcome::failed("state_format");
-        crate::daemon::write_audit(db, "channel_oauth_exchange_failed", "reason=state_format", &crate::daemon::RiskLevel::L0);
+        crate::daemon::write_audit(
+            db,
+            "channel_oauth_exchange_failed",
+            "reason=state_format",
+            &crate::daemon::RiskLevel::L0,
+        );
         return ExchangeStep::Rejected(outcome);
     }
     if !is_provider_code(code) {
         let outcome = ExchangeOutcome::failed("code_format");
-        crate::daemon::write_audit(db, "channel_oauth_exchange_failed", "reason=code_format", &crate::daemon::RiskLevel::L0);
+        crate::daemon::write_audit(
+            db,
+            "channel_oauth_exchange_failed",
+            "reason=code_format",
+            &crate::daemon::RiskLevel::L0,
+        );
         return ExchangeStep::Rejected(outcome);
     }
     let row = db
@@ -444,7 +534,12 @@ pub fn prepare_exchange(
         None => {
             // 未知 state：静默拒绝（防 CSRF 的核心：state 必须是本方发起登记的）。
             let outcome = ExchangeOutcome::failed("state_unknown");
-            crate::daemon::write_audit(db, "channel_oauth_exchange_failed", "reason=state_unknown", &crate::daemon::RiskLevel::L0);
+            crate::daemon::write_audit(
+                db,
+                "channel_oauth_exchange_failed",
+                "reason=state_unknown",
+                &crate::daemon::RiskLevel::L0,
+            );
             return ExchangeStep::Rejected(outcome);
         }
     };
@@ -456,8 +551,17 @@ pub fn prepare_exchange(
             rusqlite::params![state, now],
         )
         .ok();
-        let outcome = ExchangeOutcome { status: "failed".into(), reason: Some("state_consumed".into()), channel_id: Some(channel_id.clone()) };
-        crate::daemon::write_audit(db, "channel_oauth_exchange_failed", &format!("reason=state_consumed; channel_id={channel_id}"), &crate::daemon::RiskLevel::L0);
+        let outcome = ExchangeOutcome {
+            status: "failed".into(),
+            reason: Some("state_consumed".into()),
+            channel_id: Some(channel_id.clone()),
+        };
+        crate::daemon::write_audit(
+            db,
+            "channel_oauth_exchange_failed",
+            &format!("reason=state_consumed; channel_id={channel_id}"),
+            &crate::daemon::RiskLevel::L0,
+        );
         return ExchangeStep::Rejected(outcome);
     }
     let created = chrono::DateTime::parse_from_rfc3339(&created_at)
@@ -470,13 +574,26 @@ pub fn prepare_exchange(
             rusqlite::params![state, now],
         )
         .map_err(|e| e.to_string()).ok();
-        let outcome = ExchangeOutcome { status: "failed".into(), reason: Some("state_expired".into()), channel_id: Some(channel_id.clone()) };
-        crate::daemon::write_audit(db, "channel_oauth_exchange_failed", &format!("reason=state_expired; channel_id={channel_id}"), &crate::daemon::RiskLevel::L0);
+        let outcome = ExchangeOutcome {
+            status: "failed".into(),
+            reason: Some("state_expired".into()),
+            channel_id: Some(channel_id.clone()),
+        };
+        crate::daemon::write_audit(
+            db,
+            "channel_oauth_exchange_failed",
+            &format!("reason=state_expired; channel_id={channel_id}"),
+            &crate::daemon::RiskLevel::L0,
+        );
         return ExchangeStep::Rejected(outcome);
     }
     // 通道仍存在 + 凭证（client_secret）仍可用。
     let credential_ref: Option<String> = db
-        .query_row("SELECT credential_ref FROM channel_configs WHERE id=?1", [&channel_id], |row| row.get(0))
+        .query_row(
+            "SELECT credential_ref FROM channel_configs WHERE id=?1",
+            [&channel_id],
+            |row| row.get(0),
+        )
         .ok();
     let Some(credential_ref) = credential_ref else {
         db.execute(
@@ -484,8 +601,17 @@ pub fn prepare_exchange(
             rusqlite::params![state, now],
         )
         .ok();
-        let outcome = ExchangeOutcome { status: "failed".into(), reason: Some("channel_missing".into()), channel_id: Some(channel_id.clone()) };
-        crate::daemon::write_audit(db, "channel_oauth_exchange_failed", &format!("reason=channel_missing; channel_id={channel_id}"), &crate::daemon::RiskLevel::L0);
+        let outcome = ExchangeOutcome {
+            status: "failed".into(),
+            reason: Some("channel_missing".into()),
+            channel_id: Some(channel_id.clone()),
+        };
+        crate::daemon::write_audit(
+            db,
+            "channel_oauth_exchange_failed",
+            &format!("reason=channel_missing; channel_id={channel_id}"),
+            &crate::daemon::RiskLevel::L0,
+        );
         return ExchangeStep::Rejected(outcome);
     };
     let Some(client_secret) = lookup_secret(&credential_ref) else {
@@ -494,11 +620,26 @@ pub fn prepare_exchange(
             rusqlite::params![state, now],
         )
         .ok();
-        let outcome = ExchangeOutcome { status: "failed".into(), reason: Some("secret_missing".into()), channel_id: Some(channel_id.clone()) };
-        crate::daemon::write_audit(db, "channel_oauth_exchange_failed", &format!("reason=secret_missing; channel_id={channel_id}"), &crate::daemon::RiskLevel::L0);
+        let outcome = ExchangeOutcome {
+            status: "failed".into(),
+            reason: Some("secret_missing".into()),
+            channel_id: Some(channel_id.clone()),
+        };
+        crate::daemon::write_audit(
+            db,
+            "channel_oauth_exchange_failed",
+            &format!("reason=secret_missing; channel_id={channel_id}"),
+            &crate::daemon::RiskLevel::L0,
+        );
         return ExchangeStep::Rejected(outcome);
     };
-    ExchangeStep::HttpNeeded { token_url, client_id, client_secret, redirect_uri, state: state.to_string() }
+    ExchangeStep::HttpNeeded {
+        token_url,
+        client_id,
+        client_secret,
+        redirect_uri,
+        state: state.to_string(),
+    }
 }
 
 /// 真实 HTTP 授权码交换：标准 OAuth2 form POST（grant_type=authorization_code）。
@@ -577,7 +718,11 @@ pub fn finalize_exchange(
                 &format!("reason={reason}; channel_id={channel_id}"),
                 &crate::daemon::RiskLevel::L0,
             );
-            return ExchangeOutcome { status: "failed".into(), reason: Some(reason), channel_id: Some(channel_id) };
+            return ExchangeOutcome {
+                status: "failed".into(),
+                reason: Some(reason),
+                channel_id: Some(channel_id),
+            };
         }
     };
     let token_ref = format!("{credential_ref}:access_token");
@@ -593,7 +738,11 @@ pub fn finalize_exchange(
             &format!("reason=store_failed; channel_id={channel_id}"),
             &crate::daemon::RiskLevel::L0,
         );
-        return ExchangeOutcome { status: "failed".into(), reason: Some("store_failed".into()), channel_id: Some(channel_id) };
+        return ExchangeOutcome {
+            status: "failed".into(),
+            reason: Some("store_failed".into()),
+            channel_id: Some(channel_id),
+        };
     }
     // 交换成功：pending 终态 + 通道回到 not_tested（不冒充已验证，用户走既有「测试认证」）。
     db.execute(
@@ -612,7 +761,11 @@ pub fn finalize_exchange(
         &format!("channel_id={channel_id}; token_len={}", token.len()),
         &crate::daemon::RiskLevel::L1,
     );
-    ExchangeOutcome { status: "exchanged".into(), reason: None, channel_id: Some(channel_id) }
+    ExchangeOutcome {
+        status: "exchanged".into(),
+        reason: None,
+        channel_id: Some(channel_id),
+    }
 }
 
 /// 查询通道 OAuth pending 状态（机器口径，state 本体不出库）。
@@ -634,11 +787,20 @@ pub async fn cmd_start_channel_oauth(
 ) -> Result<StartedOauth, String> {
     let daemon = app.state::<crate::daemon::Daemon>();
     let db = daemon.db.lock().unwrap();
-    start_oauth(&db, &channel_id, &token_url, &client_id, redirect_uri.as_deref().unwrap_or(""))
+    start_oauth(
+        &db,
+        &channel_id,
+        &token_url,
+        &client_id,
+        redirect_uri.as_deref().unwrap_or(""),
+    )
 }
 
 #[tauri::command]
-pub async fn cmd_get_channel_oauth_status(app: AppHandle, channel_id: String) -> Result<Option<OauthStatus>, String> {
+pub async fn cmd_get_channel_oauth_status(
+    app: AppHandle,
+    channel_id: String,
+) -> Result<Option<OauthStatus>, String> {
     let daemon = app.state::<crate::daemon::Daemon>();
     let db = daemon.db.lock().unwrap();
     let row = db
@@ -715,14 +877,23 @@ mod tests {
 
     #[test]
     fn auth_callback_accepts_extra_params_ignores_them() {
-        let url = format!("{DEEP_LINK_SCHEME}://{AUTH_HOST}?code={VALID_CODE}&state={VALID_STATE}&issued_at=123");
-        assert!(matches!(classify_deep_link(&url), DeepLinkClass::Auth { .. }));
+        let url = format!(
+            "{DEEP_LINK_SCHEME}://{AUTH_HOST}?code={VALID_CODE}&state={VALID_STATE}&issued_at=123"
+        );
+        assert!(matches!(
+            classify_deep_link(&url),
+            DeepLinkClass::Auth { .. }
+        ));
     }
 
     #[test]
     fn auth_callback_scheme_is_case_insensitive() {
-        let url = format!("COPERNICUS-Connector://{AUTH_HOST}?code={VALID_CODE}&state={VALID_STATE}");
-        assert!(matches!(classify_deep_link(&url), DeepLinkClass::Auth { .. }));
+        let url =
+            format!("COPERNICUS-Connector://{AUTH_HOST}?code={VALID_CODE}&state={VALID_STATE}");
+        assert!(matches!(
+            classify_deep_link(&url),
+            DeepLinkClass::Auth { .. }
+        ));
     }
 
     // ── ② 结构严格：一个不合规即静默忽略 ────────────────────────
@@ -772,7 +943,10 @@ mod tests {
         for bad in ["a+b", "a/b", "a=b", "坏字符"] {
             let padded = format!("{:0<43}", bad);
             assert!(
-                matches!(classify_deep_link(&auth_url(VALID_CODE, &padded)), DeepLinkClass::Ignored { .. }),
+                matches!(
+                    classify_deep_link(&auth_url(VALID_CODE, &padded)),
+                    DeepLinkClass::Ignored { .. }
+                ),
                 "state 含非法字符应拒：{bad}"
             );
         }
@@ -787,7 +961,9 @@ mod tests {
         assert!(!is_strict_state_token(&"a".repeat(42)));
         assert!(!is_strict_state_token(&"a".repeat(129)));
         assert!(is_strict_state_token(VALID_STATE));
-        assert!(!is_strict_state_token("a+43aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+        assert!(!is_strict_state_token(
+            "a+43aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ));
     }
 
     #[test]
@@ -804,9 +980,18 @@ mod tests {
             DeepLinkClass::Ignored { .. }
         ));
         // 注入向量字符（空格/引号/分号/反斜杠/控制符）
-        for bad in ["abc def12345678", "abc\"def12345678", "abc;def12345678", "abc\\def12345678", "abc%def12345678"] {
+        for bad in [
+            "abc def12345678",
+            "abc\"def12345678",
+            "abc;def12345678",
+            "abc\\def12345678",
+            "abc%def12345678",
+        ] {
             assert!(
-                matches!(classify_deep_link(&auth_url(bad, VALID_STATE)), DeepLinkClass::Ignored { .. }),
+                matches!(
+                    classify_deep_link(&auth_url(bad, VALID_STATE)),
+                    DeepLinkClass::Ignored { .. }
+                ),
                 "code 含注入向量应拒：{bad}"
             );
         }
@@ -827,8 +1012,14 @@ mod tests {
 
     #[test]
     fn web_urls_classify_as_website() {
-        assert!(matches!(classify_deep_link("https://example.com/x?y=1"), DeepLinkClass::Website));
-        assert!(matches!(classify_deep_link("http://localhost:8080"), DeepLinkClass::Website));
+        assert!(matches!(
+            classify_deep_link("https://example.com/x?y=1"),
+            DeepLinkClass::Website
+        ));
+        assert!(matches!(
+            classify_deep_link("http://localhost:8080"),
+            DeepLinkClass::Website
+        ));
     }
 
     #[test]
@@ -866,8 +1057,10 @@ mod tests {
         ];
         for url in samples {
             if let DeepLinkClass::Ignored { reason } = classify_deep_link(&url) {
-                assert!(reason.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
-                    "reason 应为机器标签：{reason}");
+                assert!(
+                    reason.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
+                    "reason 应为机器标签：{reason}"
+                );
             }
         }
     }
@@ -880,7 +1073,9 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     /// 测试用凭证注入（不触碰真实系统凭证库）。
-    fn fake_secret_store(secrets: Vec<(&'static str, &'static str)>) -> impl Fn(&str) -> Option<String> {
+    fn fake_secret_store(
+        secrets: Vec<(&'static str, &'static str)>,
+    ) -> impl Fn(&str) -> Option<String> {
         let map: std::collections::HashMap<String, String> = secrets
             .into_iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -928,7 +1123,10 @@ mod tests {
         for _ in 0..32 {
             let state = new_oauth_state();
             assert_eq!(state.len(), 64, "state 应为 64 位 hex：{state}");
-            assert!(is_strict_state_token(&state), "生成的 state 必须过严格白名单：{state}");
+            assert!(
+                is_strict_state_token(&state),
+                "生成的 state 必须过严格白名单：{state}"
+            );
         }
         let a = new_oauth_state();
         let b = new_oauth_state();
@@ -939,8 +1137,12 @@ mod tests {
 
     #[test]
     fn token_url_whitelist_is_fail_closed() {
-        assert!(is_acceptable_token_url("https://open.feishu.cn/open-apis/auth/v1/oauth/token"));
-        assert!(is_acceptable_token_url("https://slack.com/api/oauth.v2.access"));
+        assert!(is_acceptable_token_url(
+            "https://open.feishu.cn/open-apis/auth/v1/oauth/token"
+        ));
+        assert!(is_acceptable_token_url(
+            "https://slack.com/api/oauth.v2.access"
+        ));
         // http 仅限本机回环（本地联测口径）
         assert!(is_acceptable_token_url("http://127.0.0.1:18080/token"));
         assert!(is_acceptable_token_url("http://localhost:18080/token"));
@@ -948,11 +1150,16 @@ mod tests {
         assert!(!is_acceptable_token_url("ftp://open.feishu.cn/token"));
         assert!(!is_acceptable_token_url(""));
         assert!(!is_acceptable_token_url("not a url"));
-        assert!(!is_acceptable_token_url("https://user:pass@open.feishu.cn/token"));
+        assert!(!is_acceptable_token_url(
+            "https://user:pass@open.feishu.cn/token"
+        ));
         assert!(!is_acceptable_token_url("https://"));
         // 内部空白拒绝（首尾空白会被 trim，不算）
         assert!(!is_acceptable_token_url("https://a.b/to ken"));
-        assert!(is_acceptable_token_url("  https://a.b/token  "), "首尾空白 trim 后合法");
+        assert!(
+            is_acceptable_token_url("  https://a.b/token  "),
+            "首尾空白 trim 后合法"
+        );
     }
 
     // ── start_oauth：登记 / 校验 / 旧请求作废 ───────────────────
@@ -975,7 +1182,11 @@ mod tests {
 
         // 审计齐全
         let n: i64 = db
-            .query_row("SELECT COUNT(*) FROM audit_logs WHERE event='channel_oauth_started'", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM audit_logs WHERE event='channel_oauth_started'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(n, 2);
     }
@@ -984,13 +1195,22 @@ mod tests {
     fn start_oauth_rejects_bad_input_and_missing_channel() {
         let db = test_db();
         seed_channel(&db, "ch1");
-        assert!(start_oauth(&db, "ch1", "", "cid", "").is_err(), "空 token_url 应拒");
-        assert!(start_oauth(&db, "ch1", "https://s.com/token", "", "").is_err(), "空 client_id 应拒");
+        assert!(
+            start_oauth(&db, "ch1", "", "cid", "").is_err(),
+            "空 token_url 应拒"
+        );
+        assert!(
+            start_oauth(&db, "ch1", "https://s.com/token", "", "").is_err(),
+            "空 client_id 应拒"
+        );
         assert!(
             start_oauth(&db, "ch1", "http://evil.example.com/token", "cid", "").is_err(),
             "非回环 http 应拒"
         );
-        assert!(start_oauth(&db, "ghost", "https://s.com/token", "cid", "").is_err(), "通道不存在应拒");
+        assert!(
+            start_oauth(&db, "ghost", "https://s.com/token", "cid", "").is_err(),
+            "通道不存在应拒"
+        );
     }
 
     // ── prepare_exchange：状态机 fail-closed 分支 ────────────────
@@ -999,7 +1219,12 @@ mod tests {
     fn prepare_rejects_unknown_or_consumed_state() {
         let db = test_db();
         // 未知 state（未登记的回调，防 CSRF 核心）
-        match prepare_exchange(&db, VALID_CODE, &VALID_STATE.to_string(), fake_secret_store(vec![])) {
+        match prepare_exchange(
+            &db,
+            VALID_CODE,
+            &VALID_STATE.to_string(),
+            fake_secret_store(vec![]),
+        ) {
             ExchangeStep::Rejected(o) => {
                 assert_eq!(o.status, "failed");
                 assert_eq!(o.reason.as_deref(), Some("state_unknown"));
@@ -1008,7 +1233,11 @@ mod tests {
         }
         // 已消费（重放）
         insert_waiting(&db, &VALID_STATE, "ch1", "https://s.com/token");
-        db.execute("UPDATE channel_oauth_pending SET status='exchanged' WHERE state=?1", [&VALID_STATE]).unwrap();
+        db.execute(
+            "UPDATE channel_oauth_pending SET status='exchanged' WHERE state=?1",
+            [&VALID_STATE],
+        )
+        .unwrap();
         match prepare_exchange(&db, VALID_CODE, VALID_STATE, fake_secret_store(vec![])) {
             ExchangeStep::Rejected(o) => assert_eq!(o.reason.as_deref(), Some("state_consumed")),
             _ => panic!("重放 state 应拒绝"),
@@ -1019,7 +1248,8 @@ mod tests {
     fn prepare_rejects_expired_state() {
         let db = test_db();
         seed_channel(&db, "ch1");
-        let stale = (chrono::Utc::now() - chrono::Duration::seconds(OAUTH_TTL_SECS + 60)).to_rfc3339();
+        let stale =
+            (chrono::Utc::now() - chrono::Duration::seconds(OAUTH_TTL_SECS + 60)).to_rfc3339();
         db.execute(
             "INSERT INTO channel_oauth_pending(state,channel_id,token_url,client_id,redirect_uri,status,created_at,updated_at)
              VALUES(?1,'ch1','https://s.com/token','cid','','waiting',?2,?2)",
@@ -1040,7 +1270,12 @@ mod tests {
     fn prepare_rejects_bad_code_format_defensively() {
         let db = test_db();
         insert_waiting(&db, &VALID_STATE, "ch1", "https://s.com/token");
-        match prepare_exchange(&db, "bad code with spaces", VALID_STATE, fake_secret_store(vec![])) {
+        match prepare_exchange(
+            &db,
+            "bad code with spaces",
+            VALID_STATE,
+            fake_secret_store(vec![]),
+        ) {
             ExchangeStep::Rejected(o) => assert_eq!(o.reason.as_deref(), Some("code_format")),
             _ => panic!("code 不过保守白名单应拒（防御式双保险）"),
         }
@@ -1117,11 +1352,23 @@ mod tests {
         let seen_clone = seen.clone();
         let assertions = Arc::new(move |_: String, body: String| {
             // 标准 OAuth2 form 编码断言
-            assert!(body.contains("grant_type=authorization_code"), "form 缺 grant_type：{body}");
-            assert!(body.contains(&format!("code={VALID_CODE}")), "form 缺 code：{body}");
+            assert!(
+                body.contains("grant_type=authorization_code"),
+                "form 缺 grant_type：{body}"
+            );
+            assert!(
+                body.contains(&format!("code={VALID_CODE}")),
+                "form 缺 code：{body}"
+            );
             assert!(body.contains("client_id=cid"), "form 缺 client_id：{body}");
-            assert!(body.contains("client_secret=test-secret-123"), "form 缺 client_secret：{body}");
-            assert!(!body.contains("redirect_uri"), "redirect_uri 为空不得携带：{body}");
+            assert!(
+                body.contains("client_secret=test-secret-123"),
+                "form 缺 client_secret：{body}"
+            );
+            assert!(
+                !body.contains("redirect_uri"),
+                "redirect_uri 为空不得携带：{body}"
+            );
             *seen_clone.lock().unwrap() = body;
         });
         let url = mock_token_server(
@@ -1130,7 +1377,9 @@ mod tests {
             "HTTP/1.1 200 OK",
         )
         .await;
-        let token = exchange_code_for_token(&url, VALID_CODE, "cid", "test-secret-123", "").await.unwrap();
+        let token = exchange_code_for_token(&url, VALID_CODE, "cid", "test-secret-123", "")
+            .await
+            .unwrap();
         assert_eq!(token, "tok_abc123");
         assert!(!seen.lock().unwrap().is_empty());
     }
@@ -1138,7 +1387,10 @@ mod tests {
     #[tokio::test]
     async fn exchange_carries_redirect_uri_when_provided() {
         let assertions = Arc::new(move |_: String, body: String| {
-            assert!(body.contains("redirect_uri=app%3A%2F%2Fcallback"), "redirect_uri 应 form 编码携带：{body}");
+            assert!(
+                body.contains("redirect_uri=app%3A%2F%2Fcallback"),
+                "redirect_uri 应 form 编码携带：{body}"
+            );
         });
         let url = mock_token_server(
             assertions,
@@ -1146,7 +1398,9 @@ mod tests {
             "HTTP/1.1 200 OK",
         )
         .await;
-        let token = exchange_code_for_token(&url, VALID_CODE, "cid", "sec", "app://callback").await.unwrap();
+        let token = exchange_code_for_token(&url, VALID_CODE, "cid", "sec", "app://callback")
+            .await
+            .unwrap();
         assert_eq!(token, "tok_ok");
     }
 
@@ -1159,17 +1413,27 @@ mod tests {
             "HTTP/1.1 400 Bad Request",
         )
         .await;
-        assert_eq!(exchange_code_for_token(&url, VALID_CODE, "cid", "sec", "").await.unwrap_err(), "http_400");
+        assert_eq!(
+            exchange_code_for_token(&url, VALID_CODE, "cid", "sec", "")
+                .await
+                .unwrap_err(),
+            "http_400"
+        );
         // 200 但缺 access_token
         let url = mock_token_server(Arc::new(|_, _| {}), r#"{"ok":true}"#, "HTTP/1.1 200 OK").await;
         assert_eq!(
-            exchange_code_for_token(&url, VALID_CODE, "cid", "sec", "").await.unwrap_err(),
+            exchange_code_for_token(&url, VALID_CODE, "cid", "sec", "")
+                .await
+                .unwrap_err(),
             "no_access_token"
         );
         // 200 但非 JSON
-        let url = mock_token_server(Arc::new(|_, _| {}), "not json at all", "HTTP/1.1 200 OK").await;
+        let url =
+            mock_token_server(Arc::new(|_, _| {}), "not json at all", "HTTP/1.1 200 OK").await;
         assert_eq!(
-            exchange_code_for_token(&url, VALID_CODE, "cid", "sec", "").await.unwrap_err(),
+            exchange_code_for_token(&url, VALID_CODE, "cid", "sec", "")
+                .await
+                .unwrap_err(),
             "not_json"
         );
         // 网络失败（连接不存在端口）
@@ -1188,10 +1452,18 @@ mod tests {
         insert_waiting(&db, &VALID_STATE, "ch1", "https://s.com/token");
         let stored = Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
         let stored_clone = stored.clone();
-        let outcome = finalize_exchange(&db, VALID_STATE, Ok("tok_super_secret_value".into()), move |r, t| {
-            stored_clone.lock().unwrap().push((r.to_string(), t.to_string()));
-            Ok(())
-        });
+        let outcome = finalize_exchange(
+            &db,
+            VALID_STATE,
+            Ok("tok_super_secret_value".into()),
+            move |r, t| {
+                stored_clone
+                    .lock()
+                    .unwrap()
+                    .push((r.to_string(), t.to_string()));
+                Ok(())
+            },
+        );
         assert_eq!(outcome.status, "exchanged");
         assert_eq!(outcome.channel_id.as_deref(), Some("ch1"));
         // token 只进凭证库（ref=channel:{id}:access_token），不进 DB/审计
@@ -1200,7 +1472,13 @@ mod tests {
         assert_eq!(stored[0].0, "channel:ch1:access_token");
         assert_eq!(stored[0].1, "tok_super_secret_value");
         // 通道回到 not_tested（不冒充已验证）
-        let status: String = db.query_row("SELECT status FROM channel_configs WHERE id='ch1'", [], |r| r.get(0)).unwrap();
+        let status: String = db
+            .query_row(
+                "SELECT status FROM channel_configs WHERE id='ch1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(status, "not_tested");
         let (pstatus, _) = pending_status(&db, VALID_STATE);
         assert_eq!(pstatus, "exchanged");
@@ -1213,15 +1491,27 @@ mod tests {
             .map(|r| r.unwrap())
             .collect();
         assert_eq!(audits.len(), 1);
-        assert!(audits[0].contains("token_len=22"), "审计应记 token 长度：{}", audits[0]);
-        assert!(!audits[0].contains("tok_super_secret"), "token 本体不得进审计：{}", audits[0]);
+        assert!(
+            audits[0].contains("token_len=22"),
+            "审计应记 token 长度：{}",
+            audits[0]
+        );
+        assert!(
+            !audits[0].contains("tok_super_secret"),
+            "token 本体不得进审计：{}",
+            audits[0]
+        );
     }
 
     #[test]
     fn finalize_marks_failed_with_machine_reason_and_keeps_channel_untouched() {
         let db = test_db();
         seed_channel(&db, "ch1");
-        db.execute("UPDATE channel_configs SET status='ready' WHERE id='ch1'", []).unwrap();
+        db.execute(
+            "UPDATE channel_configs SET status='ready' WHERE id='ch1'",
+            [],
+        )
+        .unwrap();
         insert_waiting(&db, &VALID_STATE, "ch1", "https://s.com/token");
         let outcome = finalize_exchange(&db, VALID_STATE, Err("http_400".into()), |_, _| Ok(()));
         assert_eq!(outcome.status, "failed");
@@ -1230,11 +1520,23 @@ mod tests {
         assert_eq!(pstatus, "failed");
         assert_eq!(reason.as_deref(), Some("http_400"));
         // 失败不清掉通道既有 ready 状态
-        let status: String = db.query_row("SELECT status FROM channel_configs WHERE id='ch1'", [], |r| r.get(0)).unwrap();
+        let status: String = db
+            .query_row(
+                "SELECT status FROM channel_configs WHERE id='ch1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(status, "ready");
         // 凭证库写入失败也如实落 store_failed
-        db.execute("UPDATE channel_oauth_pending SET status='waiting' WHERE state=?1", [&VALID_STATE]).unwrap();
-        let outcome = finalize_exchange(&db, VALID_STATE, Ok("tok".into()), |_, _| Err("keychain down".into()));
+        db.execute(
+            "UPDATE channel_oauth_pending SET status='waiting' WHERE state=?1",
+            [&VALID_STATE],
+        )
+        .unwrap();
+        let outcome = finalize_exchange(&db, VALID_STATE, Ok("tok".into()), |_, _| {
+            Err("keychain down".into())
+        });
         assert_eq!(outcome.reason.as_deref(), Some("store_failed"));
     }
 

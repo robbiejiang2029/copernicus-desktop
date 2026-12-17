@@ -50,9 +50,9 @@ fn is_valid_protocol_name(scheme: &str) -> bool {
     if !bytes[0].is_ascii_alphabetic() {
         return false;
     }
-    bytes[1..]
-        .iter()
-        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'+' || *b == b'-' || *b == b'.')
+    bytes[1..].iter().all(|b| {
+        b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'+' || *b == b'-' || *b == b'.'
+    })
 }
 
 /// 分类 + 结构校验，fail-closed：任何不合规一律 Err，不猜、不放行。
@@ -77,14 +77,18 @@ pub fn classify_url(raw: &str) -> Result<LinkCategory, String> {
     } else {
         match url.split_once(':') {
             Some((scheme, rest)) => (scheme.to_ascii_lowercase(), Some(rest)),
-            None => return Err("不是受支持的链接格式（需要 协议://… 形式），已拒绝打开".to_string()),
+            None => {
+                return Err("不是受支持的链接格式（需要 协议://… 形式），已拒绝打开".to_string())
+            }
         }
     };
     if !is_valid_protocol_name(&scheme_lower) {
         return Err(format!("链接协议名不合规（{scheme_lower}），已拒绝打开"));
     }
     if is_denied_protocol(&scheme_lower) {
-        return Err(format!("{scheme_lower} 链接可在浏览器或本机执行任意内容，一律拒绝打开"));
+        return Err(format!(
+            "{scheme_lower} 链接可在浏览器或本机执行任意内容，一律拒绝打开"
+        ));
     }
     match scheme_lower.as_str() {
         "http" | "https" => {
@@ -135,17 +139,25 @@ pub fn parse_allowed_protocols(json: Option<&str>) -> Vec<String> {
 
 /// generation guard（Paseo 口径）：客户端持有的世代号与当前不一致 → 过期写入丢弃。
 /// 触发场景：确认框停留期间用户在设置页重置/撤回了清单。
-pub fn check_allow_generation(client_generation: u64, current_generation: u64) -> Result<(), String> {
+pub fn check_allow_generation(
+    client_generation: u64,
+    current_generation: u64,
+) -> Result<(), String> {
     if client_generation == current_generation {
         Ok(())
     } else {
-        Err("外链授权记录刚被更新（撤回或重置），这次授权已过期、已按原样丢弃，请重新点击链接再试".into())
+        Err(
+            "外链授权记录刚被更新（撤回或重置），这次授权已过期、已按原样丢弃，请重新点击链接再试"
+                .into(),
+        )
     }
 }
 
 fn read_setting(db: &rusqlite::Connection, key: &str) -> Option<String> {
-    db.query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get(0))
-        .ok()
+    db.query_row("SELECT value FROM settings WHERE key=?1", [key], |r| {
+        r.get(0)
+    })
+    .ok()
 }
 
 fn write_setting(db: &rusqlite::Connection, key: &str, value: &str) {
@@ -238,7 +250,10 @@ pub async fn cmd_open_external_link(
                     &format!("mode={mode}; url={redacted}"),
                     &crate::daemon::RiskLevel::L1,
                 );
-                Ok(OpenExternalLinkOutcome { status: "opened".into(), protocol: None })
+                Ok(OpenExternalLinkOutcome {
+                    status: "opened".into(),
+                    protocol: None,
+                })
             }
             OpenDecision::NeedsAuth => {
                 let protocol = match &category {
@@ -254,7 +269,10 @@ pub async fn cmd_open_external_link(
                             &format!("protocol={protocol}; url={redacted}"),
                             &crate::daemon::RiskLevel::L1,
                         );
-                        Ok(OpenExternalLinkOutcome { status: "opened".into(), protocol: None })
+                        Ok(OpenExternalLinkOutcome {
+                            status: "opened".into(),
+                            protocol: None,
+                        })
                     }
                     "always" => {
                         let generation = allowGeneration
@@ -284,7 +302,10 @@ pub async fn cmd_open_external_link(
                             &format!("mode=always; url={redacted}"),
                             &crate::daemon::RiskLevel::L1,
                         );
-                        Ok(OpenExternalLinkOutcome { status: "opened".into(), protocol: None })
+                        Ok(OpenExternalLinkOutcome {
+                            status: "opened".into(),
+                            protocol: None,
+                        })
                     }
                     _ => {
                         crate::daemon::write_audit(
@@ -306,7 +327,9 @@ pub async fn cmd_open_external_link(
 
 /// 查看当前允许清单与世代号（设置页展示 + 确认框捕获世代号）。
 #[tauri::command]
-pub async fn cmd_list_external_link_protocols(app: AppHandle) -> Result<ExternalLinkProtocols, String> {
+pub async fn cmd_list_external_link_protocols(
+    app: AppHandle,
+) -> Result<ExternalLinkProtocols, String> {
     with_db(&app, |db| {
         Ok(ExternalLinkProtocols {
             protocols: read_allowed(db),
@@ -317,13 +340,19 @@ pub async fn cmd_list_external_link_protocols(app: AppHandle) -> Result<External
 
 /// 逐项撤回一个协议（设置页）。撤回只删清单记录，不产生其他副作用。
 #[tauri::command]
-pub async fn cmd_revoke_external_link_protocol(app: AppHandle, protocol: String) -> Result<(), String> {
+pub async fn cmd_revoke_external_link_protocol(
+    app: AppHandle,
+    protocol: String,
+) -> Result<(), String> {
     let protocol = protocol.trim().to_ascii_lowercase();
     if !is_valid_protocol_name(&protocol) {
         return Err(format!("协议名不合规（{protocol}），已拒绝"));
     }
     with_db(&app, |db| {
-        let mut next: Vec<String> = read_allowed(db).into_iter().filter(|p| p != &protocol).collect();
+        let mut next: Vec<String> = read_allowed(db)
+            .into_iter()
+            .filter(|p| p != &protocol)
+            .collect();
         next.sort();
         write_setting(
             db,
@@ -366,9 +395,18 @@ mod tests {
 
     #[test]
     fn web_urls_classify_as_web() {
-        assert_eq!(classify_url("https://example.com/a?b=1").unwrap(), LinkCategory::Web);
-        assert_eq!(classify_url("http://localhost:8080/x").unwrap(), LinkCategory::Web);
-        assert_eq!(classify_url("HTTPS://EXAMPLE.COM").unwrap(), LinkCategory::Web);
+        assert_eq!(
+            classify_url("https://example.com/a?b=1").unwrap(),
+            LinkCategory::Web
+        );
+        assert_eq!(
+            classify_url("http://localhost:8080/x").unwrap(),
+            LinkCategory::Web
+        );
+        assert_eq!(
+            classify_url("HTTPS://EXAMPLE.COM").unwrap(),
+            LinkCategory::Web
+        );
     }
 
     #[test]
@@ -433,10 +471,7 @@ mod tests {
 
     #[test]
     fn web_always_opens_without_authorization() {
-        assert_eq!(
-            decide_open(&LinkCategory::Web, &[]),
-            OpenDecision::OpenNow
-        );
+        assert_eq!(decide_open(&LinkCategory::Web, &[]), OpenDecision::OpenNow);
     }
 
     #[test]
@@ -459,7 +494,11 @@ mod tests {
         let json = r#"["MailTo","mailto","FTP","1bad","", "a.b-c+1"]"#;
         assert_eq!(
             parse_allowed_protocols(Some(json)),
-            vec!["a.b-c+1".to_string(), "ftp".to_string(), "mailto".to_string()]
+            vec![
+                "a.b-c+1".to_string(),
+                "ftp".to_string(),
+                "mailto".to_string()
+            ]
         );
     }
 

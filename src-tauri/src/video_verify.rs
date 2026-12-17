@@ -397,16 +397,28 @@ mod tests {
         let gen = StdCommand::new(&ffmpeg)
             .args([
                 "-y",
-                "-f", "lavfi", "-i", "testsrc=duration=2:size=320x240:rate=15",
-                "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=2:size=320x240:rate=15",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=2",
                 "-shortest",
                 good.to_str().unwrap(),
             ])
             .output()
             .expect("无法启动 ffmpeg 生成样片");
-        assert!(gen.status.success(), "ffmpeg 生成样片失败：{}", String::from_utf8_lossy(&gen.stderr));
+        assert!(
+            gen.status.success(),
+            "ffmpeg 生成样片失败：{}",
+            String::from_utf8_lossy(&gen.stderr)
+        );
 
-        let report = verify_video(good.to_str().unwrap()).await.expect("核对真实样片不应报错");
+        let report = verify_video(good.to_str().unwrap())
+            .await
+            .expect("核对真实样片不应报错");
         assert!(report.file_exists && report.file_size > 0);
         let dur = report.duration_seconds.expect("真实样片应能读到时长");
         assert!(dur > 1.0 && dur < 3.0, "时长应在 2 秒附近，实际 {dur}");
@@ -416,18 +428,35 @@ mod tests {
         assert!(report.audio_present, "样片含音轨");
         assert!(report.head_decodable == Some(true), "首帧应可解码");
         assert!(report.tail_decodable == Some(true), "尾帧应可解码");
-        assert!(report.issues.is_empty(), "真实样片不应有任何问题项：{:?}", report.issues);
+        assert!(
+            report.issues.is_empty(),
+            "真实样片不应有任何问题项：{:?}",
+            report.issues
+        );
 
         // ② 无声样片：无音轨应如实进 issues（不冒充通过）
         let silent = dir.join("silent.mp4");
         let gen = StdCommand::new(&ffmpeg)
-            .args(["-y", "-f", "lavfi", "-i", "testsrc=duration=1:size=160x120:rate=10", silent.to_str().unwrap()])
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=1:size=160x120:rate=10",
+                silent.to_str().unwrap(),
+            ])
             .output()
             .expect("无法启动 ffmpeg 生成无声样片");
         assert!(gen.status.success());
-        let report = verify_video(silent.to_str().unwrap()).await.expect("核对无声样片不应报错");
+        let report = verify_video(silent.to_str().unwrap())
+            .await
+            .expect("核对无声样片不应报错");
         assert!(!report.audio_present);
-        assert!(report.issues.iter().any(|i| i.contains("无音轨")), "无音轨必须列入问题：{:?}", report.issues);
+        assert!(
+            report.issues.iter().any(|i| i.contains("无音轨")),
+            "无音轨必须列入问题：{:?}",
+            report.issues
+        );
 
         // ③ 损坏样本：垃圾字节伪装 .mp4，核对必须不通过（Err 或如实列问题）
         let corrupt = dir.join("corrupt.mp4");
@@ -436,7 +465,8 @@ mod tests {
             Err(_) => {} // ffprobe 直接失败 → 如实报错
             Ok(report) => assert!(
                 !report.issues.is_empty() || report.duration_seconds.is_none(),
-                "损坏样本不得冒充通过：{:?}", report.issues
+                "损坏样本不得冒充通过：{:?}",
+                report.issues
             ),
         }
 

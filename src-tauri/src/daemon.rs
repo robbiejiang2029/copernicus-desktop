@@ -1543,9 +1543,14 @@ async fn test_channel(
     let report = match provider {
         // 飞书：机器人所在会话列表（需要 im:chat 只读权限），顺带给出真实会话数。
         "feishu" => {
-            let Some(token) = body.get("tenant_access_token").and_then(|value| value.as_str())
+            let Some(token) = body
+                .get("tenant_access_token")
+                .and_then(|value| value.as_str())
             else {
-                return Ok(ChannelTestReport { session_count: None, permission_note: None });
+                return Ok(ChannelTestReport {
+                    session_count: None,
+                    permission_note: None,
+                });
             };
             match client
                 .get("https://open.feishu.cn/open-apis/im/v1/chats")
@@ -1571,20 +1576,31 @@ async fn test_channel(
                                 .unwrap_or("机器人所在会话不可读");
                             ChannelTestReport {
                                 session_count: None,
-                                permission_note: Some(format!("飞书接口 code={api_code:?}：{api_msg}")),
+                                permission_note: Some(format!(
+                                    "飞书接口 code={api_code:?}：{api_msg}"
+                                )),
                             }
                         }
                     }
-                    Err(_) => ChannelTestReport { session_count: None, permission_note: None },
+                    Err(_) => ChannelTestReport {
+                        session_count: None,
+                        permission_note: None,
+                    },
                 },
                 // 探针网络失败不影响连接成立，如实返回未知。
-                Err(_) => ChannelTestReport { session_count: None, permission_note: None },
+                Err(_) => ChannelTestReport {
+                    session_count: None,
+                    permission_note: None,
+                },
             }
         }
         // 企业微信：通讯录部门列表探针（需要通讯录读权限），未开通则标受限。
         "wecom" => {
             let Some(token) = body.get("access_token").and_then(|value| value.as_str()) else {
-                return Ok(ChannelTestReport { session_count: None, permission_note: None });
+                return Ok(ChannelTestReport {
+                    session_count: None,
+                    permission_note: None,
+                });
             };
             match client
                 .get("https://qyapi.weixin.qq.com/cgi-bin/department/simplelist")
@@ -1594,10 +1610,12 @@ async fn test_channel(
             {
                 Ok(depts) => match depts.json::<serde_json::Value>().await {
                     Ok(dept_body) => {
-                        let err_code =
-                            dept_body.get("errcode").and_then(|value| value.as_i64());
+                        let err_code = dept_body.get("errcode").and_then(|value| value.as_i64());
                         if err_code == Some(0) {
-                            ChannelTestReport { session_count: None, permission_note: None }
+                            ChannelTestReport {
+                                session_count: None,
+                                permission_note: None,
+                            }
                         } else {
                             let err_msg = dept_body
                                 .get("errmsg")
@@ -1611,9 +1629,15 @@ async fn test_channel(
                             }
                         }
                     }
-                    Err(_) => ChannelTestReport { session_count: None, permission_note: None },
+                    Err(_) => ChannelTestReport {
+                        session_count: None,
+                        permission_note: None,
+                    },
                 },
-                Err(_) => ChannelTestReport { session_count: None, permission_note: None },
+                Err(_) => ChannelTestReport {
+                    session_count: None,
+                    permission_note: None,
+                },
             }
         }
         // Slack：conversations.list 探针（channels:read scope），顺带给真实频道数。
@@ -1642,11 +1666,20 @@ async fn test_channel(
                         }
                     }
                 }
-                Err(_) => ChannelTestReport { session_count: None, permission_note: None },
+                Err(_) => ChannelTestReport {
+                    session_count: None,
+                    permission_note: None,
+                },
             },
-            Err(_) => ChannelTestReport { session_count: None, permission_note: None },
+            Err(_) => ChannelTestReport {
+                session_count: None,
+                permission_note: None,
+            },
         },
-        _ => ChannelTestReport { session_count: None, permission_note: None },
+        _ => ChannelTestReport {
+            session_count: None,
+            permission_note: None,
+        },
     };
     Ok(report)
 }
@@ -1660,7 +1693,10 @@ pub struct ChannelTestReport {
 }
 
 #[tauri::command]
-pub async fn cmd_test_channel_config(app: AppHandle, id: String) -> Result<ChannelTestReport, String> {
+pub async fn cmd_test_channel_config(
+    app: AppHandle,
+    id: String,
+) -> Result<ChannelTestReport, String> {
     let (provider, account_id, credential_ref, old_status) = {
         let daemon = app.state::<Daemon>();
         let db = daemon.db.lock().unwrap();
@@ -2245,12 +2281,18 @@ mod connector_console_tests {
 
     #[test]
     fn whitelist_returns_known_consoles() {
-        assert_eq!(connector_console_url("feishu"), Some("https://open.feishu.cn/app"));
+        assert_eq!(
+            connector_console_url("feishu"),
+            Some("https://open.feishu.cn/app")
+        );
         assert_eq!(
             connector_console_url("wecom"),
             Some("https://work.weixin.qq.com/wework_admin/frame#apps")
         );
-        assert_eq!(connector_console_url("slack"), Some("https://api.slack.com/apps"));
+        assert_eq!(
+            connector_console_url("slack"),
+            Some("https://api.slack.com/apps")
+        );
     }
 
     #[test]
