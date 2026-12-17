@@ -84,7 +84,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-      - name: Generate updater manifest (latest.json)
+      - name: Generate updater manifests (server + github)
         run: |
           set -e
           VERSION="${GITHUB_REF_NAME#v}"
@@ -96,16 +96,38 @@ jobs:
           import json, pathlib, sys
           version, nsis_sig, dmg_sig, nsis_exe, app_tgz = sys.argv[1:6]
           def sig(p): return pathlib.Path(p).read_text().strip() if p else ""
-          def url(p): return f"https://github.com/robbiejiang2029/copernicus-desktop/releases/download/v{version}/{pathlib.Path(p).name}" if p else None
-          manifest = {"version": version, "pub_date": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
-            "platforms": {}}
-          if nsis_sig and nsis_exe:
-              manifest["platforms"]["windows-x86_64"] = {"signature": sig(nsis_sig), "url": url(nsis_exe)}
-          if dmg_sig and app_tgz:
-              manifest["platforms"]["darwin-x86_64"] = {"signature": sig(dmg_sig), "url": url(app_tgz)}
-          pathlib.Path("latest.json").write_text(json.dumps(manifest, indent=2))
+          def manifest(base):
+              def url(p): return f"{base}/v{version}/{pathlib.Path(p).name}" if p else None
+              m = {"version": version, "pub_date": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+                "platforms": {}}
+              if nsis_sig and nsis_exe:
+                  m["platforms"]["windows-x86_64"] = {"signature": sig(nsis_sig), "url": url(nsis_exe)}
+              if dmg_sig and app_tgz:
+                  m["platforms"]["darwin-x86_64"] = {"signature": sig(dmg_sig), "url": url(app_tgz)}
+              return m
+          # 服务器版：直链分发端点；GitHub 版：release 下载兜底
+          pathlib.Path("latest.json").write_text(json.dumps(manifest("https://copernicus.traceclaw.cn/updates"), indent=2))
+          pathlib.Path("latest.github.json").write_text(json.dumps(manifest("https://github.com/robbiejiang2029/copernicus-desktop/releases/download"), indent=2))
           print(pathlib.Path("latest.json").read_text())
           PY
+      - name: Push artifacts to update server
+        env:
+          SSH_KEY: ${{ secrets.COPERNICUS_DEPLOY_KEY }}
+        run: |
+          set -e
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H 43.142.144.78 >> ~/.ssh/known_hosts 2>/dev/null
+          find artifacts -type f \( -name '*.exe' -o -name '*.msi' -o -name '*.app.tar.gz' -o -name '*.sig' \) -print0 | while IFS= read -r -d '' f; do
+            scp -q -i ~/.ssh/deploy_key "$f" ubuntu@43.142.144.78:/var/www/copernicus/updates/
+          done
+          scp -q -i ~/.ssh/deploy_key latest.json ubuntu@43.142.144.78:/var/www/copernicus/updates/
+          echo "server push done"
+        # 推送失败不阻塞 release：GitHub 端点兜底链路仍然完整
+        continue-on-error: true
+      - name: Rename github manifest for release asset
+        run: mv latest.github.json latest.json
       - uses: softprops/action-gh-release@v2
         with:
           prerelease: true

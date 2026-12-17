@@ -14,12 +14,13 @@ const html = fs.readFileSync('src/index.html', 'utf8');
 const langs = fs.readFileSync('src/languages.js', 'utf8');
 const wfDesktop = fs.readFileSync('.github/workflows/build-desktop.yml', 'utf8');
 
-// 1. 配置：端点白名单单 URL + 公钥 + 产物签名
+// 1. 配置：端点双源（服务器直连优先 + GitHub 兜底） + 公钥 + 产物签名
 ok(conf.version === '0.6.0', '版本号应为 0.6.0');
 ok(conf.bundle.createUpdaterArtifacts === true, '缺少 createUpdaterArtifacts');
-ok(conf.plugins.updater.endpoints.length === 1 &&
-   conf.plugins.updater.endpoints[0].startsWith('https://github.com/robbiejiang2029/copernicus-desktop/releases/'),
-   '更新端点应为仓库 releases 单 URL');
+ok(conf.plugins.updater.endpoints.length === 2 &&
+   conf.plugins.updater.endpoints[0] === 'https://copernicus.traceclaw.cn/updates/latest.json' &&
+   conf.plugins.updater.endpoints[1].startsWith('https://github.com/robbiejiang2029/copernicus-desktop/releases/'),
+   '更新端点应为双源：服务器直连优先 + GitHub 兜底');
 ok(/^[A-Za-z0-9+/=\s]+$/.test(conf.plugins.updater.pubkey) && conf.plugins.updater.pubkey.length > 100,
    'updater 公钥缺失或格式异常');
 
@@ -48,6 +49,9 @@ for (const key of ['所用资料：', '正在检查更新…', '检查更新失�
 // 6. CI：签名环境变量 + latest.json 生成
 ok(wfDesktop.includes('TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}'), 'CI 未注入签名密钥');
 ok(wfDesktop.includes('latest.json'), 'CI release 缺 latest.json 生成');
+ok(wfDesktop.includes('copernicus.traceclaw.cn/updates') && wfDesktop.includes('COPERNICUS_DEPLOY_KEY'),
+   'CI 缺服务器分发推送（服务器清单/部署密钥）');
+ok(wfDesktop.includes('continue-on-error: true'), '服务器推送失败应降级不阻塞 release');
 ok(fs.readFileSync('.github/workflows/build-intel-mac.yml', 'utf8').includes('TAURI_SIGNING_PRIVATE_KEY'),
    'intel-mac 分支工作流未注入签名密钥');
 

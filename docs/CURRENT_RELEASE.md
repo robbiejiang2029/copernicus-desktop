@@ -116,3 +116,42 @@ GitHub Release `v0.5.0` 新增 Intel Mac 资产 `Copernicus_0.5.0_x64.dmg`（资
 - **UI 级视觉验证（诊断 flag 下 PrintWindow 逐屏截图核对，全部真实渲染）**：主界面（问候/输入框/接着做）；设置页全区块——外观与语言、默认打开方式、基础能力授权（屏幕捕获如实显示"当前平台不支持，不提供假授权入口"）、设备（本机 windows·x86_64·已连接，真实能力快照 chat/file_index/cli_execution/connector_sync）、Agent（诚实空态+自动检测按钮）、连接总览、连接器（工作日历 ICS ready）、通道（飞书表单+保存即自动测试指引）、隐私守门、备份与恢复、本机空间（真实数据库 232KB 路径、Ollama 模型 67.8GB 路径）、关于（Copernicus 0.5.0 · 体验预览）；工作台（任务进度、真实历史对话、12-17 晨报、资料概览条目 3/手件 2/会话 1、审计空态）。
 - 观察（非 bug）：连接器路径按 canonicalize 原样展示含 `\\?\` 前缀（数据库真实值如此），可后续做显示优化（展示时剥前缀）。
 - `--no-sandbox`/`--in-process-gpu` 仅作诊断，**产品不默认关闭沙箱**。Release v0.5.0 安装包在这台机器上直接启动仍会因系统级沙箱损伤而崩溃；系统修复（如管理员 `sfc /scannow`、核查注册表 ACL）后即可正常启动，不影响其他机器。
+
+### 2026-12-17 17:52 Windows 0.5.0 出包 @ debb7fc（fix/issue-2-mac-usability，含 Issue#2/#4 修复 + 多智能体群聊 + 资料页浏览形态 + 语义索引自动增量）
+
+- MSI `src-tauri/target/release/bundle/msi/Copernicus_0.5.0_x64_en-US.msi` sha256 `fc661734636a271dba5be547c4dee075e0772075159a8238be226e5dfad8436c`（5.31 MiB）
+- NSIS `src-tauri/target/release/bundle/nsis/Copernicus_0.5.0_x64-setup.exe` sha256 `01597ffc4447f1290a083d8af758243a77a25ed25dd1a9d8de6b8e9d524639fe`（3.33 MiB）
+- 质量门：cargo fmt clean、cargo test 182/182、node 7/7（含新增 test-library.cjs）。诚实边界：本机包未签名；本机 webview 因系统级 AppContainer 损伤仍需系统修复后才能直接启动（见上节根因分析），包本身可在正常 Windows 机器运行。
+- Intel Mac DMG 0.5.0（37608988e765d2d7938807922605fb37f01d0a45001394472e47889585d27c38）为 243da41 时点产物，不含后续分支提交；分支合并后按指南重建。
+
+### 2026-12-17 19:48 Windows 0.5.0 出包 @ fe06867（进度审视差距清单收尾批）
+
+- MSI sha256 `c45bfc58fe32674aab5b53afb94e5416b591e412b4097cd564fbd090a686abd9`（5.32 MiB）
+- NSIS sha256 `e557770ece32c4aff04cfaa7612aadf30631789874015aeac64c05816f1fc1be`（3.33 MiB）
+- 新增：已授权目录启动后静默增量重扫、设置页四组折叠、Ollama 安装真实引导、成果一键建任务、\\?\ 前缀显示剥离。质量门 cargo 182/182、node 7/7（test-library 10 项）。
+
+### 2026-12-17 13:23 Windows 0.5.0 出包 @ 72649d1（0.6 第一批：事实级属性纠错 + 文件变更监控）
+
+- MSI `src-tauri/target/release/bundle/msi/Copernicus_0.5.0_x64_en-US.msi` sha256 `a41c0a1a016bbb6cf5538370dcde9e8d96260022c0a9da110ffc429c1f869390`（5.35 MiB）
+- NSIS `src-tauri/target/release/bundle/nsis/Copernicus_0.5.0_x64-setup.exe` sha256 `2374326ac3fdf0108f0bfd544c50303748f8af6eb635b08d641ec74b6de05c7d`（3.35 MiB）
+- 质量门：cargo fmt clean、cargo test 186/186、node 8/8（含新增 test-ontology-facts.cjs）。诚实边界同上节：未签名；本机 webview 需系统修复；FS watch 真实目录行为待实机验证。
+
+### 2026-12-17 13:45 Windows 0.5.0 出包 @ dd9f6e3（群聊深化批：人工接管/成员移出拉回/分工派生任务/确认事实进本体）
+
+- MSI `src-tauri/target/release/bundle/msi/Copernicus_0.5.0_x64_en-US.msi` sha256 `6d46214fd3777507790bd275a4e32b92817aa8c18c84e3f2ce0920e18f5348d8`（5.36 MiB）
+- NSIS `src-tauri/target/release/bundle/nsis/Copernicus_0.5.0_x64-setup.exe` sha256 `9ae2fac175677ea8fd121bd5f15362844cc246dc967f42334096a620c811ce88`（3.36 MiB）
+- 质量门：cargo fmt clean、cargo test 190/190、node 9/9（含新增 test-group-chat-v2.cjs）。诚实边界同前：未签名；本机 webview 需系统修复；发言资料披露与 Token 摘要未做。
+
+### 2026-12-17 23:44 Windows 0.6.0 出包 @ c24e36f（版本号 0.6.0 + 热更新 + 群聊资料披露）
+
+- MSI `src-tauri/target/release/bundle/msi/Copernicus_0.6.0_x64_en-US.msi` sha256 `6ca542599462d024bae201cffcec5496e3034b0a3e945b36c4c1af5bc396c555`（6.11 MiB）+ 同名 `.sig`（minisign 更新签名）
+- NSIS `src-tauri/target/release/bundle/nsis/Copernicus_0.6.0_x64-setup.exe` sha256 `91e8a8e935583826858f17f2b7a7ad756af41ce9e959108b086112d0fb0efdc0`（3.92 MiB）+ 同名 `.sig`
+- 首次带 updater 签名产物（TAURI_SIGNING_PRIVATE_KEY 本地构建已验证；签名密钥在 ~/.tauri/，仓库外）。质量门：cargo 193/193、node 23/23（含新增 test-updater.cjs 29 项）。
+- 诚实边界：更新端点指向 releases/latest/download/latest.json，需打 v0.6.0 tag 走 CI release 才有真实可拉取的更新包；当前检查更新会如实报"检查失败/无更新"。
+
+### 2026-12-17 24:00 服务器直连分发端点上线（copernicus.traceclaw.cn）@ 本次提交
+
+- 分发架构：GitHub 保留代码协同/Issue/Release 归档；`https://copernicus.traceclaw.cn/updates/`（43.142.144.78，nginx + Let's Encrypt，证书至 2027-03-15）承担更新产物分发。更新端点双源：服务器直连优先 + GitHub releases 兜底（tauri.conf.json endpoints ×2）。
+- 已上服务器产物（scp 实传，HTTPS 实测）：NSIS `Copernicus_0.6.0_x64-setup.exe` sha256 `91e8a8e9…0efdc0` 下载比对一致、MSI `Copernicus_0.6.0_x64_en-US.msi` sha256 `6ca54259…96c555`、两份 `.sig`、`latest.json`（windows-x86_64 指服务器直链）。端点 `https://copernicus.traceclaw.cn/updates/latest.json` 实测返回 0.6.0 清单。
+- CI：release job 生成双清单（服务器版/GitHub 版 URL），`COPERNICUS_DEPLOY_KEY`（ed25519，公钥在服务器 ubuntu authorized_keys）推送产物+清单，推送失败 continue-on-error 降级走 GitHub 兜底。密码不落任何文件（遵守用户纪律）。
+- 诚实边界：Mac 产物（.app.tar.gz）尚未产出（Mac run#9 排队中），latest.json 暂仅 windows-x86_64，Mac 就绪后 CI 会补全平台条目。

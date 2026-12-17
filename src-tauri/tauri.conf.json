@@ -55,6 +55,7 @@
   "plugins": {
     "updater": {
       "endpoints": [
+        "https://copernicus.traceclaw.cn/updates/latest.json",
         "https://github.com/robbiejiang2029/copernicus-desktop/releases/latest/download/latest.json"
       ],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJDQjExNTgzREEyNTJEQUIKUldTckxTWGFneFd4dlAybWsvM0ZaOVhiMjdINzhycUxxM0s1Y3VNODdiWElnY0h1amFtTGxRbVAK",
