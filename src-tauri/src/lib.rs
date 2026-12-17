@@ -32,6 +32,10 @@ pub fn run() {
             let d = daemon::Daemon::new(&handle);
             app.manage(d);
 
+            // 启动后自动补跑增量语义索引（延迟 45s 给本机 AI 自动唤醒留时间；
+            // 无待索引文档时静默退出，Embedding 不可用时如实发事件）。
+            semantic::spawn_semantic_autobuild(handle.clone(), 45);
+
             // Both pages invoke daemon commands as soon as they load.
             for window in &handle.config().app.windows {
                 tauri::WebviewWindowBuilder::from_config(&handle, window)?.build()?;

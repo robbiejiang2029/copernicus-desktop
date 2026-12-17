@@ -503,22 +503,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         <button class="btn" onclick="openLibrary('project')">项目</button>
         <button class="btn" onclick="openLibrary('person')">人物</button>
       </div>
-      <!-- File Index -->
-      <div class="settings-section" id="sources">
-        <h2>连接本机资料</h2>
-        <p style="font-size:12px;color:var(--muted);margin-bottom:12px">选择文件夹后，Copernicus 会在本机整理文件，并把文件、人物、项目、事件和关系纳入个人本体。每条结果都可回到来源文件。</p>
-        <div class="form-row">
-          <div class="form-label">选择要连接的文件夹</div>
-          <input type="text" id="index-path" placeholder="点击选择文件夹，或输入文件夹位置" />
-          <button class="btn btn-ghost" onclick="chooseIndexDirectory()">选择文件夹…</button>
-        </div>
-        <button class="btn btn-primary" id="btn-index" onclick="indexDirectory()">开始整理资料</button>
-        <button class="btn" id="pause-index" style="display:none" onclick="pauseIndex(this)">暂停整理</button>
-        <label style="display:block;margin-top:8px;color:var(--text2)"><input type="checkbox" id="allow-whole-volume" style="width:auto;vertical-align:middle"> 我明确授权检查整个可访问磁盘（可能需要较长时间）</label>
-        <div id="index-status" style="margin-top:10px;font-size:12px;color:var(--muted)"></div>
-        <div id="indexed-roots" style="margin-top:10px;font-size:12px;color:var(--muted)"></div>
-        <div id="index-result" style="margin-top:10px;font-size:12px;color:var(--ok)"></div>
-      </div>
+      <div id="library-stats" style="margin-bottom:6px"></div>
 
 
       <!-- Ontology Browser -->
@@ -576,6 +561,26 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
           <button class="btn btn-ghost" onclick="importOntology()">📥 导入资料备份</button>
         </div>
       </div>
+
+      <!-- File Index（高级收起：浏览优先，连接新文件夹是次要动作） -->
+      <details class="panel-fold" id="sources-fold">
+        <summary>连接新文件夹（高级）</summary>
+        <div class="settings-section" id="sources">
+          <h2>连接本机资料</h2>
+          <p style="font-size:12px;color:var(--muted);margin-bottom:12px">选择文件夹后，Copernicus 会在本机整理文件，并把文件、人物、项目、事件和关系纳入个人本体。每条结果都可回到来源文件。</p>
+          <div class="form-row">
+            <div class="form-label">选择要连接的文件夹</div>
+            <input type="text" id="index-path" placeholder="点击选择文件夹，或输入文件夹位置" />
+            <button class="btn btn-ghost" onclick="chooseIndexDirectory()">选择文件夹…</button>
+          </div>
+          <button class="btn btn-primary" id="btn-index" onclick="indexDirectory()">开始整理资料</button>
+          <button class="btn" id="pause-index" style="display:none" onclick="pauseIndex(this)">暂停整理</button>
+          <label style="display:block;margin-top:8px;color:var(--text2)"><input type="checkbox" id="allow-whole-volume" style="width:auto;vertical-align:middle"> 我明确授权检查整个可访问磁盘（可能需要较长时间）</label>
+          <div id="index-status" style="margin-top:10px;font-size:12px;color:var(--muted)"></div>
+          <div id="indexed-roots" style="margin-top:10px;font-size:12px;color:var(--muted)"></div>
+          <div id="index-result" style="margin-top:10px;font-size:12px;color:var(--ok)"></div>
+        </div>
+      </details>
 
 
     </div>
@@ -915,6 +920,22 @@ async function boot() {
       result.textContent = `正在整理资料：已检查 ${progress.processed} / ${progress.total} 项；你可以继续使用其他功能。`;
     }
   });
+  // 语义索引自动增量更新：后台跑完一批/出错时如实刷新状态，不打断用户
+  listen('semantic-index-updated', e => {
+    const payload = e.payload || {};
+    const status = document.getElementById('semantic-status');
+    if (payload.state === 'failed') {
+      if (status) status.textContent = uiText('资料搜索后台更新未完成：') + (payload.error || '');
+      return;
+    }
+    const progress = payload.progress || {};
+    if (status) {
+      status.textContent = progress.complete
+        ? uiText('资料搜索已是最新')
+        : `${uiText('资料搜索正在后台自动更新…')} ${progress.completed_documents ?? 0} / ${progress.total_documents ?? 0}`;
+    }
+    loadIndexStatus?.();
+  });
   listen('mode-changed',      e => { currentMode = e.payload; updateModeCards(currentMode); });
   listen('work-mode-changed', e => {
     workMode = e.payload || 'work';
@@ -1007,6 +1028,14 @@ function switchView(v) {
   if (v === 'fullscreen' || v === 'panel') loadAll();
   if (v === 'panel') { renderGroupChatList?.(); }
   if (v === 'settings') { renderAgentTemplates?.(); loadProvidersForAgents?.(); loadSmartAgents?.(); }
+  if (v === 'library') {
+    // 浏览优先：进页即加载资料概览与本体浏览，无需任何配置动作
+    loadOntologyStats?.();
+    filterOntology?.(ontologyFilter);
+    loadOntologyEdges?.();
+    loadIndexStatus?.();
+    loadIndexedRoots?.();
+  }
 }
 function showView(v) {
   document.querySelectorAll('.view').forEach(el => el.classList.remove('active'));
@@ -2787,7 +2816,7 @@ async function loadOntologyStats() {
   if (refreshSeq !== ontologySpaceRefreshSeq) return;
   const html = `<div class="info-row"><span class="info-label">资料条目</span><span class="info-val">${Number(stats.total) || 0}</span></div>` +
     stats.by_kind.map(k => `<div class="info-row"><span class="info-label">${esc(nodeKindLabel(k.kind))}</span><span class="info-val">${Number(k.count) || 0}</span></div>`).join('');
-  renderInto(['ontology-stats', 'panel-ontology-stats'], html);
+  renderInto(['ontology-stats', 'panel-ontology-stats', 'library-stats'], html);
 }
 
 // ── Chat (panel) ───────────────────────────────────────────────

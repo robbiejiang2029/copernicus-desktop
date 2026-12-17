@@ -9417,7 +9417,7 @@ pub async fn cmd_index_directory(
     )
     .ok();
     let worker_app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let report = tauri::async_runtime::spawn_blocking(move || {
         let _scan_guard = IndexScanFlagGuard(scan_running);
         let result = (|| {
             let db = Connection::open(db_path).map_err(|e| format!("无法打开本机资料库：{e}"))?;
@@ -9460,7 +9460,10 @@ pub async fn cmd_index_directory(
         result
     })
     .await
-    .map_err(|error| format!("资料整理任务意外中断：{error}"))?
+    .map_err(|error| format!("资料整理任务意外中断：{error}"))?;
+    // 扫描结束后自动进入增量语义索引（无待索引文档时静默退出）。
+    crate::semantic::spawn_semantic_autobuild(app, 0);
+    report
 }
 
 struct IndexScanFlagGuard(Arc<AtomicBool>);

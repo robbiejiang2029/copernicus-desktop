@@ -136,6 +136,8 @@ function openLibrary(section) {
   switchView('library');
   const sources = section === 'sources';
   if (!sources) filterOntology(section);
+  const fold = document.getElementById('sources-fold');
+  if (fold) fold.open = true;
   document.getElementById(sources ? 'sources' : 'knowledge').scrollIntoView({block:'start'});
   if (sources) document.getElementById('index-path').focus({preventScroll:true});
 }

@@ -1,8 +1,12 @@
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::{AppHandle, Emitter, Manager};
 
 const MODEL: &str = "nomic-embed-text";
+const AUTOBUILD_BATCH_DELAY_SECS: u64 = 2;
+
+static AUTOBUILD_RUNNING: AtomicBool = AtomicBool::new(false);
 
 pub fn register_sqlite_vec() {
     static REGISTER: std::sync::Once = std::sync::Once::new();
@@ -151,6 +155,12 @@ async fn embed_batch(base: &str, input: &[String]) -> Result<Vec<Vec<f32>>, Stri
 
 #[tauri::command]
 pub async fn cmd_build_semantic_index(app: AppHandle) -> Result<IndexProgress, String> {
+    build_semantic_index_once(&app).await
+}
+
+/// 单轮增量构建：只处理尚未完成语义索引的文档（每轮最多 25 份），
+/// 只补缺失的 chunk。可被手动按钮与自动循环复用。
+pub(crate) async fn build_semantic_index_once(app: &AppHandle) -> Result<IndexProgress, String> {
     let (base, documents, total_documents) = {
         let daemon = app.state::<crate::daemon::Daemon>();
         let base = daemon.router.lock().await.local_url.clone();
@@ -218,6 +228,74 @@ pub async fn cmd_build_semantic_index(app: AppHandle) -> Result<IndexProgress, S
         remaining_documents: remaining,
         complete: remaining == 0,
     })
+}
+
+struct AutoBuildGuard;
+
+impl Drop for AutoBuildGuard {
+    fn drop(&mut self) {
+        AUTOBUILD_RUNNING.store(false, Ordering::Release);
+    }
+}
+
+fn has_pending_semantic_documents(db: &Connection) -> Result<bool, String> {
+    remaining_documents(db).map(|n| n > 0)
+}
+
+/// 自动增量语义索引：资料扫描完成后与启动时触发，后台循环直到没有待索引文档。
+/// 一次只允许一个循环；没有待索引文档时静默退出（不发事件，避免打扰）；
+/// 本地 Embedding 不可用时如实发 failed 事件并停止，等下次触发再重试。
+pub fn spawn_semantic_autobuild(app: AppHandle, initial_delay_secs: u64) {
+    if AUTOBUILD_RUNNING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return; // 已有自动索引在跑，无需重复
+    }
+    tauri::async_runtime::spawn(async move {
+        let _guard = AutoBuildGuard;
+        if initial_delay_secs > 0 {
+            tokio::time::sleep(std::time::Duration::from_secs(initial_delay_secs)).await;
+        }
+        {
+            let daemon = app.state::<crate::daemon::Daemon>();
+            let db = daemon.db.lock().unwrap();
+            match has_pending_semantic_documents(&db) {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(error) => {
+                    app.emit(
+                        "semantic-index-updated",
+                        serde_json::json!({"state": "failed", "error": error}),
+                    )
+                    .ok();
+                    return;
+                }
+            }
+        }
+        loop {
+            let progress = match build_semantic_index_once(&app).await {
+                Ok(progress) => progress,
+                Err(error) => {
+                    app.emit(
+                        "semantic-index-updated",
+                        serde_json::json!({"state": "failed", "error": error}),
+                    )
+                    .ok();
+                    return;
+                }
+            };
+            app.emit(
+                "semantic-index-updated",
+                serde_json::json!({"state": "running", "progress": progress}),
+            )
+            .ok();
+            if progress.complete {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(AUTOBUILD_BATCH_DELAY_SECS)).await;
+        }
+    });
 }
 
 #[tauri::command]
