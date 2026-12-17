@@ -140,7 +140,17 @@
 
 **账号/绑定状态机**：账号 active / reauthorization_required / disconnected；操作集 connect_capability / reauthorize / remove_account / add_account（账号级），disconnect_binding / replace_binding（绑定级）。
 
-**对哥白尼的映射**：一段码通道≈账号型（凭证一次粘贴，能力后续展开）；本机文件夹/日历文件≈设备型（local_folder 已有）；「已连接但第三方账号缺权限」独立态≈ reauthorization_required（数据同步开通时启用）；连接目录由服务端发布 + 客户端白名单校验的形态值得 0.7 云端预设目录沿用。
+**设备/桌面能力连接器（desktopMock 枚举，19 个）**：accessibility（辅助功能）、battery（电池）、calendar（日历）、contacts（通讯录）、device（设备）、ghost（电脑控制）、location（位置）、macosScreen（屏幕）、macosClipboard/linuxClipboard/windowsClipboard（剪贴板）、mail（邮件）、messages（信息）、music（Apple Music）、notes（备忘录）、outlook（Microsoft Outlook）、reminders（提醒事项）、shell（终端与自动化）、system（系统）。
+
+**国内生态通道（CN 版实证）**：
+- 微信扫码授权：打开微信授权页 → 扫二维码 → 「等待授权中…」轮询完成连接（channels.wechatAuthorization 三态：open/waiting/完成）。
+- 钉钉组织审批流（dingtalk.cliPermission 全流程）：连接时若组织管理员未开「允许成员通过 CLI 存取个人资料」，用户选择一位主管理员发送开通申请（sent/unknown/expired 三态回执），管理员开通后**返回应用重新连接即完成**——企业级连接器「组织授权先行」范式，个人 OAuth 覆盖不了的组织数据走这条路。
+- Telegram 通道：授权链接生成 + requestNewLink。
+- 设备面：安卓/鸿蒙设备计数与下载引导（downloadHarmonyosApp 等），鸿蒙是一等公民。
+- 授权同意卡：connectors.authorization.consentBody「授权过程中可能使用你已验证的手机号码完成账号关联」——国内手机号实名体系下的账号关联口径。
+- WPS/腾讯文档/ima 在本机该版本 bundle 中无痕（wps:0、腾讯文档:0），国产目录由服务端下发，可能随版本灰度；连接对象枚举是客户端白名单，新增不改客户端。
+
+**对哥白尼的映射**：一段码通道≈账号型（凭证一次粘贴，能力后续展开）；本机文件夹/日历文件≈设备型（local_folder 已有）；「已连接但第三方账号缺权限」独立态≈ reauthorization_required（数据同步开通时启用）；钉钉组织审批流≈ 企微通道将来遇到「管理员未授权」时的可借鉴交互；连接目录由服务端发布 + 客户端白名单校验的形态值得 0.7 云端预设目录沿用。
 
 ### 三应用范式速查
 
