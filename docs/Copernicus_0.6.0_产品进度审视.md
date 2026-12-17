@@ -1,6 +1,6 @@
 # Copernicus 0.6.0 产品进度审视（按设计哲学逐条对照）
 
-日期：2026-12-17 首版 · **2026-12-18 04:55 随批刷新（本文件此后随功能批次同步更新，不再滞留过时差距）** · 分支：`fix/issue-2-mac-usability`（PR #3 待审） · 基线：Rust 243/243 · Node 30 文件全绿
+日期：2026-12-17 首版 · **2026-12-18 05:43 随批刷新（本文件此后随功能批次同步更新，不再滞留过时差距）** · 分支：`fix/issue-2-mac-usability`（PR #3 待审） · 基线：Rust 259/259 · Node 31 文件全绿
 
 准绳：0.6.0 产品定义、AI_Shell_6.3 设计哲学（13 条）、桌面助手产品定义 V3.0。
 本审视只记录已核实的现状与差距；模拟数据不得冒充已交付（哲学⑪）。
@@ -106,6 +106,7 @@
 - 外链授权四段式（2026-12-18 新增，Paseo 范式落地，见第九章 Paseo ②）：聊天受控外链渲染 + 逐协议授权 + generation guard + 设置页外链授权管理。
 - 深链回调偏执校验（2026-12-18 新增，Pachat 范式校验层前置落地，见第九章 Pachat ①）：deep_links.rs + cmd_handle_deep_link，通道 OAuth 交换接入前先把回调校验与静默忽略口径立住。
 - 通道 OAuth 授权码交换链路接入（2026-12-18 新增，Pachat ① 校验层后续，见第九章 Pachat ①）：cmd_start_channel_oauth 登记 pending + 本方 state（64 位，10 分钟 TTL，旧请求自动作废可取消）→ 回调经 cmd_handle_deep_link 唯一入口复用偏执校验 → state 匹配本方 pending（防 CSRF + 一次性消费防重放）→ 标准 OAuth2 form 交换（no_proxy 直连）→ access_token 只入系统凭证库，通道回「未测试」由用户走既有「测试认证」确认。
+- 最小版本门控（2026-12-18 新增，Pachat ② 范式提前落地，见第九章 Pachat ②）：version_gate.rs + cmd_get_version_gate，latest.json 可选 min_client_version，低于即前端钉住强制更新层；不可判定 fail-open 放行如实落标签。
 
 ## 九、连接与本地授权范式库（2026-12-18，解包实证）
 
@@ -126,7 +127,8 @@
 
 1. **深链登录的偏执校验**（src/core/deep-link.ts）：token 格式白名单 `^[A-Za-z0-9_-]{43,128}$`（base64url 43+ 位），不合格式直接拒；结构严格——不允许 username/password/port、host 恰为 auth、无 path、code/state 各恰好一个、总长上限 2048；三分类 auth/ignored/website，**格式不对的登录链接静默忽略只记 reason**（不弹窗不打扰，攻击面零感知）。→ ✅ 校验层前置落地（2026-12-18）：deep_links.rs 实现 `copernicus-connector://auth?code=…&state=…` 回调偏执校验——state 过严格白名单（base64url 43–128，本方生成格式可控）、code 过保守白名单（16–1024，第三方格式不统一只拒注入向量，与 Pachat 自有 token 口径差异已如实注明）、结构逐项拒绝（credentials/port/host/path/fragment/duplicate/missing/empty）、总长 ≤2048；三分类 auth/website/ignored，ignored 全部静默（reason 为机器标签，零用户可见文案，模块不弹窗不 spawn）；website 交 cmd_open_external_link 唯一打开路径，token 值不出模块（审计只记长度）。cargo 229/229（deep_links 11 项单测）、test-deep-links 45 项。
    → ✅ **OAuth 授权码交换链路接入（2026-12-18 第二批）**：发起 `cmd_start_channel_oauth` 登记并发 pending（同通道旧 waiting 自动作废，`cmd_cancel_channel_oauth` 可随时撤销）+ 本方 state 生成（64 位，过严格白名单，TTL 600 秒）；回调 `cmd_handle_deep_link` 唯一入口复用校验判定，state 必须匹配本方 pending（防 CSRF：state_unknown 拒绝；一次性消费：state_consumed 拒绝重放；过期：state_expired，TTL 10 分钟）；通过后向通道配置的 token endpoint 发起标准 OAuth2 授权码 form 交换（grant_type=authorization_code），交换客户端 no_proxy 直连（凭证请求不经代理，缩小 secret 暴露面）；token endpoint 白名单 fail-closed（https 任意主机，http 仅限本机回环 127.0.0.1/localhost——本地联测口径，如实注明）；access_token 只存系统凭证库 `channel:{id}:access_token`，交换成功通道回「未测试」由用户走既有「测试认证」确认，不冒充已验证；失败全部机器标签如实落审计（state_unknown/state_consumed/state_expired/channel_missing/secret_missing/http_<n>/not_json/no_access_token/store_failed），token/code/state 本体只记长度。**诚实边界：交换逻辑已用本地真实 HTTP 端点（loopback mock）验证请求 form 编码、状态码处理与响应解析，尚未与真实第三方 OAuth 服务联测**（需用户配置真实通道后实测）；授权页由前端经外链唯一路径进系统浏览器（Pachat ④：密码不进客户端窗口），UI 发起入口随通道 OAuth 型预设开通时接入（当前 feishu/wecom/slack 为凭证直连型，无 OAuth 入口不画假按钮）。cargo 243/243（deep_links 25 项单测）、test-deep-links 76 项。
-2. **最小版本门控**：getMinimumVersion() + 强制更新页，窗口钉住直到版本达标（"This version is too old to connect"）——连接协议失配宁可不让用，不出诡异行为。→ 挂账：哥白尼 updater 已有 minisign+双源，加 min_server_version 门控待 0.7。
+2. **最小版本门控**：getMinimumVersion() + 强制更新页，窗口钉住直到版本达标（"This version is too old to connect"）——连接协议失配宁可不让用，不出诡异行为。→ ~~挂账~~ ✅ 已提前落地（2026-12-18，见下方第三批）：version_gate.rs + cmd_get_version_gate，服务器 latest.json 可选声明 min_client_version，低于即前端钉住强制更新层。
+   → ✅ **最小版本门控落地（2026-12-18 第三批）**：version_gate.rs 新增 `cmd_get_version_gate`——双源拉取 latest.json（与 updater 端点同源：服务器直连优先 + GitHub 兜底，no_proxy 直连 + 10 秒超时）→ 解析顶层可选 `min_client_version` 与 `version` → 本地语义版本比较（纯函数逐段比较缺段补 0，预发布标记截断，如 "0.7.0-beta.1"→[0,7,0]）→ 低于声明值即 gated=true，前端 boot 时异步检查（不阻塞启动），钉住全屏强制更新层（aria-modal、无关闭/稍后按钮，Pachat「宁可不让用」），层内直接可装走既有 cmd_install_update（修复路径不被门控拦截），更新完成自动重启。**口径差异如实注明**：门控生效仅在服务器明确声明且可解析时；不可达/字段缺失/格式异常一律 fail-open 放行并如实落机器标签（network/http_<n>/not_json）——与 Pachat 服务端协议失配 fail-closed 场景不同，桌面应用不因网络抖动绑架用户；门控是可用性闸门而非安全边界，不校验该字段签名，安装完整性仍由 tauri updater 的 minisign 签名保证。触发写审计（version_gate_triggered，只记版本号）。检查失败/未声明前端静默放行（零打扰）。cargo 259/259（version_gate 16 项单测，含 loopback 真实 HTTP 验证门控触发/达标/未声明/非 JSON/不可达/兜底端点/不可解析字段七类）、test-version-gate 27 项。
 3. **敏感信息防泄漏**（网络层）：重定向剥 SENSITIVE_REDIRECT_HEADERS（authorization/cookie/x-api-key/...）；SENSITIVE_FIELD_PATTERNS（token/password/secret/apikey/credential/passphrase/*key）用于日志与序列化脱敏。→ ✅ 已落地（2026-12-18）：connection.rs 增 redact_key_value_pairs（键值对+Bearer/Basic 方案头，键名含 secret/token/password/authorization/credential/apikey/passphrase/cookie 或 *key 结尾）+ redact_secret_values（已知密钥值替换，<8 字符保守跳过）+ redact_for_storage 统一入口；通道 last_error 持久化与 channel_saved/channel_tested 审计全部过脱敏（此前保存/测试无审计记录，一并补齐）。cargo 207/207。
 4. **登录走系统浏览器**：app 只经深链收 code/state 做交换，密码不进客户端窗口。→ 通道 OAuth 落地时遵循。
 
@@ -165,6 +167,6 @@
 | 会话权限 | — | deny-by-default+受信 origin fail-closed | — |
 | 外链授权 | — | 四段式+generation guard | — |
 | 深链/OAuth 校验 | — | — | token 白名单+结构严格+静默忽略 |
-| 版本门控 | — | — | min version 强制更新页 |
+| 版本门控 | — | — | min version 强制更新页 ✅（2026-12-18 落地） |
 | 敏感信息 | — | — | 重定向剥敏感头+字段脱敏 |
 | CLI 安装 | — | 状态查询先行+不覆盖自装 | — |
