@@ -43,7 +43,7 @@ ok(html.includes('id="connector-configs-fold"') && html.includes('id="channel-co
 ok(html.includes("getElementById('connector-configs-fold')") && html.includes("getElementById('channel-configs-fold')"), '加载函数渲染到折叠宿主');
 ok(html.includes('已配置的连接器') && html.includes('已配置的通道'), '折叠摘要文案');
 ok(html.includes("c.status === 'empty' || c.status === 'error'"), '连接器异常状态自动展开');
-ok(html.includes("configs.some(c => c.status === 'error')"), '通道异常状态自动展开');
+ok(html.includes("configs.some(c => c.status === 'error' || c.status === 'auth_failed')"), '通道异常状态（含凭证被拒）自动展开');
 ok(html.includes("getElementById('connector-advanced').open = true") && html.includes("getElementById('channel-advanced').open = true"), '编辑入口先展开高级设置再定位');
 
 // ⑤ 连接前说明卡（参考主流连接中心范式：先看清边界再连接，哲学⑥⑪）

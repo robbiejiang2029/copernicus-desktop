@@ -237,6 +237,9 @@ impl ConnectionState {
                 ConnectionState::Authorized,
                 ConnectionState::Connected,
                 ConnectionState::Syncing,
+                // 重试揭示凭证已被第三方拒绝（Today 范式 reauthorization_required）：
+                // 暂时失败可以是凭证问题的第一次误判，允许进入授权失效态。
+                ConnectionState::AuthorizationExpired,
                 ConnectionState::Disconnected,
             ],
             ConnectionState::SystemRestricted => &[
@@ -454,6 +457,81 @@ pub fn redact_key_value_pairs(detail: &str) -> String {
 /// 组合：先按键值对脱敏，再按已知密钥值替换。审计与 last_error 的统一入口。
 pub fn redact_for_storage(detail: &str, secrets: &[&str]) -> String {
     redact_secret_values(&redact_key_value_pairs(detail), secrets)
+}
+
+// ── 通道凭证拒绝分类（设计哲学⑬：Today 范式 reauthorization_required 落地）──
+// 来源：解包 Today 的账号状态机——active / reauthorization_required / disconnected。
+// 通道测试第一跳（token 端点）是纯凭证校验：请求里只有应用标识与密钥，服务端拒绝
+// 即凭证问题，「重试」永远不会成功；只有网络/限流类暂时错误才归重试路径。恢复
+// 动作相应分开：凭证被拒=重新填写凭证，暂时失败=稍后重试。
+
+/// 通道测试失败分类：凭证被第三方拒绝，或网络/限流类暂时错误。
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelFailureKind {
+    /// 凭证被拒：恢复路径是重新填写凭证（重新授权），不是重试。
+    AuthRejected,
+    /// 暂时失败：恢复路径是稍后重试。
+    Transient,
+}
+
+impl ChannelFailureKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ChannelFailureKind::AuthRejected => "auth_rejected",
+            ChannelFailureKind::Transient => "transient",
+        }
+    }
+}
+
+/// 已知的暂时性错误码（限流/系统繁忙）。三家 token 端点都是纯凭证校验，
+/// 其余拒绝一律按凭证问题处理，错误原文随 last_error 如实透传给用户。
+const CHANNEL_TRANSIENT_FEISHU_CODES: [i64; 1] = [
+    99991400, // 飞书：请求频率超过限制
+];
+const CHANNEL_TRANSIENT_WECOM_CODES: [i64; 2] = [
+    -1,    // 企业微信：系统繁忙
+    45009, // 企业微信：接口调用超过频率限制
+];
+const CHANNEL_TRANSIENT_SLACK_ERRORS: [&str; 1] = ["ratelimited"];
+
+/// 从 token 端点的业务响应体分类失败原因。请求发送失败/响应不可解析不在本函数
+/// 职责内（调用方按暂时失败处理，不冒充分类结论）。
+pub fn channel_failure_kind(provider: &str, body: &serde_json::Value) -> ChannelFailureKind {
+    match provider {
+        "feishu" => {
+            let code = body.get("code").and_then(|value| value.as_i64());
+            if CHANNEL_TRANSIENT_FEISHU_CODES.contains(&code.unwrap_or(i64::MIN)) {
+                ChannelFailureKind::Transient
+            } else {
+                ChannelFailureKind::AuthRejected
+            }
+        }
+        "wecom" => {
+            let code = body.get("errcode").and_then(|value| value.as_i64());
+            if CHANNEL_TRANSIENT_WECOM_CODES.contains(&code.unwrap_or(i64::MIN)) {
+                ChannelFailureKind::Transient
+            } else {
+                ChannelFailureKind::AuthRejected
+            }
+        }
+        "slack" => {
+            let error = body
+                .get("error")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            if CHANNEL_TRANSIENT_SLACK_ERRORS
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(error))
+            {
+                ChannelFailureKind::Transient
+            } else {
+                ChannelFailureKind::AuthRejected
+            }
+        }
+        // 未知 provider 不做分类假设，按凭证问题处理（调用方在更早处已拒绝）。
+        _ => ChannelFailureKind::AuthRejected,
+    }
 }
 
 #[cfg(test)]
@@ -688,5 +766,85 @@ mod tests {
             ..base
         };
         assert_eq!(derive_state(&non_device), ConnectionState::Connected);
+    }
+
+    #[test]
+    fn channel_failure_classification_separates_credentials_from_transient() {
+        use serde_json::json;
+        use ChannelFailureKind as K;
+        // 飞书：凭证错误=auth_rejected，限流=transient。
+        assert_eq!(
+            channel_failure_kind(
+                "feishu",
+                &json!({"code": 10003_i64, "msg": "invalid app_id"})
+            ),
+            K::AuthRejected
+        );
+        assert_eq!(
+            channel_failure_kind(
+                "feishu",
+                &json!({"code": 99991400_i64, "msg": "frequency limit"})
+            ),
+            K::Transient
+        );
+        // 企业微信：凭证错误=auth_rejected，系统繁忙/限流=transient。
+        assert_eq!(
+            channel_failure_kind(
+                "wecom",
+                &json!({"errcode": 40001_i64, "errmsg": "invalid credential"})
+            ),
+            K::AuthRejected
+        );
+        assert_eq!(
+            channel_failure_kind(
+                "wecom",
+                &json!({"errcode": -1_i64, "errmsg": "system busy"})
+            ),
+            K::Transient
+        );
+        assert_eq!(
+            channel_failure_kind(
+                "wecom",
+                &json!({"errcode": 45009_i64, "errmsg": "api freq out of limit"})
+            ),
+            K::Transient
+        );
+        // Slack：invalid_auth=auth_rejected，ratelimited=transient（不分大小写）。
+        assert_eq!(
+            channel_failure_kind("slack", &json!({"ok": false, "error": "invalid_auth"})),
+            K::AuthRejected
+        );
+        assert_eq!(
+            channel_failure_kind("slack", &json!({"ok": false, "error": "RateLimited"})),
+            K::Transient
+        );
+        // 未知 provider 不冒充分类结论之外的假设：按凭证问题处理。
+        assert_eq!(
+            channel_failure_kind("other", &json!({"error": "x"})),
+            K::AuthRejected
+        );
+        // 序列化键名稳定，前端/审计可依赖。
+        assert_eq!(K::AuthRejected.as_str(), "auth_rejected");
+        assert_eq!(K::Transient.as_str(), "transient");
+        let json = serde_json::to_string(&K::AuthRejected).unwrap();
+        assert_eq!(json, "\"auth_rejected\"");
+    }
+
+    #[test]
+    fn temporarily_failed_can_reveal_expired_credentials_on_retry() {
+        // Today 范式：第一次失败可能是网络抖动（暂时失败），重试揭示凭证已被拒。
+        assert!(ConnectionState::TemporarilyFailed
+            .can_transition(ConnectionState::AuthorizationExpired));
+        assert_eq!(
+            ConnectionState::TemporarilyFailed
+                .transition(ConnectionState::AuthorizationExpired)
+                .unwrap(),
+            ConnectionState::AuthorizationExpired
+        );
+        // 授权失效的唯一恢复动作是重新授权（重新填写凭证），不是重试。
+        assert_eq!(
+            ConnectionState::AuthorizationExpired.recovery_action(),
+            Some(RecoveryAction::Reauthorize)
+        );
     }
 }

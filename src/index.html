@@ -1703,7 +1703,9 @@ async function loadConnectionOverview() {
         button(uiText('编辑'), () => editConnectorConfig(connectorConfig));
       } else if (channelConfig && ['authenticated_only', 'authorized', 'temporarily_failed'].includes(object.state)) {
         button(uiText('测试认证'), async () => { try { const report = await invoke('cmd_test_channel_config', { id: channelConfig.id }); showChannelTestResult(report, channelConfig.name); } catch (error) { showToast(String(error)); } await Promise.all([loadConnectionOverview(), loadChannelConfigs()]); });
-      } else if (channelConfig && ['awaiting_authorization', 'connectable', 'disconnected', 'not_detected'].includes(object.state)) {
+      } else if (channelConfig && ['awaiting_authorization', 'connectable', 'disconnected', 'not_detected',
+        // 授权失效（凭证被第三方拒绝）：唯一恢复路径是重新填写凭证，不提供重试假按钮。
+        'authorization_expired'].includes(object.state)) {
         button(uiText('编辑'), () => editChannelConfig(channelConfig));
       }
       if (actions.children.length) card.append(actions);
@@ -1989,8 +1991,9 @@ async function loadChannelConfigs() {
         const card=document.createElement('article'); card.className='task-item';
         const title=document.createElement('strong'); title.textContent=config.name;
         const status=document.createElement('div');
-        // 诚实状态：通道本版只有认证测试，没有数据同步——"ready"如实显示为仅认证通过。
-        status.textContent=`${channelProviderLabel(config.provider)} · ${config.space === 'life' ? uiText('生活') : uiText('工作')} · ${config.enabled ? uiText('已启用') : uiText('已停用')} · ${config.status === 'ready' ? uiText('仅认证通过') : config.status === 'permission_limited' ? uiText('已连接但缺权限') : config.status}`;
+        // 诚实状态：通道本版只有认证测试，没有数据同步——"ready"如实显示为仅认证通过；
+        // "auth_failed"=凭证被第三方拒绝（Today 范式 reauthorization_required），重试无效需重新填写凭证。
+        status.textContent=`${channelProviderLabel(config.provider)} · ${config.space === 'life' ? uiText('生活') : uiText('工作')} · ${config.enabled ? uiText('已启用') : uiText('已停用')} · ${config.status === 'ready' ? uiText('仅认证通过') : config.status === 'permission_limited' ? uiText('已连接但缺权限') : config.status === 'auth_failed' ? uiText('凭证被拒绝，需重新连接') : config.status}`;
         const account=document.createElement('small'); account.textContent=config.account_id;
         const actions=document.createElement('div'); actions.className='row';
         const button=(label,action)=>{const el=document.createElement('button');el.className='btn';el.textContent=label;el.onclick=action;actions.append(el);};
@@ -2001,7 +2004,8 @@ async function loadChannelConfigs() {
         if(config.last_error){const error=document.createElement('div');error.style.color='var(--danger)';error.textContent=config.last_error;card.append(error);}
         card.append(actions);target.append(card);
       }
-      if (configs.some(c => c.status === 'error')) details.open = true;
+      // 异常状态（error/auth_failed）自动展开：凭证被拒需要用户重新填写凭证，不能折叠藏住。
+      if (configs.some(c => c.status === 'error' || c.status === 'auth_failed')) details.open = true;
     }
     host.replaceChildren(details);
   } catch(error) { host.textContent=uiText('通道配置读取失败：')+error; }

@@ -56,7 +56,7 @@ assert.match(connection, /已脱敏/);
 assert.match(connection, /if secret\.len\(\) < 8/);
 assert.match(backend, /'channel_saved'/);
 assert.match(backend, /'channel_tested'/);
-assert.match(backend, /redact_for_storage\(error, &\[&secret\]\)/);
+assert.match(backend, /redact_for_storage\(&error\.message, &\[&secret\]\)/);
 assert.match(backend, /redact_for_storage\(\s*&format!\("id=\{\}; provider=\{\}; account_id=\{\}/);
 // last_error 落库的是脱敏后的 redacted_error，不再是原始 err
 assert.match(backend, /redacted_error,/);
@@ -70,7 +70,7 @@ assert.match(backend, /pub struct ChannelTestReport/);
 assert.match(backend, /permission_note: Option<String>/);
 assert.match(backend, /department\/simplelist/);
 assert.match(backend, /conversations\.list/);
-assert.match(backend, /\(Ok\(_\), Some\(_\)\) => "permission_limited"/);
+// 旧三态落库断言已由下方「凭证拒绝独立态」节的四态匹配取代。
 assert.match(backend, /"permission_limited" => Some\(ConnectionState::PermissionLimited\)/);
 assert.match(connection, /ConnectionState::PermissionLimited,\n\s*ConnectionState::TemporarilyFailed,\n\s*ConnectionState::Disconnected,\n\s*\],\n\s*\/\/ 仅认证通过/);
 // 前端：受限态播报与状态行展示 + 8 语言文案
@@ -82,3 +82,39 @@ for (const key of ['"已连接，但第三方账号缺权限"', '"已连接但�
 }
 
 console.log('Permission-limited state: probe + three-state persistence + i18n');
+
+// ⑪ 通道凭证拒绝独立态（2026-12-18，Today 范式 reauthorization_required 落地，哲学⑬）
+// 后端：分类纯函数 + 四态落库（auth_failed/error/permission_limited/ready）+ 审计标记
+assert.match(connection, /pub enum ChannelFailureKind/);
+assert.match(connection, /pub fn channel_failure_kind\(provider: &str, body: &serde_json::Value\)/);
+assert.match(connection, /CHANNEL_TRANSIENT_FEISHU_CODES/);
+assert.match(connection, /CHANNEL_TRANSIENT_WECOM_CODES/);
+assert.match(connection, /CHANNEL_TRANSIENT_SLACK_ERRORS/);
+assert.match(backend, /pub struct ChannelTestError/);
+assert.match(backend, /kind: crate::connection::ChannelFailureKind/);
+assert.match(backend, /crate::connection::channel_failure_kind\(provider, &body\)/);
+assert.match(backend, /Some\(_\) => \("permission_limited", false\)/);
+assert.match(backend, /ChannelFailureKind::AuthRejected => \("auth_failed", true\)/);
+assert.match(backend, /ChannelFailureKind::Transient => \("error", false\)/);
+assert.match(backend, /"auth_failed" => Some\(ConnectionState::AuthorizationExpired\)/);
+assert.match(backend, /authorization_expired: has_secret && status == "auth_failed"/);
+assert.match(backend, /auth_rejected=true; error=/);
+// 状态机：暂时失败重试可揭示凭证被拒（TemporarilyFailed → AuthorizationExpired）
+assert.match(connection, /ConnectionState::AuthorizationExpired,\n\s*ConnectionState::Disconnected,\n\s*\],\n\s*ConnectionState::SystemRestricted/);
+assert.match(connection, /RecoveryAction::Reauthorize => "reauthorize"/);
+// 前端：独立状态标签（8 语言文案）+ 异常自动展开 + 总览恢复动作=编辑（重新填写凭证）
+assert.match(html, /config\.status === 'auth_failed' \? uiText\('凭证被拒绝，需重新连接'\)/);
+assert.match(html, /c\.status === 'error' \|\| c\.status === 'auth_failed'/);
+assert.match(html, /'authorization_expired'\]\.includes\(object\.state\)/);
+const authLanguages = fs.readFileSync(`${__dirname}/src/languages.js`, 'utf8');
+const authKey = '"凭证被拒绝，需重新连接"';
+assert.match(authLanguages, new RegExp(authKey.replace(/[，]/g, '.')));
+// i18n 完整性：新键必须七种语言齐全（简中 + 繁中/英/日/韩/德/法）
+{
+  const entry = authLanguages.split('\n').find(l => l.includes(authKey));
+  assert.ok(entry, 'languages.js 缺少凭证拒绝状态键');
+  const values = entry.slice(entry.indexOf('[')).split('","');
+  assert.strictEqual(values.length, 7, '凭证拒绝状态键语言数量不是 7：' + values.length);
+}
+
+console.log('Auth-rejected state: classify + four-state persistence + recovery + i18n x7');

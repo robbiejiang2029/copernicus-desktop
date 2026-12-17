@@ -1219,6 +1219,7 @@ fn db_status_to_connection_state(value: &str) -> Option<crate::connection::Conne
         "ready" | "empty" | "synced" => Some(ConnectionState::Connected),
         "not_tested" => Some(ConnectionState::Authorized),
         "permission_limited" => Some(ConnectionState::PermissionLimited),
+        "auth_failed" => Some(ConnectionState::AuthorizationExpired),
         "error" => Some(ConnectionState::TemporarilyFailed),
         "disconnected" => Some(ConnectionState::Disconnected),
         _ => None,
@@ -1483,15 +1484,27 @@ pub async fn cmd_save_channel_config(
         .ok_or_else(|| "通道保存失败".into())
 }
 
+/// 通道测试失败：分类（凭证被拒/暂时失败）+ 已脱敏前的原始错误文本。
+/// 凭证被拒时「重试」永远不会成功，恢复路径是重新填写凭证（Today 范式
+/// reauthorization_required）；只有暂时失败才引导重试。
+#[derive(Debug, Clone)]
+pub struct ChannelTestError {
+    pub kind: crate::connection::ChannelFailureKind,
+    pub message: String,
+}
+
 async fn test_channel(
     provider: &str,
     account_id: &str,
     secret: &str,
-) -> Result<ChannelTestReport, String> {
+) -> Result<ChannelTestReport, ChannelTestError> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
         .build()
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| ChannelTestError {
+            kind: crate::connection::ChannelFailureKind::Transient,
+            message: format!("无法连接通道服务：{error}"),
+        })?;
     let response = match provider {
         "feishu" => {
             client
@@ -1514,14 +1527,22 @@ async fn test_channel(
                 .send()
                 .await
         }
-        _ => return Err("暂不支持此通道".into()),
+        _ => {
+            return Err(ChannelTestError {
+                kind: crate::connection::ChannelFailureKind::AuthRejected,
+                message: "暂不支持此通道".into(),
+            })
+        }
     }
-    .map_err(|error| format!("无法连接通道服务：{error}"))?;
+    .map_err(|error| ChannelTestError {
+        kind: crate::connection::ChannelFailureKind::Transient,
+        message: format!("无法连接通道服务：{error}"),
+    })?;
     let status = response.status();
-    let body: serde_json::Value = response
-        .json()
-        .await
-        .map_err(|error| format!("通道返回无法解析：{error}"))?;
+    let body: serde_json::Value = response.json().await.map_err(|error| ChannelTestError {
+        kind: crate::connection::ChannelFailureKind::Transient,
+        message: format!("通道返回无法解析：{error}"),
+    })?;
     let success = match provider {
         "feishu" => body.get("code").and_then(|value| value.as_i64()) == Some(0),
         "wecom" => body.get("errcode").and_then(|value| value.as_i64()) == Some(0),
@@ -1529,14 +1550,17 @@ async fn test_channel(
         _ => false,
     };
     if !success {
-        return Err(format!(
+        // 分类纯函数（connection.rs）：限流/系统繁忙=暂时失败，其余拒绝=凭证问题。
+        let kind = crate::connection::channel_failure_kind(provider, &body);
+        let message = format!(
             "通道认证失败（HTTP {status}）：{}",
             body.get("msg")
                 .or_else(|| body.get("errmsg"))
                 .or_else(|| body.get("error"))
                 .and_then(|value| value.as_str())
                 .unwrap_or("请核对应用标识、密钥和权限")
-        ));
+        );
+        return Err(ChannelTestError { kind, message });
     }
     // 认证通过后的真实权限探针（范式库「已连接但缺权限」独立态）：凭证有效但业务
     // scope 未开通时返回 permission_note，连接成立但如实标受限，不冒充全通（哲学⑪）。
@@ -1722,18 +1746,25 @@ pub async fn cmd_test_channel_config(
     let redacted_error = result
         .as_ref()
         .err()
-        .map(|error| crate::connection::redact_for_storage(error, &[&secret]));
+        .map(|error| crate::connection::redact_for_storage(&error.message, &[&secret]));
     let redacted_note = result
         .as_ref()
         .ok()
         .and_then(|report| report.permission_note.as_ref())
         .map(|note| crate::connection::redact_for_storage(note, &[&secret]));
-    // 三态落库（范式库「已连接但缺权限」独立态）：认证失败=error；认证通过但业务
-    // scope 未开通=permission_limited；全通=ready。说明文本同样过脱敏。
-    let new_status = match (&result, &redacted_note) {
-        (Err(_), _) => "error",
-        (Ok(_), Some(_)) => "permission_limited",
-        (Ok(_), None) => "ready",
+    // 四态落库（范式库 Today 账号状态机 reauthorization_required）：凭证被第三方
+    // 拒绝=auth_failed（恢复路径=重新填写凭证，重试无效）；网络/限流类暂时失败=
+    // error；认证通过但业务 scope 未开通=permission_limited；全通=ready。说明文本
+    // 同样过脱敏。
+    let (new_status, is_auth_rejected) = match result.as_ref().err() {
+        Some(error) => match error.kind {
+            crate::connection::ChannelFailureKind::AuthRejected => ("auth_failed", true),
+            crate::connection::ChannelFailureKind::Transient => ("error", false),
+        },
+        None => match redacted_note {
+            Some(_) => ("permission_limited", false),
+            None => ("ready", false),
+        },
     };
     let daemon = app.state::<Daemon>();
     let db = daemon.db.lock().unwrap();
@@ -1758,7 +1789,11 @@ pub async fn cmd_test_channel_config(
         rusqlite::params![
             Uuid::new_v4().to_string(),
             match redacted_error {
-                Some(error) => format!("id={id}; ok=false; error={error}"),
+                Some(error) => if is_auth_rejected {
+                    format!("id={id}; ok=false; auth_rejected=true; error={error}")
+                } else {
+                    format!("id={id}; ok=false; error={error}")
+                },
                 None => match redacted_note {
                     Some(note) => format!("id={id}; ok=true; permission_limited=true; note={note}"),
                     None => format!("id={id}; ok=true"),
@@ -1768,7 +1803,18 @@ pub async fn cmd_test_channel_config(
         ],
     )
     .map_err(|error| error.to_string())?;
-    result
+    // 前端拿到的是原始（未脱敏——仅内存返回不落盘）错误文本；凭证被拒时如实告知
+    // 重试无效，恢复路径是重新填写凭证。
+    result.map_err(|error| {
+        if error.kind == crate::connection::ChannelFailureKind::AuthRejected {
+            format!(
+                "凭证被第三方拒绝，重试无效，请核对应用标识与密钥后重新保存。{}",
+                error.message
+            )
+        } else {
+            error.message
+        }
+    })
 }
 
 #[tauri::command]
@@ -1850,7 +1896,9 @@ fn connector_signals(
 }
 
 /// 在线通道信号：系统凭证库存在密钥视为已授权；缺失密钥表示等待用户完成授权，
-/// 此时测试状态不参与推导。
+/// 此时测试状态不参与推导。凭证被第三方拒绝（auth_failed）映射授权过期信号——
+/// 恢复动作是重新填写凭证而非重试（Today 范式 reauthorization_required）；
+/// permission_limited 保留「已连接但缺权限」独立态，不降级成仅认证通过。
 fn channel_signals(
     enabled: bool,
     status: &str,
@@ -1861,6 +1909,8 @@ fn channel_signals(
         enabled,
         authorized: has_secret,
         awaiting_authorization: !has_secret,
+        authorization_expired: has_secret && status == "auth_failed",
+        permission_limited: has_secret && status == "permission_limited",
         tested_ok: if has_secret {
             match status {
                 "ready" => Some(true),
