@@ -1,5 +1,16 @@
 .progress-head { display:flex; align-items:baseline; justify-content:space-between; margin-bottom:10px }
 #progress-dialog { margin:auto; width:min(460px,92vw); padding:28px; border:0; border-radius:22px; color:var(--text); box-shadow:0 25px 80px #11133330 }
+/* 连接前说明卡（参考主流连接中心范式）：价值/数据边界/须知/步骤 */
+#preset-intro-dialog { margin:auto; width:min(430px,92vw); max-height:86vh; overflow:auto; padding:26px; border:0; border-radius:22px; color:var(--text); box-shadow:0 25px 80px #11133330 }
+#preset-intro-dialog::backdrop { background:#0f172e4d; backdrop-filter:blur(3px) }
+.preset-intro-head { display:flex; align-items:baseline; gap:10px }
+.preset-intro-head h2 { margin:0; font-size:17px }
+.preset-intro-head small { color:var(--muted) }
+.preset-intro-section { margin-top:14px }
+.preset-intro-section strong { display:block; font-size:13px; margin-bottom:4px }
+.preset-intro-section p { margin:0; font-size:12px; color:var(--text2); line-height:1.55 }
+#preset-intro-steps { margin:6px 0 0; padding-left:20px; font-size:12px; color:var(--text2); line-height:1.7 }
+#preset-intro-steps-section[hidden] { display:none }
 #progress-dialog::backdrop { background:#12162b66; backdrop-filter:blur(6px) }
 #progress-form { display:grid; gap:14px }
 #progress-form label { display:grid; gap:6px; font-weight:600 }

@@ -135,3 +135,8 @@ button, summary, select { user-select:none!important; -webkit-user-select:none!i
 .preset-catalog { display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;margin:12px 0; }
 .preset-card { display:flex;flex-direction:column;gap:6px;align-items:flex-start; }
 .preset-card small { color:var(--muted); }
+/* 预设卡状态徽标（参考连接中心范式：一眼区分可接/不可接） */
+.preset-card .preset-badge { display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:600 }
+.preset-card .preset-badge.available { background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent) }
+.preset-card .preset-badge.authentication_ready { background:color-mix(in srgb,var(--accent2,#7aa) 14%,transparent);color:var(--accent2,var(--accent)) }
+.preset-card .preset-badge.planned,.preset-card .preset-badge.limited { background:var(--accent-bg,#eee);color:var(--muted) }

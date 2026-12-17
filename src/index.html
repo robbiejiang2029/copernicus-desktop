@@ -403,6 +403,34 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       <p id="progress-error" role="alert"></p>
     </form>
   </dialog>
+  <!-- 连接前说明卡（参考主流连接中心范式）：先看清帮你做什么/数据边界/须知，再进配置 -->
+  <dialog id="preset-intro-dialog" aria-labelledby="preset-intro-name">
+    <div class="preset-intro-head">
+      <h2 id="preset-intro-name"></h2>
+      <small id="preset-intro-status"></small>
+    </div>
+    <p id="preset-intro-desc" style="font-size:12px;color:var(--muted)"></p>
+    <section class="preset-intro-section">
+      <strong>✦ <span>连接后帮你做什么</span></strong>
+      <p id="preset-intro-value"></p>
+    </section>
+    <section class="preset-intro-section">
+      <strong>🔒 <span>数据由你掌控</span></strong>
+      <p id="preset-intro-privacy"></p>
+    </section>
+    <section class="preset-intro-section">
+      <strong>👁 <span>需要保持关注</span></strong>
+      <p id="preset-intro-caution"></p>
+    </section>
+    <section class="preset-intro-section" id="preset-intro-steps-section">
+      <strong id="preset-intro-steps-title"></strong>
+      <ol id="preset-intro-steps"></ol>
+    </section>
+    <div class="row" style="margin-top:10px">
+      <button type="button" class="btn" onclick="document.getElementById('preset-intro-dialog').close()"></button>
+      <button type="button" class="btn btn-primary" id="preset-intro-connect"></button>
+    </div>
+  </dialog>
   <!-- PANEL VIEW -->
   <div class="view" id="view-panel">
     <!-- Chat -->
@@ -1719,13 +1747,15 @@ function renderConnectorPresets() {
     const description = document.createElement('div');
     description.textContent = preset.description;
     const status = document.createElement('small');
+    status.className = `preset-badge ${preset.status}`;
     status.textContent = presetStatusLabel(preset.status);
     card.append(title, description, status);
     if (preset.status === 'available' || preset.status === 'authentication_ready') {
       const configure = document.createElement('button');
       configure.className = 'btn';
       configure.textContent = uiText('配置');
-      configure.onclick = () => applyConnectorPreset(preset);
+      // 哲学⑥：连接是授权动作，先进说明卡看清边界，再进配置表单
+      configure.onclick = () => openPresetIntro(preset);
       card.append(configure);
     }
     target.append(card);
@@ -1749,6 +1779,67 @@ function applyConnectorPreset(preset) {
     document.getElementById('channel-editor').scrollIntoView({block:'center'});
     document.getElementById('channel-paste')?.focus();
   }
+}
+// 连接前说明卡（2026-12-18 参考主流连接中心范式）：点击「配置」先看清
+// 帮你做什么 / 数据边界 / 须知 / 获取凭证步骤，确认后才进配置表单（哲学⑥⑪）。
+const PRESET_CREDENTIAL_STEPS = {
+  feishu: [
+    '打开 open.feishu.cn 并登录，创建「企业自建应用」',
+    '在「凭证与基础信息」页复制 App ID 和 App Secret',
+    '回到这里粘贴一段码（App ID:App Secret）或直接填入表单'
+  ],
+  wecom: [
+    '打开工作台管理后台，进入「应用管理」创建应用',
+    '在「我的企业」页复制企业 ID；在应用详情页复制 Secret',
+    '回到这里粘贴一段码（企业 ID:Secret）或直接填入表单'
+  ],
+  slack: [
+    '打开 api.slack.com/apps 并创建 App',
+    '在 OAuth & Permissions 页安装到工作区，复制 Bot Token（xoxb 开头）',
+    '回到这里把 Token 粘贴到密钥输入框'
+  ],
+  local_folder: [
+    '把导出的 .ics（日历）或 .eml（邮件）文件放进同一个文件夹',
+    '点「选择…」授权该文件夹',
+    '保存后自动测试并开始索引，成果进入对话与本体'
+  ]
+};
+function openPresetIntro(preset) {
+  const dialog = document.getElementById('preset-intro-dialog');
+  if (!dialog) return;
+  document.getElementById('preset-intro-name').textContent = preset.name;
+  document.getElementById('preset-intro-status').textContent = presetStatusLabel(preset.status);
+  document.getElementById('preset-intro-desc').textContent = preset.description;
+  document.getElementById('preset-intro-value').textContent = preset.description;
+  // 数据边界（统一真实口径）；须知按配置模式如实给出
+  document.getElementById('preset-intro-privacy').textContent =
+    uiText('数据只在本机整理；通道密钥只保存在系统凭证库。随时可以在设置中断开连接或撤权。');
+  const caution = preset.configMode === 'local_folder'
+    ? uiText('首次索引大文件夹可能耗时；AI 提取的结果可能出错，可在本体中更正或排除。')
+    : uiText('本版通道先做认证测试，业务数据同步随后续版本逐步开放；AI 可能出错，请核实重要信息。');
+  document.getElementById('preset-intro-caution').textContent = caution;
+  // 分步引导：有真实凭证路径的才给步骤（planned/limited 没有执行路径，不画假步骤）
+  const steps = PRESET_CREDENTIAL_STEPS[preset.configMode === 'local_folder' ? 'local_folder' : preset.id];
+  const section = document.getElementById('preset-intro-steps-section');
+  if (steps) {
+    section.hidden = false;
+    document.getElementById('preset-intro-steps-title').textContent = uiText('如何获取凭证');
+    const list = document.getElementById('preset-intro-steps');
+    list.replaceChildren();
+    for (const step of steps) {
+      const item = document.createElement('li');
+      item.textContent = uiText(step);
+      list.append(item);
+    }
+  } else {
+    section.hidden = true;
+  }
+  const cancel = dialog.querySelector('.row .btn');
+  cancel.textContent = uiText('稍后再说');
+  const connect = document.getElementById('preset-intro-connect');
+  connect.textContent = uiText('连接');
+  connect.onclick = () => { dialog.close(); applyConnectorPreset(preset); };
+  dialog.showModal();
 }
 document.getElementById('connector-editor').onsubmit = async event => {
   event.preventDefault();
