@@ -34,7 +34,7 @@ assert.doesNotMatch(backend, /INSERT INTO channel_configs[^\n]*secret/);
 
 // Removing a channel deletes both metadata and the OS-stored credential.
 assert.match(backend, /DELETE FROM channel_configs WHERE id=\?1/);
-assert.match(backend, /store_provider_key\(&credential, ""\)/);
+assert.match(backend, /store_provider_key\(&scope\.provider, ""\)/);
 
 for (const command of [
   'cmd_list_channel_configs',
@@ -118,3 +118,28 @@ assert.match(authLanguages, new RegExp(authKey.replace(/[，]/g, '.')));
 }
 
 console.log('Auth-rejected state: classify + four-state persistence + recovery + i18n x7');
+
+// ⑫ Today 范式「断开范围声明」（2026-12-18，第九章对照基准）：断开确认前
+// 如实声明只删什么（真实数量）/保留什么/第三方口径；删除审计带 scope 明细可核对。
+assert.match(backend, /pub struct ChannelDisconnectScope/);
+assert.match(backend, /fn channel_disconnect_scope/);
+assert.match(backend, /SELECT COUNT\(\*\) FROM source_items WHERE source_id=\?1/);
+assert.match(backend, /SELECT COUNT\(\*\) FROM source_sync_state WHERE source_id=\?1/);
+assert.match(backend, /scope_source_items=/);
+assert.match(backend, /scope_credential=/);
+assert.match(backend, /"channel_not_found"/);
+assert.match(commands, /daemon::cmd_get_channel_disconnect_scope/);
+// 前端确认框三段式声明 + 失败如实 toast
+assert.match(html, /cmd_get_channel_disconnect_scope/);
+assert.match(html, /将删除：/);
+assert.match(html, /将保留：/);
+assert.match(html, /已导入「我的资料」的本体对象与证据、任务、聊天记录、审计日志/);
+assert.match(html, /断开只影响本机；如需让凭证在第三方服务失效/);
+assert.match(html, /断开失败：/);
+for (const key of ['将删除：','将保留：','连接配置','本机保存的凭证','条该通道索引条目','条同步进度记录','已导入「我的资料」的本体对象与证据、任务、聊天记录、审计日志','断开只影响本机；如需让凭证在第三方服务失效，请前往该服务的账号设置。','断开失败：']) {
+  const line = languages.split('\n').find(l => l.includes(`"${key}": [`));
+  assert.ok(line, `languages.js 缺少断开范围声明键：${key}`);
+  assert.ok((line.match(/,/g) || []).length >= 7, `断开范围声明键语言数量不足 7：${key}`);
+}
+
+console.log('Disconnect scope declaration: real counts + keep-list + third-party scope + i18n x7');

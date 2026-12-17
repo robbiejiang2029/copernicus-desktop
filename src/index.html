@@ -1999,7 +1999,20 @@ async function loadChannelConfigs() {
         const button=(label,action)=>{const el=document.createElement('button');el.className='btn';el.textContent=label;el.onclick=action;actions.append(el);};
         button(uiText('编辑'),()=>editChannelConfig(config));
         button(uiText('测试认证'),async()=>{try{const report=await invoke('cmd_test_channel_config',{id:config.id});showChannelTestResult(report, config.name);}catch(error){showToast(String(error));}await loadChannelConfigs();});
-        button(uiText('删除'),async()=>{if(!confirm(uiText('断开此通道？') + '\n' + uiText('将清除本机保存的凭证并断开连接；如需让凭证在第三方服务失效，请前往该服务的账号设置。')))return;await invoke('cmd_delete_channel_config',{id:config.id});showToast(`${config.name} ${uiText('已断开')}`);await loadChannelConfigs();});
+        button(uiText('删除'),async()=>{
+          // Today 范式「断开范围声明」：确认框如实声明只删什么（真实数量）/保留什么/第三方口径。
+          let scope=null;
+          try{scope=await invoke('cmd_get_channel_disconnect_scope',{id:config.id});}catch(_){/* 查询失败退回通用口径，不冒充精确数字 */}
+          const removed=[uiText('连接配置'),uiText('本机保存的凭证')];
+          if(scope){removed.push(`${scope.source_item_count} ${uiText('条该通道索引条目')}`,`${scope.sync_state_count} ${uiText('条同步进度记录')}`);}
+          const message=uiText('断开此通道？')
+            +'\n'+uiText('将删除：')+removed.join(uiText('、'))
+            +'\n'+uiText('将保留：')+uiText('已导入「我的资料」的本体对象与证据、任务、聊天记录、审计日志')
+            +'\n'+uiText('断开只影响本机；如需让凭证在第三方服务失效，请前往该服务的账号设置。');
+          if(!confirm(message))return;
+          try{await invoke('cmd_delete_channel_config',{id:config.id});showToast(`${config.name} ${uiText('已断开')}`);}catch(error){showToast(uiText('断开失败：')+error);}
+          await loadChannelConfigs();
+        });
         card.append(title,status,account);
         if(config.last_error){const error=document.createElement('div');error.style.color='var(--danger)';error.textContent=config.last_error;card.append(error);}
         card.append(actions);target.append(card);

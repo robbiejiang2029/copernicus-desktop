@@ -1817,34 +1817,97 @@ pub async fn cmd_test_channel_config(
     })
 }
 
+/// Today 范式「断开范围声明」（2026-12-18 落地，哲学⑬ 第九章对照基准）：
+/// 断开确认前如实返回将被删除的本机数据规模与凭证状态，前端确认框据此声明
+/// 只删什么（真实数量）/保留什么/第三方口径；断开动作本身仍走
+/// cmd_delete_channel_config 并写 channel_revoked 审计（审计带 scope 明细）。
+#[derive(Serialize, Debug)]
+pub struct ChannelDisconnectScope {
+    pub id: String,
+    pub name: String,
+    pub provider: String,
+    /// 该通道同步进 source_items 的索引条目数（断开时全部删除）
+    pub source_item_count: i64,
+    /// source_sync_state 同步进度记录数（断开时删除）
+    pub sync_state_count: i64,
+    /// 系统凭证库中是否存有该通道凭证（断开时清除；keyring 不可用时如实为 false）
+    pub has_credential: bool,
+}
+
+fn channel_disconnect_scope(db: &Connection, id: &str) -> Result<ChannelDisconnectScope, String> {
+    let (name, provider, credential_ref): (String, String, String) = db
+        .query_row(
+            "SELECT name,provider,credential_ref FROM channel_configs WHERE id=?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "channel_not_found".to_string())?;
+    let source_item_count: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM source_items WHERE source_id=?1",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    let sync_state_count: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM source_sync_state WHERE source_id=?1",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(ChannelDisconnectScope {
+        id: id.to_string(),
+        name,
+        provider,
+        source_item_count,
+        sync_state_count,
+        has_credential: load_provider_key(&credential_ref).is_some(),
+    })
+}
+
+#[tauri::command]
+pub async fn cmd_get_channel_disconnect_scope(
+    app: AppHandle,
+    id: String,
+) -> Result<ChannelDisconnectScope, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    channel_disconnect_scope(&db, &id)
+}
+
+/// 断开通道的库内实现（可测）：删除索引条目/同步进度/通道配置并写审计，
+/// 返回删除规模用于审计 scope 明细（与确认框声明同源，可核对）。
+fn delete_channel_config_db(db: &Connection, id: &str) -> Result<ChannelDisconnectScope, String> {
+    let scope = channel_disconnect_scope(db, id)?;
+    let tx = db
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    tx.execute("DELETE FROM source_items WHERE source_id=?1", [id])
+        .map_err(|error| error.to_string())?;
+    tx.execute("DELETE FROM source_sync_state WHERE source_id=?1", [id])
+        .map_err(|error| error.to_string())?;
+    tx.execute("DELETE FROM channel_configs WHERE id=?1", [id])
+        .map_err(|error| error.to_string())?;
+    tx.execute(
+        "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'channel_revoked',?2,'L1',?3)",
+        rusqlite::params![Uuid::new_v4().to_string(),format!("source_id={id}; status=revoked; scope_source_items={}; scope_sync_state={}; scope_credential={}",scope.source_item_count,scope.sync_state_count,scope.has_credential),chrono::Utc::now().to_rfc3339()],
+    ).map_err(|error| error.to_string())?;
+    tx.commit().map_err(|error| error.to_string())?;
+    Ok(scope)
+}
+
 #[tauri::command]
 pub async fn cmd_delete_channel_config(app: AppHandle, id: String) -> Result<(), String> {
     let daemon = app.state::<Daemon>();
     let db = daemon.db.lock().unwrap();
-    let credential: Option<String> = db
-        .query_row(
-            "SELECT credential_ref FROM channel_configs WHERE id=?1",
-            [&id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|error| error.to_string())?;
-    let tx = db
-        .unchecked_transaction()
-        .map_err(|error| error.to_string())?;
-    tx.execute("DELETE FROM source_items WHERE source_id=?1", [&id])
-        .map_err(|error| error.to_string())?;
-    tx.execute("DELETE FROM source_sync_state WHERE source_id=?1", [&id])
-        .map_err(|error| error.to_string())?;
-    tx.execute("DELETE FROM channel_configs WHERE id=?1", [&id])
-        .map_err(|error| error.to_string())?;
-    tx.execute(
-        "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'channel_revoked',?2,'L1',?3)",
-        rusqlite::params![Uuid::new_v4().to_string(),format!("source_id={id}; status=revoked"),chrono::Utc::now().to_rfc3339()],
-    ).map_err(|error| error.to_string())?;
-    tx.commit().map_err(|error| error.to_string())?;
-    if let Some(credential) = credential {
-        store_provider_key(&credential, "")?;
+    let scope = delete_channel_config_db(&db, &id)?;
+    // 凭证清除放在事务外：即便 keyring 拒绝，库内断开已成立并留有审计，
+    // 前端 toast 如实展示错误，用户可到系统凭证库手动清理。
+    if scope.has_credential {
+        store_provider_key(&scope.provider, "")?;
     }
     Ok(())
 }
@@ -3266,8 +3329,9 @@ mod connection_object_tests {
 #[cfg(test)]
 mod secretary_tests {
     use super::{
-        connector_extension, connector_insights, count_connector_items, init_schema,
-        review_secretary_draft, upsert_source_items, SourceItemInput,
+        channel_disconnect_scope, connector_extension, connector_insights, count_connector_items,
+        delete_channel_config_db, init_schema, review_secretary_draft, upsert_source_items,
+        SourceItemInput,
     };
     use rusqlite::{params, Connection};
 
@@ -3397,6 +3461,81 @@ mod secretary_tests {
             )
             .unwrap();
         assert_eq!(cursor, "cursor-2");
+    }
+
+    // ── Today 范式「断开范围声明」（2026-12-18，第九章对照基准）──
+    #[test]
+    fn disconnect_scope_declares_real_counts_then_delete_matches() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        db.execute(
+            "INSERT INTO channel_configs(id,name,provider,account_id,credential_ref,space,enabled,status,created_at) VALUES('ch-scope','飞书群','feishu','t1','keychain:scope','work',1,'ready','now')",
+            [],
+        )
+        .unwrap();
+        // 尚未同步任何条目：范围声明如实为 0，不画假数字。
+        let empty = channel_disconnect_scope(&db, "ch-scope").unwrap();
+        assert_eq!(empty.source_item_count, 0);
+        assert_eq!(empty.sync_state_count, 0);
+        assert_eq!(empty.provider, "feishu");
+        assert_eq!(empty.id, "ch-scope");
+        // 同步 1 条 + 1 条进度后：声明给出真实数量。
+        let item = SourceItemInput {
+            remote_id: "m1".into(),
+            item_type: "message".into(),
+            title: "标题".into(),
+            content: "内容".into(),
+            source_uri: "https://example.test/m1".into(),
+            version: "v1".into(),
+            updated_at: "2026-12-15T10:00:00Z".into(),
+            deleted: false,
+            metadata: serde_json::json!({}),
+        };
+        assert_eq!(
+            upsert_source_items(&db, "ch-scope", &[item], Some("cursor-1")).unwrap(),
+            1
+        );
+        let scope = channel_disconnect_scope(&db, "ch-scope").unwrap();
+        assert_eq!(scope.source_item_count, 1);
+        assert_eq!(scope.sync_state_count, 1);
+        // 不存在的通道如实报错（机器标签），不返回假范围。
+        assert_eq!(
+            channel_disconnect_scope(&db, "nope").unwrap_err(),
+            "channel_not_found"
+        );
+        // 断开执行：删除规模与声明同源可核对，审计带 scope 明细。
+        let deleted = delete_channel_config_db(&db, "ch-scope").unwrap();
+        assert_eq!(deleted.source_item_count, scope.source_item_count);
+        assert_eq!(deleted.sync_state_count, scope.sync_state_count);
+        let audit: String = db
+            .query_row(
+                "SELECT detail FROM audit_logs WHERE event='channel_revoked'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            audit.contains("scope_source_items=1"),
+            "审计记录删除规模：{audit}"
+        );
+        assert!(audit.contains("scope_sync_state=1"));
+        // 库内数据按声明清除：索引条目、同步进度、通道配置归零。
+        let remaining: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM source_items WHERE source_id='ch-scope'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining, 0);
+        let configs: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM channel_configs WHERE id='ch-scope'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(configs, 0);
     }
 }
 
