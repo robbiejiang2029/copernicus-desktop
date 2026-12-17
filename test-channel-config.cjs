@@ -46,3 +46,20 @@ for (const command of [
 }
 
 console.log('Channel configuration contract passed');
+
+// ⑨ Pachat 脱敏范式落地（2026-12-18，哲学⑬）：审计与 last_error 密不透风
+const connection = fs.readFileSync(`${__dirname}/src-tauri/src/connection.rs`, 'utf8');
+assert.match(connection, /pub fn redact_for_storage/);
+assert.match(connection, /redact_key_value_pairs/);
+assert.match(connection, /bearer\|basic/);
+assert.match(connection, /已脱敏/);
+assert.match(connection, /if secret\.len\(\) < 8/);
+assert.match(backend, /'channel_saved'/);
+assert.match(backend, /'channel_tested'/);
+assert.match(backend, /redact_for_storage\(error, &\[&secret\]\)/);
+assert.match(backend, /redact_for_storage\(\s*&format!\("id=\{\}; provider=\{\}; account_id=\{\}/);
+// last_error 落库的是脱敏后的 redacted_error，不再是原始 err
+assert.match(backend, /redacted_error,/);
+assert.doesNotMatch(backend, /last_error=\?3[\s\S]{0,200}result\.as_ref\(\)\.err\(\)/);
+
+console.log('Pachat redaction pattern: audit + last_error sanitized');

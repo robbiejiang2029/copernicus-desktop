@@ -382,8 +382,121 @@ pub fn derive_state(signals: &ConnectionSignals) -> ConnectionState {
     ConnectionState::Connectable
 }
 
+// ── 敏感信息脱敏（设计哲学⑬：Pachat 实证范式落地）────────────────────────
+// 来源：解包 Pachat 0.1.11 的网络层清单——SENSITIVE_REDIRECT_HEADERS
+// （authorization/cookie/xapikey/privatetoken/...）与 SENSITIVE_FIELD_PATTERNS
+// （token/password/secret/authorization/credential/apikey/passphrase/…key）。
+// 用于审计日志与 last_error 持久化前的脱敏，密钥本体永不入日志。
+
+const REDACTED: &str = "[已脱敏]";
+
+/// 把已知密钥值的所有出现替换为占位符（统一占位不外泄长度）。
+/// 长度 <8 的值不替换：过短串可能误伤普通文本，如实保守。
+pub fn redact_secret_values(detail: &str, secrets: &[&str]) -> String {
+    let mut out = detail.to_string();
+    for secret in secrets {
+        let secret = secret.trim();
+        if secret.len() < 8 {
+            continue;
+        }
+        out = out.replace(secret, REDACTED);
+    }
+    out
+}
+
+/// 把 `敏感键=值` / `敏感键: 值`（含 JSON `"key":"value"`、query `key=value`）中的值替换为占位符。
+/// 敏感键：含 secret/token/password/passwd/authorization/credential/apikey/passphrase/cookie，
+/// 或以 key 结尾（Pachat 的 *key 后缀规则）。键名不分大小写、允许 `_`/`-`/`.`。
+pub fn redact_key_value_pairs(detail: &str) -> String {
+    // ① Bearer/Basic 方案头先剥（裸凭证，键名不一定在前面；先剥避免键值规则只吃掉 "Bearer" 一词）。
+    let scheme = regex::Regex::new(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._+/=-]{16,}")
+        .expect("脱敏正则编译失败");
+    let out = scheme
+        .replace_all(detail, |caps: &regex::Captures| {
+            format!("{} {}", caps.get(1).unwrap().as_str().to_lowercase(), REDACTED)
+        })
+        .into_owned();
+    // ② 再处理键值对形式："app_secret": "xxx" / app_secret=xxx / Authorization: xxx
+    let pair = regex::Regex::new(
+        r#"(?i)("?[A-Za-z0-9_.-]*(?:secret|token|password|passwd|authorization|credential|apikey|passphrase|cookie)[A-Za-z0-9_.-]*"?|[A-Za-z0-9_.-]*key)((?:\s*[:=]\s*))("([^"]*)"|[^\s,;&}]+)"#,
+    )
+    .expect("脱敏正则编译失败");
+    pair
+        .replace_all(&out, |caps: &regex::Captures| {
+            let key = caps.get(1).unwrap().as_str();
+            let sep = caps.get(2).unwrap().as_str();
+            match caps.get(3) {
+                Some(value) => {
+                    let raw = value.as_str();
+                    if raw.contains(REDACTED)
+                        || raw.eq_ignore_ascii_case("bearer")
+                        || raw.eq_ignore_ascii_case("basic")
+                    {
+                        // 已被方案头规则脱敏，或值本身就是方案词（非机密），保持原样。
+                        return caps.get(0).unwrap().as_str().to_string();
+                    }
+                    let quoted = raw.starts_with('"');
+                    let (prefix, suffix) = if quoted { ("\"", "\"") } else { ("", "") };
+                    format!("{}{}{}{}{}", key, sep, prefix, REDACTED, suffix)
+                }
+                None => caps.get(0).unwrap().as_str().to_string(),
+            }
+        })
+        .into_owned()
+}
+
+/// 组合：先按键值对脱敏，再按已知密钥值替换。审计与 last_error 的统一入口。
+pub fn redact_for_storage(detail: &str, secrets: &[&str]) -> String {
+    redact_secret_values(&redact_key_value_pairs(detail), secrets)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn redaction_masks_sensitive_key_values() {
+        // JSON 风格
+        assert_eq!(
+            super::redact_key_value_pairs(r#"{"app_secret": "sk-abcdef123456", "name": "x"}"#),
+            r#"{"app_secret": "[已脱敏]", "name": "x"}"#
+        );
+        // query 形式
+        assert_eq!(
+            super::redact_key_value_pairs("corpsecret=abc123456789&corpid=ww123"),
+            "corpsecret=[已脱敏]&corpid=ww123"
+        );
+        // 头部形式 + Bearer 裸凭证
+        assert_eq!(
+            super::redact_key_value_pairs("Authorization: Bearer xoxb-1234567890abcdef"),
+            "Authorization: bearer [已脱敏]"
+        );
+        // 普通键不受影响
+        assert_eq!(
+            super::redact_key_value_pairs("provider=feishu; account_id=cli_xxx; code=0"),
+            "provider=feishu; account_id=cli_xxx; code=0"
+        );
+    }
+
+    #[test]
+    fn redaction_replaces_known_secret_values_and_skips_short() {
+        let secret = "xoxb-very-long-secret-value";
+        assert_eq!(
+            super::redact_secret_values(&format!("认证失败 token={secret} 重试"), &[secret]),
+            "认证失败 token=[已脱敏] 重试"
+        );
+        // 短值不动（误伤普通文本，如实保守）
+        assert_eq!(super::redact_secret_values("code=abc123", &["abc123"]), "code=abc123");
+    }
+
+    #[test]
+    fn redaction_combined_is_the_storage_entrypoint() {
+        let secret = "sk-live-abcdef123456";
+        let detail = format!("通道认证失败（HTTP 400）：app_secret={secret} 或已过期");
+        let out = super::redact_for_storage(&detail, &[secret]);
+        assert!(!out.contains(secret), "密钥本体不得出现在持久化文本：{out}");
+        assert!(out.contains("[已脱敏]"));
+    }
+
+
     use super::*;
 
     #[test]

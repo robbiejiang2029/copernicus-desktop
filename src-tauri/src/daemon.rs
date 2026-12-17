@@ -1452,6 +1452,19 @@ pub async fn cmd_save_channel_config(
     db.execute("INSERT INTO channel_configs(id,name,provider,account_id,credential_ref,space,enabled,status,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,'not_tested',?8)
         ON CONFLICT(id) DO UPDATE SET name=excluded.name,provider=excluded.provider,account_id=excluded.account_id,space=excluded.space,enabled=excluded.enabled,status='not_tested',last_error=NULL",
         rusqlite::params![input.id,input.name,input.provider,input.account_id,credential_ref,input.space,input.enabled as i64,chrono::Utc::now().to_rfc3339()]).map_err(|error| error.to_string())?;
+    // 审计（哲学⑫）：通道保存入库；detail 只含标识不含密钥，键值形式统一脱敏兜底。
+    db.execute(
+        "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'channel_saved',?2,'L1',?3)",
+        rusqlite::params![
+            Uuid::new_v4().to_string(),
+            crate::connection::redact_for_storage(
+                &format!("id={}; provider={}; account_id={}; enabled={}", input.id, input.provider, input.account_id, input.enabled),
+                &[&input.secret],
+            ),
+            chrono::Utc::now().to_rfc3339(),
+        ],
+    )
+    .map_err(|error| error.to_string())?;
     list_channel_configs(&db)?
         .into_iter()
         .find(|item| item.id == input.id)
@@ -1569,6 +1582,12 @@ pub async fn cmd_test_channel_config(app: AppHandle, id: String) -> Result<Optio
     let secret = load_provider_key(&credential_ref)
         .ok_or_else(|| "系统凭证库中没有此通道密钥".to_string())?;
     let result = test_channel(&provider, &account_id, &secret).await;
+    // Pachat 范式（哲学⑬）：错误文本持久化前脱敏——已知密钥值替换 + 敏感键值对遮蔽，
+    // 供应商回显密钥时也不入 last_error 与审计。
+    let redacted_error = result
+        .as_ref()
+        .err()
+        .map(|error| crate::connection::redact_for_storage(error, &[&secret]));
     let daemon = app.state::<Daemon>();
     let db = daemon.db.lock().unwrap();
     // 状态机跳转校验的生产接线（Issue #4-5）：认证结果落库前先过统一状态机。
@@ -1578,8 +1597,20 @@ pub async fn cmd_test_channel_config(app: AppHandle, id: String) -> Result<Optio
         rusqlite::params![
             if result.is_ok() { "ready" } else { "error" },
             chrono::Utc::now().to_rfc3339(),
-            result.as_ref().err(),
+            redacted_error,
             id
+        ],
+    )
+    .map_err(|error| error.to_string())?;
+    db.execute(
+        "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'channel_tested',?2,'L1',?3)",
+        rusqlite::params![
+            Uuid::new_v4().to_string(),
+            match redacted_error {
+                Some(error) => format!("id={id}; ok=false; error={error}"),
+                None => format!("id={id}; ok=true"),
+            },
+            chrono::Utc::now().to_rfc3339(),
         ],
     )
     .map_err(|error| error.to_string())?;
