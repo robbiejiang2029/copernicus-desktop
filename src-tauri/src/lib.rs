@@ -215,6 +215,7 @@ pub fn run() {
             updater::cmd_check_update,
             updater::cmd_install_update,
             video_verify::cmd_verify_video,
+            daemon::cmd_get_day_carryover,
             brain::cmd_list_ontology,
             brain::cmd_save_project_progress,
             brain::cmd_project_progress,

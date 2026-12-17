@@ -8122,6 +8122,84 @@ pub async fn cmd_get_morning_report(app: AppHandle) -> Result<MorningReport, Str
     })
 }
 
+/// 跨天续做（V3.0 路线图承诺）：今天开始前仍未完成的任务。
+/// 口径：active（pending/running/wait_approval）且（暂停中，或今天零点前创建）。
+/// 时间戳用 parse_from_rfc3339 解析后比较，兼容 Z 与 +00:00 两种写法；
+/// 解析失败的记录不丢弃（宁可多提醒，不丢工作）。
+#[tauri::command]
+pub async fn cmd_get_day_carryover(app: AppHandle) -> Result<Vec<TaskItem>, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    let space = crate::brain::selected_ontology_space(&db);
+    let mut stmt = db
+        .prepare(
+            "SELECT id,title,employee,status,created_at,goal,paused,artifact_path,artifact_kind,COALESCE(updated_at,created_at) \
+             FROM tasks WHERE space=?1 AND status IN ('pending','running','wait_approval') \
+             ORDER BY COALESCE(updated_at,created_at) DESC LIMIT 50",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<(TaskItem, String)> = stmt
+        .query_map([&space], |r| {
+            Ok((
+                TaskItem {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    employee: r.get(2)?,
+                    status: r
+                        .get::<_, String>(3)?
+                        .parse()
+                        .unwrap_or(TaskStatus::Pending),
+                    created_at: r.get(4)?,
+                    goal: r.get(5)?,
+                    paused: r.get::<_, i64>(6)? != 0,
+                    artifact_path: r.get(7)?,
+                    artifact_kind: r.get(8)?,
+                },
+                r.get(9)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .collect();
+    drop(stmt);
+    drop(db);
+
+    let today_start = chrono::Local::now()
+        .date_naive()
+        .and_hms_opt(0, 0, 0)
+        .unwrap();
+    let cutoff = today_start.and_local_timezone(chrono::Local).single();
+    let cutoff_utc = cutoff.map(|t| t.with_timezone(&chrono::Utc));
+    let parse_ts = |s: &str| {
+        chrono::DateTime::parse_from_rfc3339(s)
+            .ok()
+            .map(|t| t.with_timezone(&chrono::Utc))
+    };
+
+    let mut carryover: Vec<(TaskItem, chrono::DateTime<chrono::Utc>)> = Vec::new();
+    for (item, stamp) in rows {
+        // 解析失败的记录：无法证明属于今天，按跨天处理（不丢工作）。
+        let ts = parse_ts(&stamp);
+        let from_before_today = match (cutoff_utc, ts) {
+            (Some(cut), Some(t)) => t < cut,
+            _ => true,
+        };
+        let created_before_today = match (cutoff_utc, parse_ts(&item.created_at)) {
+            (Some(cut), Some(t)) => t < cut,
+            _ => true,
+        };
+        if item.paused || from_before_today || created_before_today {
+            carryover.push((item, ts.unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC)));
+        }
+    }
+    carryover.sort_by(|a, b| b.1.cmp(&a.1));
+    Ok(carryover
+        .into_iter()
+        .map(|(item, _)| item)
+        .take(5)
+        .collect())
+}
+
 fn collect_index_entries(
     directory: &std::path::Path,
     depth: usize,
