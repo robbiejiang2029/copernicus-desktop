@@ -7455,11 +7455,11 @@ async fn run_cli_adapter(
         CliExecutionDecision::Approved { action, risk } => (action, risk),
     };
     // 任务生命周期：执行前登记 running 任务，结束时写回结果，预算按真实执行累加。
-    let task_id = {
+    let (task_id, task_space) = {
         let daemon = app.state::<Daemon>();
         let db = daemon.db.lock().unwrap();
         let (space, assistant_mode) = current_action_context(&db);
-        start_agent_task(
+        let task_id = start_agent_task(
             &db,
             id,
             &action,
@@ -7467,7 +7467,8 @@ async fn run_cli_adapter(
             &assistant_mode,
             goal,
             &chrono::Utc::now().to_rfc3339(),
-        )?
+        )?;
+        (task_id, space)
     };
     let output = timeout(
         Duration::from_secs(30),
@@ -7491,6 +7492,12 @@ async fn run_cli_adapter(
             let daemon = app.state::<Daemon>();
             let db = daemon.db.lock().unwrap();
             finish_agent_task(&db, &task_id, "cancelled", &format!("启动 CLI 失败：{e}"));
+            // 闭环：启动失败也要通知前端刷新任务列表，不留死数据。
+            app.emit(
+                "task-updated",
+                serde_json::json!({"id": task_id, "status": "cancelled", "space": task_space, "deferred": false}),
+            )
+            .ok();
             return Err(format!("启动 CLI 失败：{e}"));
         }
         Err(_) => (
@@ -7520,12 +7527,26 @@ async fn run_cli_adapter(
         )
     };
     finish_agent_task(&db, &task_id, task_status, &task_result);
+    // 真实验证记录：进程退出码是可核对的证据，不是自报字符串（哲学⑪）。
+    let _ = record_task_verification_in_space(
+        &db,
+        &task_id,
+        "进程退出码",
+        &format!("exit_code={exit_code:?}; timed_out={timed_out}"),
+        &task_space,
+    );
     write_audit(
         &db,
         "cli_execution_finished",
         &format!("adapter_id={id}; exit_code={exit_code:?}; timed_out={timed_out}"),
         &risk,
     );
+    // 闭环：任务终态必须通知前端刷新任务列表；结果经 task-updated → cmd_get_task_result 回挂到对话。
+    app.emit(
+        "task-updated",
+        serde_json::json!({"id": task_id, "status": task_status, "space": task_space, "deferred": false}),
+    )
+    .ok();
     Ok(CliExecutionReport {
         adapter_id: id.to_string(),
         exit_code,

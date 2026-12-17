@@ -18,6 +18,7 @@ test('Today isolates pending requests and restores only same-space drafts', asyn
   const requests = [];
   const context = vm.createContext({
   uiText: key => key,
+    workMode: 'work',
     document: { getElementById, createElement: element },
     ResizeObserver: class { observe() {} },
     setInterval() {},
@@ -27,12 +28,11 @@ test('Today isolates pending requests and restores only same-space drafts', asyn
     }
   });
   vm.runInContext(fs.readFileSync(__dirname + '/src/today.js', 'utf8'), context);
-  const mode = getElementById('work-mode');
-  mode.value = 'coding';
+  context.workMode = 'coding';
   const old = context.refreshToday();
   const input = getElementById('day-input');
   input.value = '工作草稿';
-  mode.value = 'life';
+  context.workMode = 'life';
   const current = context.refreshToday();
   assert.equal(input.value, '');
   requests[1]([{role:'user',content:'生活问题'}]);

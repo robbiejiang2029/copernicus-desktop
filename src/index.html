@@ -362,6 +362,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
           <button type="button" onclick="openLibrary('sources')">＋ 连接文件夹</button>
           <button type="button" onclick="openLibrary('project')">查看项目 ↗</button>
           <button type="button" id="inspect-code-project" onclick="inspectCodeProject()" hidden>检查代码项目</button>
+          <button type="button" onclick="dispatchTask('day-input','chat-messages')">派活</button>
           <button type="submit" aria-label="发送" title="发送 (Enter)" id="day-send">↑</button>
         </div>
       </form>
@@ -399,6 +400,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       <div id="chat-input-row">
         <textarea id="chat-input" placeholder="告诉管家你想做什么…"></textarea>
         <button class="btn btn-primary" id="chat-send">发送</button>
+        <button class="btn" id="chat-dispatch" onclick="dispatchTask('chat-input','chat-messages')">派活</button>
         <button class="btn" id="chat-clear" style="margin-left:4px">清空</button>
       </div>
     </div>
@@ -447,6 +449,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         <div id="chat-input-row" style="display:flex;gap:8px;padding:12px 14px;border-top:1px solid var(--border);background:var(--surface);flex-shrink:0">
           <textarea id="fs-chat-input" style="flex:1;resize:none;height:40px;max-height:120px;font-family:inherit;line-height:1.4;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:7px 10px;font-size:13px;color:var(--text);outline:none" placeholder="告诉管家你想做什么…"></textarea>
           <button class="btn btn-primary" id="fs-chat-send">发送</button>
+          <button class="btn" id="fs-chat-dispatch" onclick="dispatchTask('fs-chat-input','fs-chat-messages')">派活</button>
         </div>
       </div>
       <!-- Right: info + approvals -->
@@ -2805,6 +2808,30 @@ async function sendChat(inputId, containerId, retryMessage = null) {
     bubble.appendChild(retry);
   } finally { finishExecution(); }
   document.getElementById(containerId).scrollTop = 999999;
+}
+
+// 哲学⑧⑨：对话入口一键派活——一句话建任务，审批与执行走 cmd_submit_intent 既有闸门；
+// 真实结果通过 task-updated 事件回挂到对话（【任务结果】），不自报字符串。
+async function dispatchTask(inputId, containerId) {
+  const input = document.getElementById(inputId);
+  const msg = input.value.trim();
+  if (!msg) { input.focus(); return; }
+  const refreshSeq = ontologySpaceRefreshSeq;
+  input.value = '';
+  const userMessage = appendMessage(containerId, 'user', msg);
+  try {
+    await invoke('cmd_submit_intent', { input: msg });
+    if (refreshSeq !== ontologySpaceRefreshSeq) return;
+    appendMessage(containerId, 'assistant', uiText('已创建任务；若需审批会先来问你，进度在任务进度里。'));
+    showToast(uiText('已创建任务；若需审批会先来问你，进度在任务进度里。'));
+    await loadTasks();
+    if (currentView === 'today') refreshToday();
+  } catch (error) {
+    if (refreshSeq !== ontologySpaceRefreshSeq) return;
+    userMessage?.remove();
+    input.value = msg;
+    showToast(String(error));
+  }
 }
 
 function beginExecution(inputId, message, userMessage) {

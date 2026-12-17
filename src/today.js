@@ -153,7 +153,7 @@ function dayRow(label, title, action, open) {
 }
 
 async function refreshToday() {
-  const mode = document.getElementById('work-mode').value;
+  const mode = workMode; // 全局变量（顶栏场景下拉已删除，见 55888cb）
   changeDraftSpace(mode);
   const request = ++todayRequest;
   dayItems.replaceChildren();
@@ -162,7 +162,7 @@ async function refreshToday() {
     invoke('cmd_get_messages'), invoke('cmd_get_tasks'), invoke('cmd_get_pending_approvals'),
     invoke('cmd_project_progress')
   ]);
-  if (request !== todayRequest || mode !== document.getElementById('work-mode').value) return;
+  if (request !== todayRequest || mode !== workMode) return;
   renderProgress(progress.value || []);
   if (approvals.value?.length) {
     dayRow(uiText('待确认'), approvals.value.length + uiText(' 项操作等待你决定'), uiText('查看'), () => {
@@ -222,7 +222,7 @@ function renderSky() {
 setInterval(renderSky,60000);
 
 globalThis.addEventListener?.('languagechange-ui', () => {
-  const mode = document.getElementById('work-mode').value;
+  const mode = workMode;
   changeDraftSpace(mode);
   if (currentView === 'today') refreshToday();
   if (projectSelect.options.length && !projectSelect.options[0].value) projectSelect.options[0].text = uiText('新建项目');
