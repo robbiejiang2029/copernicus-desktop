@@ -3162,7 +3162,7 @@ pub fn db_delete(conn: &Connection, key: &str) {
     let _ = conn.execute("DELETE FROM settings WHERE key=?1", rusqlite::params![key]);
 }
 
-fn write_audit(conn: &Connection, event: &str, detail: &str, risk: &RiskLevel) {
+pub(crate) fn write_audit(conn: &Connection, event: &str, detail: &str, risk: &RiskLevel) {
     let _ = conn.execute(
         "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,?2,?3,?4,?5)",
         rusqlite::params![

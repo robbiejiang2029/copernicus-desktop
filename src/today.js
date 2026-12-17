@@ -160,9 +160,9 @@ async function refreshToday() {
   const request = ++todayRequest;
   dayItems.replaceChildren();
   renderSky();
-  const [messages, tasks, approvals, progress, carryover] = await Promise.allSettled([
+  const [messages, tasks, approvals, progress, carryover, nightly] = await Promise.allSettled([
     invoke('cmd_get_messages'), invoke('cmd_get_tasks'), invoke('cmd_get_pending_approvals'),
-    invoke('cmd_project_progress'), invoke('cmd_get_day_carryover')
+    invoke('cmd_project_progress'), invoke('cmd_get_day_carryover'), invoke('cmd_get_nightly_status')
   ]);
   if (request !== todayRequest || mode !== workMode) return;
   renderProgress(progress.value || []);
@@ -195,6 +195,15 @@ async function refreshToday() {
       dayItems.append(button);
     }
   }
+  // 夜间发现：夜间整理产生了待处理的本体建议
+  if (nightly.value?.open_suggestions > 0) {
+    dayRow(uiText('夜间发现'), nightly.value.open_suggestions + uiText(' 条本体整理建议'), uiText('查看'), () => {
+      switchView('library');
+      const fold = document.getElementById('nightly-suggestions-fold');
+      if (fold) fold.open = true;
+      document.getElementById('nightly-suggestions-fold')?.scrollIntoView({block:'center'});
+    });
+  }
   if (approvals.value?.length) {
     dayRow(uiText('待确认'), approvals.value.length + uiText(' 项操作等待你决定'), uiText('查看'), () => {
       switchView('panel');
@@ -212,7 +221,7 @@ async function refreshToday() {
   for (const task of (tasks.value || []).slice(0, 3 - dayItems.childElementCount)) {
     dayRow(taskLabel(task.status), task.title, uiText('查看任务'), () => showTaskResult(task.id));
   }
-  if ([messages,tasks,approvals,progress,carryover].some(item => item.status === 'rejected')) {
+  if ([messages,tasks,approvals,progress,carryover,nightly].some(item => item.status === 'rejected')) {
     dayRow(uiText('加载失败'), uiText('部分记录暂时无法读取'), uiText('重试'), refreshToday);
   } else if (!dayItems.childElementCount && !progressEntries.length) {
     const example = {

@@ -4,6 +4,7 @@ pub mod daemon;
 pub mod document_parser;
 pub mod employees;
 pub mod multi_agent;
+pub mod nightly;
 pub mod ollama_install;
 pub mod permissions;
 pub mod privacy;
@@ -43,6 +44,8 @@ pub fn run() {
             daemon::spawn_scheduled_rescan(handle.clone(), 60);
             // 文件变更监控：监听已授权目录，变更后走同一条增量重扫链路。
             daemon::spawn_fs_watcher(handle.clone(), 90);
+            // 夜间整理监控：安静时段 + 系统空闲时自动优化本体（建议制），休眠唤醒后补跑。
+            nightly::spawn_nightly_monitor(handle.clone());
 
             // Both pages invoke daemon commands as soon as they load.
             for window in &handle.config().app.windows {
@@ -216,6 +219,11 @@ pub fn run() {
             updater::cmd_install_update,
             video_verify::cmd_verify_video,
             daemon::cmd_get_day_carryover,
+            nightly::cmd_get_nightly_status,
+            nightly::cmd_set_nightly_config,
+            nightly::cmd_run_nightly_now,
+            nightly::cmd_list_nightly_suggestions,
+            nightly::cmd_resolve_nightly_suggestion,
             brain::cmd_list_ontology,
             brain::cmd_save_project_progress,
             brain::cmd_project_progress,

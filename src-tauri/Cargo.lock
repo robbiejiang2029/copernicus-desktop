@@ -510,6 +510,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tokio",
  "uuid",
+ "windows-sys 0.59.0",
  "zip 2.6.1",
 ]
 

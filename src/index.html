@@ -568,6 +568,11 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
             <button class="btn btn-ghost" onclick="importOntology()">📥 导入资料备份</button>
           </div>
         </details>
+        <details class="panel-fold" id="nightly-suggestions-fold" style="margin-top:10px">
+          <summary>夜间发现</summary>
+          <p style="font-size:11px;color:var(--muted);margin:6px 0" id="nightly-suggestions-empty"></p>
+          <div id="nightly-suggestions"></div>
+        </details>
       </div>
 
       <!-- File Index（高级收起：浏览优先，连接新文件夹是次要动作） -->
@@ -786,6 +791,25 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
 
       <details class="panel-fold" id="settings-group-privacy">
         <summary>资料与隐私（授权 · 隐私 · 备份 · 空间）</summary>
+      <div class="settings-section">
+        <h2>夜间整理</h2>
+        <p style="font-size:11px;color:var(--muted);margin-top:8px">
+          安静时段内电脑空闲时，自动做增量重扫、语义索引和本体重复对象检查。电脑休眠或关机时无法工作；唤醒后两小时内补跑一次。对本体数据的修改只生成建议，应用与否由你决定。
+        </p>
+        <label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="nightly-enabled"> 启用夜间整理</label>
+        <div class="form-row">
+          <div class="form-label">安静时段</div>
+          <select id="nightly-start"></select>
+          <span>至</span>
+          <select id="nightly-end"></select>
+        </div>
+        <div id="nightly-status" style="font-size:12px;color:var(--muted);margin:6px 0"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-ghost" onclick="saveNightlyConfig()">保存时段设置</button>
+          <button class="btn btn-ghost" onclick="runNightlyNow()">立即整理一次</button>
+        </div>
+      </div>
+
       <div class="settings-section">
         <h2>基础能力授权</h2>
         <p>按项授权系统在本机完成工作所需的基础能力，可跳过，默认不访问整台电脑。</p>
@@ -1051,7 +1075,7 @@ function switchView(v) {
   if (v === 'today') refreshToday();
   if (v === 'fullscreen' || v === 'panel') loadAll();
   if (v === 'panel') { renderGroupChatList?.(); }
-  if (v === 'settings') { renderAgentTemplates?.(); loadProvidersForAgents?.(); loadSmartAgents?.(); }
+  if (v === 'settings') { renderAgentTemplates?.(); loadProvidersForAgents?.(); loadSmartAgents?.(); initNightly?.(); }
   if (v === 'library') {
     // 浏览优先：进页即加载资料概览与本体浏览，无需任何配置动作
     loadOntologyStats?.();
@@ -1059,6 +1083,7 @@ function switchView(v) {
     loadOntologyEdges?.();
     loadIndexStatus?.();
     loadIndexedRoots?.();
+    loadNightlySuggestions?.();
   }
 }
 function showView(v) {
@@ -3037,6 +3062,97 @@ async function installUpdateNow() {
 }
 // 显示层剥掉 Windows canonicalize 的 \\?\ 前缀（数据库真实值仍含前缀，编辑回填时用原值）。
 // 函数定义在本文件更前处（indexDirectory 之前），保证资料页脚本切片可用。
+
+// ── 夜间整理（安静时段自动优化本体，建议制） ──
+function nightlyHourOptions(selected) {
+  const opts = [];
+  for (let h = 0; h < 24; h++) {
+    opts.push(`<option value="${h}" ${h === selected ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`);
+  }
+  return opts.join('');
+}
+async function initNightly() {
+  try {
+    const s = await invoke('cmd_get_nightly_status');
+    const en = document.getElementById('nightly-enabled');
+    const start = document.getElementById('nightly-start');
+    const end = document.getElementById('nightly-end');
+    if (!en) return;
+    en.checked = s.enabled;
+    start.innerHTML = nightlyHourOptions(s.start_hour);
+    end.innerHTML = nightlyHourOptions(s.end_hour);
+    const idleText = s.idle_minutes_now != null
+      ? uiText('系统空闲') + ` ${s.idle_minutes_now} min`
+      : uiText('空闲检测不可用，仅按时段运行');
+    document.getElementById('nightly-status').textContent =
+      `${uiText('上次整理')}：${s.last_run_date || uiText('尚未运行')} · ${idleText} · ` +
+      (s.open_suggestions > 0 ? `${s.open_suggestions} ${uiText('条待处理建议')}` : uiText('无待处理建议'));
+  } catch (error) {
+    const el = document.getElementById('nightly-status');
+    if (el) el.textContent = uiText('读取失败：') + error;
+  }
+}
+async function saveNightlyConfig() {
+  const enabled = document.getElementById('nightly-enabled').checked;
+  const startHour = Number(document.getElementById('nightly-start').value);
+  const endHour = Number(document.getElementById('nightly-end').value);
+  try {
+    await invoke('cmd_set_nightly_config', { enabled, startHour, endHour });
+    showToast(uiText('夜间整理设置已保存'));
+    await initNightly();
+  } catch (error) {
+    showToast(uiText('保存失败：') + error);
+  }
+}
+async function runNightlyNow() {
+  try {
+    const r = await invoke('cmd_run_nightly_now');
+    showToast(`${uiText('夜间整理完成')}：${r.duplicates_found} ${uiText('条重复对象建议')}`);
+    await initNightly();
+    await loadNightlySuggestions();
+  } catch (error) {
+    showToast(uiText('整理失败：') + error);
+  }
+}
+async function loadNightlySuggestions() {
+  const list = document.getElementById('nightly-suggestions');
+  const empty = document.getElementById('nightly-suggestions-empty');
+  if (!list) return;
+  try {
+    const items = await invoke('cmd_list_nightly_suggestions');
+    list.replaceChildren();
+    empty.textContent = items.length ? '' : uiText('暂无夜间发现。夜间整理会在安静时段检查重复对象。');
+    for (const s of items) {
+      const card = document.createElement('div');
+      card.style.cssText = 'border:1px solid var(--line,#ddd);border-radius:8px;padding:8px;margin-bottom:6px;font-size:12px';
+      const text = document.createElement('div');
+      text.textContent = s.detail;
+      const actions = document.createElement('div');
+      actions.style.cssText = 'display:flex;gap:8px;margin-top:6px';
+      for (const [label, apply, primary] of [[uiText('应用建议'), true, true], [uiText('忽略'), false, false]]) {
+        const btn = document.createElement('button');
+        btn.className = primary ? 'btn' : 'btn btn-ghost';
+        btn.textContent = label;
+        btn.onclick = async () => {
+          btn.disabled = true;
+          try {
+            const msg = await invoke('cmd_resolve_nightly_suggestion', { id: s.id, apply });
+            showToast(msg);
+            await loadNightlySuggestions();
+          } catch (error) {
+            btn.disabled = false;
+            showToast(uiText('处理失败：') + error);
+          }
+        };
+        actions.append(btn);
+      }
+      card.append(text, actions);
+      list.append(card);
+    }
+  } catch (error) {
+    empty.textContent = uiText('读取失败：') + error;
+  }
+}
 
 // 未安装本机 AI 时的真实安装指引（哲学⑪：真实路径，不代劳不假授权）
 async function openOllamaDownload() {

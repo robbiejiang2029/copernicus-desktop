@@ -1155,7 +1155,7 @@ pub async fn cmd_correct_ontology_prop(
     correct_ontology_prop_in_space(&mut db, &node_id, &key, &value, undo, &space)
 }
 
-fn merge_ontology_node(
+pub(crate) fn merge_ontology_node(
     db: &mut Connection,
     source_id: &str,
     target_label: &str,
@@ -1315,7 +1315,7 @@ pub async fn cmd_undo_ontology_merge(app: AppHandle, target_id: String) -> Resul
 
 // ── Tauri commands ───────────────────────────────────────────────────────────
 
-fn reject_ontology_node_in_space(
+pub(crate) fn reject_ontology_node_in_space(
     db: &mut Connection,
     node_id: &str,
     current_space: &str,
