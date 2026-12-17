@@ -5,6 +5,7 @@
 //! - 群聊不是多模型同时输出：主持人维护议题/事实/分歧/决定/分工，成员只在与职责相关时发言。
 //! - 每次模型调用照走预算闸门与 model_calls 记账，发言披露所用模型，可核对、不自报。
 
+use crate::brain::Brain;
 use crate::daemon::{current_action_context, Daemon};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -419,6 +420,147 @@ pub fn set_member_status(
     Ok(())
 }
 
+/// 把主持人合并结果结构化存进群聊（供前端派生任务与事实确认）。
+pub fn store_merge(db: &Connection, chat_id: &str, merge: &ModeratorMerge) -> Result<(), String> {
+    let json = serde_json::to_string(merge).map_err(|e| e.to_string())?;
+    db.execute(
+        "UPDATE group_chats SET last_merge=?2 WHERE id=?1",
+        rusqlite::params![chat_id, json],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 人工接管：用户以本人身份在群聊里发言（进入记录，主持人与成员下一轮可见）。
+pub fn post_user_message(db: &Connection, chat_id: &str, content: &str) -> Result<(), String> {
+    let content = content.trim();
+    if content.is_empty() || content.chars().count() > 2000 {
+        return Err("发言需为 1 到 2000 个字符".into());
+    }
+    let status: String = db
+        .query_row(
+            "SELECT status FROM group_chats WHERE id=?1",
+            [chat_id],
+            |r| r.get(0),
+        )
+        .map_err(|_| "群聊不存在".to_string())?;
+    if status != "active" {
+        return Err("群聊已结束，不能再发言".into());
+    }
+    let round: i64 = db
+        .query_row(
+            "SELECT round FROM group_chats WHERE id=?1",
+            [chat_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    append_group_message(db, chat_id, round, "user", "statement", content, "user", "")?;
+    db.execute(
+        "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'group_chat_user_takeover',?2,'L0',?3)",
+        rusqlite::params![uuid::Uuid::new_v4().to_string(), format!("chat={chat_id}; len={}", content.chars().count()), chrono::Utc::now().to_rfc3339()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 移出成员：发言记录保留；活跃成员不足两个时不能再推进轮次（诚实报错）。
+pub fn remove_member(db: &Connection, chat_id: &str, agent_id: &str) -> Result<(), String> {
+    let n = db
+        .execute(
+            "UPDATE group_chat_members SET status='removed' WHERE chat_id=?1 AND agent_id=?2 AND status!='removed'",
+            rusqlite::params![chat_id, agent_id],
+        )
+        .map_err(|e| e.to_string())?;
+    if n == 0 {
+        return Err("成员不存在或已移出".into());
+    }
+    db.execute(
+        "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'group_chat_member_removed',?2,'L1',?3)",
+        rusqlite::params![uuid::Uuid::new_v4().to_string(), format!("chat={chat_id}; agent={agent_id}"), chrono::Utc::now().to_rfc3339()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 添加（或重新拉回）成员：智能体必须在同一空间且未停用。
+pub fn add_member(
+    db: &Connection,
+    chat_id: &str,
+    agent_id: &str,
+    space: &str,
+) -> Result<(), String> {
+    let status: String = db
+        .query_row(
+            "SELECT status FROM group_chats WHERE id=?1",
+            [chat_id],
+            |r| r.get(0),
+        )
+        .map_err(|_| "群聊不存在".to_string())?;
+    if status != "active" {
+        return Err("群聊已结束，不能添加成员".into());
+    }
+    let exists: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM smart_agents WHERE id=?1 AND space=?2 AND disabled=0",
+            rusqlite::params![agent_id, space],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if exists == 0 {
+        return Err("智能体不存在或已停用".into());
+    }
+    db.execute(
+        "INSERT INTO group_chat_members(chat_id,agent_id,status) VALUES(?1,?2,'active')
+         ON CONFLICT(chat_id,agent_id) DO UPDATE SET status='active'",
+        rusqlite::params![chat_id, agent_id],
+    )
+    .map_err(|e| e.to_string())?;
+    db.execute(
+        "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'group_chat_member_added',?2,'L1',?3)",
+        rusqlite::params![uuid::Uuid::new_v4().to_string(), format!("chat={chat_id}; agent={agent_id}"), chrono::Utc::now().to_rfc3339()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 用户确认的事实/决定进入个人本体（kind=fact，来源 group_chat，人工确认态）。
+/// 只有用户逐条勾选确认的才写入；未经确认的发言永远不进本体。
+pub fn confirm_group_facts(
+    db: &Connection,
+    chat_id: &str,
+    facts: &[String],
+) -> Result<usize, String> {
+    let space: String = db
+        .query_row(
+            "SELECT space FROM group_chats WHERE id=?1",
+            [chat_id],
+            |r| r.get(0),
+        )
+        .map_err(|_| "群聊不存在".to_string())?;
+    let mut confirmed = 0usize;
+    for fact in facts {
+        let fact = fact.trim();
+        if fact.is_empty() || fact.chars().count() > 120 {
+            continue; // 越界条目诚实跳过，不静默截断冒充确认
+        }
+        let props = serde_json::json!({
+            "source": "group_chat",
+            "chat_id": chat_id,
+            "space": space,
+            "review_status": "confirmed",
+            "confidence": 1.0,
+        });
+        let node_id = Brain::upsert_node(db, "fact", fact, props).map_err(|e| e.to_string())?;
+        db.execute(
+            "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'group_chat_fact_confirmed',?2,'L1',?3)",
+            rusqlite::params![uuid::Uuid::new_v4().to_string(), format!("chat={chat_id}; node={node_id}; fact={fact}"), chrono::Utc::now().to_rfc3339()],
+        )
+        .map_err(|e| e.to_string())?;
+        confirmed += 1;
+    }
+    Ok(confirmed)
+}
+
 pub fn get_group_chat(db: &Connection, chat_id: &str) -> Result<serde_json::Value, String> {
     let (goal, space, status, round): (String, String, String, i64) = db
         .query_row(
@@ -475,6 +617,15 @@ pub fn get_group_chat(db: &Connection, chat_id: &str) -> Result<serde_json::Valu
             |r| r.get(0),
         )
         .ok();
+    let last_merge: Option<serde_json::Value> = db
+        .query_row(
+            "SELECT last_merge FROM group_chats WHERE id=?1",
+            [chat_id],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str(&s).ok());
     Ok(serde_json::json!({
         "id": chat_id,
         "goal": goal,
@@ -484,6 +635,7 @@ pub fn get_group_chat(db: &Connection, chat_id: &str) -> Result<serde_json::Valu
         "members": members,
         "messages": messages,
         "delivery": delivery,
+        "last_merge": last_merge,
     }))
 }
 
@@ -850,6 +1002,7 @@ pub async fn cmd_group_chat_round(
         })
         .collect();
     let mut moderator_call: Option<RoundCall> = None;
+    let mut parsed_merge: Option<ModeratorMerge> = None;
     let decision_text = if round_statements.is_empty() {
         "【决定】本轮全部成员调用失败或跳过，请检查模型配置与预算。".to_string()
     } else {
@@ -866,7 +1019,10 @@ pub async fn cmd_group_chat_round(
                     route: route_of(&moderator.provider),
                     success: true,
                 });
-                format_merge(&parse_moderator_merge(&text))
+                let merge = parse_moderator_merge(&text);
+                let rendered = format_merge(&merge);
+                parsed_merge = Some(merge);
+                rendered
             }
             Err(e) => {
                 moderator_call = Some(RoundCall {
@@ -898,6 +1054,9 @@ pub async fn cmd_group_chat_round(
         &moderator.provider,
         &moderator.model,
     )?;
+    if let Some(merge) = &parsed_merge {
+        store_merge(&db, &chat_id, merge)?;
+    }
     for s in &statements {
         append_group_message(
             &db,
@@ -1041,6 +1200,64 @@ pub async fn cmd_end_group_chat(
     get_group_chat(&db_guard, &chat_id)
 }
 
+/// 人工接管发言：用户以本人身份参与群聊（哲学⑧的接管入口，发言如实进记录）。
+#[tauri::command]
+pub async fn cmd_post_group_user_message(
+    app: AppHandle,
+    chat_id: String,
+    content: String,
+) -> Result<serde_json::Value, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    post_user_message(&db, &chat_id, &content)?;
+    get_group_chat(&db, &chat_id)
+}
+
+/// 移出群聊成员（发言记录保留，活跃成员不足时推进轮次诚实报错）。
+#[tauri::command]
+pub async fn cmd_remove_group_member(
+    app: AppHandle,
+    chat_id: String,
+    agent_id: String,
+) -> Result<serde_json::Value, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    remove_member(&db, &chat_id, &agent_id)?;
+    get_group_chat(&db, &chat_id)
+}
+
+/// 添加（或重新拉回）群聊成员：同空间、未停用。
+#[tauri::command]
+pub async fn cmd_add_group_member(
+    app: AppHandle,
+    chat_id: String,
+    agent_id: String,
+) -> Result<serde_json::Value, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    let space: String = db
+        .query_row(
+            "SELECT space FROM group_chats WHERE id=?1",
+            [&chat_id],
+            |r| r.get(0),
+        )
+        .map_err(|_| "群聊不存在".to_string())?;
+    add_member(&db, &chat_id, &agent_id, &space)?;
+    get_group_chat(&db, &chat_id)
+}
+
+/// 用户逐条勾选确认的事实/决定进入个人本体；返回确认条数。
+#[tauri::command]
+pub async fn cmd_confirm_group_facts(
+    app: AppHandle,
+    chat_id: String,
+    facts: Vec<String>,
+) -> Result<usize, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    confirm_group_facts(&db, &chat_id, &facts)
+}
+
 // ── 测试 ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -1058,7 +1275,8 @@ mod tests {
                 disabled INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
              CREATE TABLE group_chats (id TEXT PRIMARY KEY, goal TEXT NOT NULL,
                 space TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
-                round INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+                round INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL,
+                last_merge TEXT);
              CREATE TABLE group_chat_members (chat_id TEXT NOT NULL, agent_id TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'active', PRIMARY KEY(chat_id, agent_id));
              CREATE TABLE group_chat_messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL,
@@ -1069,7 +1287,12 @@ mod tests {
                 conclusion TEXT NOT NULL, rationale TEXT NOT NULL, unresolved TEXT NOT NULL,
                 artifacts TEXT NOT NULL, created_at TEXT NOT NULL);
              CREATE TABLE model_calls (id TEXT PRIMARY KEY, source TEXT NOT NULL,
-                route TEXT NOT NULL, success INTEGER NOT NULL, created_at TEXT NOT NULL);",
+                route TEXT NOT NULL, success INTEGER NOT NULL, created_at TEXT NOT NULL);
+             CREATE TABLE audit_logs (id TEXT PRIMARY KEY, event TEXT NOT NULL,
+                detail TEXT NOT NULL, risk TEXT NOT NULL, created_at TEXT NOT NULL);
+             CREATE TABLE ontology_nodes (id TEXT PRIMARY KEY, kind TEXT NOT NULL,
+                label TEXT NOT NULL, props TEXT NOT NULL, space TEXT NOT NULL DEFAULT 'work',
+                ts TEXT NOT NULL);",
         )
         .unwrap();
     }
@@ -1172,5 +1395,141 @@ mod tests {
         assert!(text.contains("c29"));
         assert!(!text.contains("c17"));
         assert_eq!(text.lines().count(), 12);
+    }
+
+    #[test]
+    fn user_takeover_message_is_recorded_and_audited() {
+        let db = Connection::open_in_memory().unwrap();
+        schema(&db);
+        agent(&db, "a1", "研究");
+        agent(&db, "a2", "写作");
+        let chat = start_group_chat(&db, "目标", "work", &["a1".into(), "a2".into()]).unwrap();
+        post_user_message(&db, &chat, "补充背景：deadline 提前到周五。").unwrap();
+        let view = get_group_chat(&db, &chat).unwrap();
+        let last = &view["messages"].as_array().unwrap().last().unwrap();
+        assert_eq!(last["sender"], "user");
+        assert_eq!(last["kind"], "statement");
+        assert!(last["content"].as_str().unwrap().contains("deadline"));
+        let audits: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM audit_logs WHERE event='group_chat_user_takeover'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(audits, 1);
+        assert!(post_user_message(&db, &chat, "   ").is_err());
+        assert!(post_user_message(&db, "ghost", "x").is_err());
+    }
+
+    #[test]
+    fn member_remove_and_readd_are_audited() {
+        let db = Connection::open_in_memory().unwrap();
+        schema(&db);
+        agent(&db, "a1", "研究");
+        agent(&db, "a2", "写作");
+        agent(&db, "a3", "日程");
+        let chat = start_group_chat(&db, "目标", "work", &["a1".into(), "a2".into()]).unwrap();
+        remove_member(&db, &chat, "a2").unwrap();
+        let view = get_group_chat(&db, &chat).unwrap();
+        let member = view["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["agent_id"] == "a2")
+            .unwrap();
+        assert_eq!(member["status"], "removed");
+        add_member(&db, &chat, "a2", "work").unwrap();
+        let view = get_group_chat(&db, &chat).unwrap();
+        let member = view["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["agent_id"] == "a2")
+            .unwrap();
+        assert_eq!(member["status"], "active");
+        // 重新拉回回写 active；移出+拉回均有审计
+        let audits: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM audit_logs WHERE event LIKE 'group_chat_member_%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(audits, 2);
+        assert!(add_member(&db, &chat, "ghost", "work").is_err());
+        assert!(remove_member(&db, &chat, "a3").is_err());
+    }
+
+    #[test]
+    fn confirmed_facts_enter_ontology_only_as_confirmed() {
+        let db = Connection::open_in_memory().unwrap();
+        schema(&db);
+        let chat = {
+            agent(&db, "a1", "研究");
+            agent(&db, "a2", "写作");
+            let chat = start_group_chat(&db, "目标", "work", &["a1".into(), "a2".into()]).unwrap();
+            // 测试辅助固定 work 空间；直接把群聊搬到 life 验证空间跟随
+            db.execute("UPDATE group_chats SET space='life' WHERE id=?1", [&chat])
+                .unwrap();
+            chat
+        };
+        let n = confirm_group_facts(
+            &db,
+            &chat,
+            &[
+                "发布会定在 12 月 20 日".into(),
+                "   ".into(),
+                (0..150).map(|_| "长").collect::<String>(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(n, 1); // 空白与超长条目诚实跳过
+        let (props, space): (String, String) = db
+            .query_row(
+                "SELECT props,space FROM ontology_nodes WHERE kind='fact'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        let props: serde_json::Value = serde_json::from_str(&props).unwrap();
+        assert_eq!(props["review_status"], "confirmed");
+        assert_eq!(props["source"], "group_chat");
+        assert_eq!(space, "life");
+        let audits: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM audit_logs WHERE event='group_chat_fact_confirmed'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(audits, 1);
+    }
+
+    #[test]
+    fn stored_merge_is_returned_by_get_group_chat() {
+        let db = Connection::open_in_memory().unwrap();
+        schema(&db);
+        let chat = {
+            agent(&db, "a1", "研究");
+            agent(&db, "a2", "写作");
+            start_group_chat(&db, "目标", "work", &["a1".into(), "a2".into()]).unwrap()
+        };
+        let merge = ModeratorMerge {
+            facts: vec!["事实A".into()],
+            disagreements: vec![],
+            decision: "采纳方案一".into(),
+            assignments: vec![Assignment {
+                agent: "a1".into(),
+                task: "写初稿".into(),
+            }],
+        };
+        store_merge(&db, &chat, &merge).unwrap();
+        let view = get_group_chat(&db, &chat).unwrap();
+        assert_eq!(view["last_merge"]["decision"], "采纳方案一");
+        assert_eq!(
+            view["last_merge"]["assignments"].as_array().unwrap().len(),
+            1
+        );
     }
 }

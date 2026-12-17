@@ -3275,9 +3275,13 @@ async function refreshGroupChat() {
     const next = m.status === 'active' ? 'paused' : 'active';
     return '<button class="btn" style="font-size:10px;padding:3px 8px" onclick="setGroupMember(\'' +
       escAttr(m.agent_id) + '\',\'' + next + '\')">' +
-      (m.status === 'active' ? uiText('暂停') : uiText('恢复')) + ' · ' + esc(m.name) + '</button>';
+      (m.status === 'active' ? uiText('暂停') : uiText('恢复')) + ' · ' + esc(m.name) + '</button>' +
+      '<button class="btn" style="font-size:10px;padding:3px 8px" onclick="removeGroupMember(\'' + escAttr(m.agent_id) + '\',\'' + escAttr(m.name) + '\')">' + uiText('移出') + ' · ' + esc(m.name) + '</button>';
   }).join('') +
-    '<button class="btn" style="font-size:10px;padding:3px 8px" onclick="removeGroupMemberSelected()">' + uiText('移出选中') + '</button>';
+    (chat.status === 'active'
+      ? '<select id="group-add-member" style="font-size:11px;max-width:180px"><option value="">' + uiText('添加成员…') + '</option></select>' +
+        '<button class="btn" style="font-size:10px;padding:3px 8px" onclick="addGroupMember()">' + uiText('添加') + '</button>'
+      : '');
   const messages = (chat.messages || []).map(msg =>
     '<div class="group-msg" data-kind="' + msg.kind + '">' +
     '<div style="font-size:10px;color:var(--muted)">' + esc(nameOf(msg.sender)) +
@@ -3286,6 +3290,26 @@ async function refreshGroupChat() {
     '</div>' +
     '<div style="font-size:12px;margin-top:2px">' + esc(msg.content) + '</div></div>'
   ).join('') || '<p style="font-size:11px;color:var(--muted)">' + uiText('还没有发言。推进一轮开始讨论。') + '</p>';
+  const merge = chat.last_merge;
+  const assignmentRows = merge && Array.isArray(merge.assignments) && merge.assignments.length
+    ? '<div class="group-delivery" style="margin-top:8px"><div style="font-size:11px;font-weight:600">' + uiText('本轮分工') + '</div>' +
+      merge.assignments.map(a =>
+        '<div style="display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;margin-top:4px;font-size:12px">' +
+        '<strong>' + esc(nameOf(a.agent)) + '</strong><span>' + esc(a.task) + '</span>' +
+        '<button class="btn btn-ghost" style="font-size:10px;padding:1px 8px" onclick="createTaskFromInsight(' + escAttr(JSON.stringify(nameOf(a.agent))) + ',' + escAttr(JSON.stringify(a.task)) + ')">' + uiText('就这件事建个任务') + '</button></div>').join('') +
+      '</div>'
+    : '';
+  const factRows = merge && Array.isArray(merge.facts) && merge.facts.length
+    ? '<div class="group-delivery" style="margin-top:8px"><div style="font-size:11px;font-weight:600">' + uiText('本轮事实（勾选后才会存入个人本体）') + '</div>' +
+      merge.facts.map(f =>
+        '<label style="display:flex;gap:6px;align-items:center;font-size:12px;margin-top:4px">' +
+        '<input type="checkbox" class="group-fact-check" value="' + escAttr(f) + '"> ' + esc(f) + '</label>').join('') +
+      '<button class="btn btn-ghost" style="font-size:10px;padding:1px 8px;margin-top:6px" onclick="confirmGroupFacts()">' + uiText('确认存入本体') + '</button></div>'
+    : '';
+  const takeover = chat.status === 'active'
+    ? '<div class="row" style="margin-top:8px;gap:6px"><input id="group-user-input" placeholder="' + uiText('以你的身份发言（人工接管）') + '" style="flex:1">' +
+      '<button class="btn" onclick="postGroupUserMessage()">' + uiText('发言') + '</button></div>'
+    : '';
   const delivery = chat.delivery
     ? '<div class="group-delivery"><div style="font-size:11px;font-weight:600">' + uiText('交付记录') + '</div><div style="font-size:12px;margin-top:4px">' + esc(chat.delivery) + '</div></div>'
     : '';
@@ -3297,12 +3321,15 @@ async function refreshGroupChat() {
     (chat.status === 'ended' ? ' · ' + uiText('已结束') : '') + '</div>' +
     '<div style="margin-top:6px">' + memberChips + '</div>' +
     '<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px">' + controls + '</div>' +
-    '<div style="margin-top:8px;max-height:260px;overflow:auto">' + messages + '</div>' + delivery +
+    '<div style="margin-top:8px;max-height:260px;overflow:auto">' + messages + '</div>' +
+    assignmentRows + factRows + delivery +
+    takeover +
     (chat.status === 'active'
       ? '<div class="row" style="margin-top:8px;gap:6px">' +
         '<button class="btn btn-primary" onclick="advanceGroupChat()">' + uiText('推进一轮') + '</button>' +
         '<button class="btn" onclick="endGroupChat()">' + uiText('生成交付记录') + '</button></div>'
       : '<button class="btn" style="margin-top:8px" onclick="backToGroupHome()">' + uiText('返回列表') + '</button>');
+  await loadGroupAddCandidates(chat);
 }
 
 async function setGroupMember(agentId, status) {
@@ -3312,8 +3339,54 @@ async function setGroupMember(agentId, status) {
   } catch (error) { showToast(String(error)); }
 }
 
-function removeGroupMemberSelected() {
-  showToast(uiText('在成员按钮上暂停或恢复；移出请到智能体管理删除该智能体。'));
+async function removeGroupMember(agentId, name) {
+  if (!confirm(uiText('移出成员') + '「' + name + '」？发言记录保留，之后可以重新添加。')) return;
+  try {
+    await invoke('cmd_remove_group_member', { chatId: activeGroupChatId, agentId });
+    await refreshGroupChat();
+  } catch (error) { showToast(String(error)); }
+}
+
+async function loadGroupAddCandidates(chat) {
+  const select = document.getElementById('group-add-member');
+  if (!select) return;
+  try {
+    const agents = await invoke('cmd_list_smart_agents', { space: chat.space });
+    const existing = new Set(chat.members.map(m => m.agent_id));
+    const candidates = agents.filter(a => !a.disabled && !existing.has(a.id));
+    select.innerHTML = '<option value="">' + uiText('添加成员…') + '</option>' +
+      candidates.map(a => '<option value="' + escAttr(a.id) + '">' + esc(a.name) + '</option>').join('');
+  } catch (error) { select.hidden = true; }
+}
+
+async function addGroupMember() {
+  const select = document.getElementById('group-add-member');
+  const agentId = select?.value;
+  if (!agentId) return;
+  try {
+    await invoke('cmd_add_group_member', { chatId: activeGroupChatId, agentId });
+    await refreshGroupChat();
+  } catch (error) { showToast(String(error)); }
+}
+
+async function postGroupUserMessage() {
+  const input = document.getElementById('group-user-input');
+  const content = input?.value.trim();
+  if (!content) return;
+  try {
+    await invoke('cmd_post_group_user_message', { chatId: activeGroupChatId, content });
+    await refreshGroupChat();
+  } catch (error) { showToast(String(error)); }
+}
+
+async function confirmGroupFacts() {
+  const facts = Array.from(document.querySelectorAll('#group-chat-detail .group-fact-check:checked')).map(i => i.value);
+  if (!facts.length) { showToast(uiText('先勾选要存入本体的事实')); return; }
+  try {
+    const n = await invoke('cmd_confirm_group_facts', { chatId: activeGroupChatId, facts });
+    showToast(uiText('事实已确认存入本体：') + n);
+    loadOntologyStats?.();
+  } catch (error) { showToast(String(error)); }
 }
 
 async function advanceGroupChat() {

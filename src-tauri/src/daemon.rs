@@ -658,6 +658,7 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
         "ALTER TABLE index_scan_results ADD COLUMN added INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE index_scan_results ADD COLUMN changed INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE index_scan_results ADD COLUMN unchanged INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE group_chats ADD COLUMN last_merge TEXT",
         "ALTER TABLE index_scan_results ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0",
     ] {
         let _ = conn.execute(migration, []);
