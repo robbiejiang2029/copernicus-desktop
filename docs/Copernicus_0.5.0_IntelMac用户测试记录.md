@@ -1,6 +1,6 @@
 # Copernicus 0.5.0 · Intel Mac 原机用户测试记录
 
-> 归档说明：本文件为 2026-12-17 Intel Mac 原机（macOS 15.7.4）真实用户测试记录，由测试方产出后归档入仓。验收基准：`docs/Copernicus_0.5.0_产品定义.md` + `docs/Copernicus_0.5.0_实施与验收计划.md` 第七节质量门与 Intel Mac 原机验收清单。
+> 归档说明：本文件为 2026-12-17 Intel Mac 原机（macOS 15.7.4）真实用户测试记录，由测试方产出后归档入仓。验收基准：`docs/Copernicus_0.6.0_产品定义.md`（验收时名 0.5.0 产品定义） + `docs/Copernicus_0.5.0_实施与验收计划.md` 第七节质量门与 Intel Mac 原机验收清单。
 
 ---
 

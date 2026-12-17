@@ -1,6 +1,6 @@
 # Copernicus 0.5.0 实施与验收计划
 
-2026-12-16 · 配套 `Copernicus_0.5.0_产品定义.md` 与 `Copernicus_Today连接体系拆解与借鉴.md` · Windows x64 优先 / Intel Mac x86_64 必须原机验收
+2026-12-16 · 配套 `Copernicus_0.6.0_产品定义.md`（改名前的 0.5.0 产品定义，2026-12-18 起） 与 `Copernicus_Today连接体系拆解与借鉴.md` · Windows x64 优先 / Intel Mac x86_64 必须原机验收
 
 ## 一、计划定位与边界
 
