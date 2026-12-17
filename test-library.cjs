@@ -63,4 +63,37 @@ try {
   fs.rmSync(tmp, { force: true });
 }
 
-console.log('test-library: 7/7 全过');
+// ⑧ 设置页四组折叠：三个折叠组存在且包住对应区块；外观/打开方式/关于保持顶层
+for (const id of ['settings-group-ai', 'settings-group-connect', 'settings-group-privacy']) {
+  assert.match(html, new RegExp(`<details class="panel-fold" id="${id}">`), `缺少折叠组 ${id}`);
+}
+const gAI = html.indexOf('settings-group-ai');
+const gConn = html.indexOf('settings-group-connect');
+const gPriv = html.indexOf('settings-group-privacy');
+assert.ok(gAI < gConn && gConn < gPriv, '折叠组顺序应为 AI → 连接 → 资料与隐私');
+const aiGroup = html.slice(gAI, gConn);
+assert.ok(aiGroup.includes('我的 AI') && aiGroup.includes('智能体管理'), 'AI 服务组应含本机 AI 与智能体管理');
+const connGroup = html.slice(gConn, gPriv);
+assert.ok(connGroup.includes('连接总览') && connGroup.includes('通道') && connGroup.includes('设备'), '连接组应含总览/通道/设备');
+const privGroup = html.slice(gPriv, html.indexOf('开发工具（高级）'));
+assert.ok(privGroup.includes('基础能力授权') && privGroup.includes('隐私守门') && privGroup.includes('备份与恢复') && privGroup.includes('本机空间'), '资料与隐私组应含授权/隐私/备份/空间');
+
+// ⑨ Ollama 未安装引导：真实下载页命令 + 界面开关
+const daemonSrc = fs.readFileSync(`${__dirname}/src-tauri/src/daemon.rs`, 'utf8');
+const libSrc = fs.readFileSync(`${__dirname}/src-tauri/src/lib.rs`, 'utf8');
+assert.match(daemonSrc, /cmd_open_ollama_download[\s\S]*?ollama\.com\/download/, '缺少 Ollama 下载页白名单命令');
+assert.match(libSrc, /daemon::cmd_open_ollama_download/, 'Ollama 下载命令未注册');
+assert.match(html, /id="local-model-guide" hidden/, '缺少本机 AI 安装引导区');
+assert.match(html, /openOllamaDownload/, '缺少引导打开函数');
+assert.match(libSrc, /spawn_scheduled_rescan\(handle\.clone\(\), 60\)/, '启动后未触发已授权目录静默增量重扫');
+
+// ⑩ 连接器成果一键派生任务 + \\?\ 显示剥离
+assert.match(html, /createTaskFromInsight/, '缺少成果派生任务函数');
+assert.match(html, /就这件事建个任务/, '成果卡片缺少建任务按钮');
+assert.match(html, /function displayPath\(p\)/, '缺少 \\?\\ 前缀剥离助手');
+assert.ok(html.includes(String.raw`.replace(/^\\\\\?\\/, '')`), 'displayPath 未剥 \\?\\ 前缀');
+assert.match(html, /displayPath\(insight\.source_path\)/, '成果来源未剥离前缀');
+assert.match(html, /displayPath\(config\.path\)/, '连接器路径未剥离前缀');
+assert.match(html, /displayPath\(root\)/, '已授权目录未剥离前缀');
+
+console.log('test-library: 10/10 全过');

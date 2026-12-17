@@ -35,6 +35,8 @@ pub fn run() {
             // 启动后自动补跑增量语义索引（延迟 45s 给本机 AI 自动唤醒留时间；
             // 无待索引文档时静默退出，Embedding 不可用时如实发事件）。
             semantic::spawn_semantic_autobuild(handle.clone(), 45);
+            // 启动后对已授权目录静默增量重扫（延迟 60s；automatic 闸门照常生效）。
+            daemon::spawn_scheduled_rescan(handle.clone(), 60);
 
             // Both pages invoke daemon commands as soon as they load.
             for window in &handle.config().app.windows {
@@ -152,6 +154,7 @@ pub fn run() {
             daemon::cmd_list_permission_capabilities,
             daemon::cmd_set_permission_grant,
             daemon::cmd_open_system_settings,
+            daemon::cmd_open_ollama_download,
             daemon::cmd_get_channel_sync_summary,
             daemon::cmd_get_morning_report,
             daemon::cmd_chat,

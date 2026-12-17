@@ -623,11 +623,15 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       </div>
 
       <!-- Model providers -->
+      <!-- 哲学⑩：设置页按四组折叠，用户只看到下一步该做什么；高级内容收进折叠组 -->
+      <details class="panel-fold" id="settings-group-ai">
+        <summary>AI 服务（本机 AI · 云端模型 · Agent）</summary>
       <div class="settings-section">
         <h2>我的 AI</h2>
         <p style="font-size:12px;color:var(--muted);margin-bottom:12px"></p>
         <button class="btn btn-primary" id="btn-test-local-model" onclick="testLocalModel()">测试本机 AI</button>
         <div id="local-model-test-result" aria-live="polite" style="margin-top:8px;font-size:12px;color:var(--muted)"></div>
+        <div id="local-model-guide" hidden style="margin-top:8px;font-size:12px;color:var(--muted)">本机 AI 未安装。Ollama 是免费的本地模型运行器，安装后 Copernicus 会自动接入：<button class="btn btn-ghost" onclick="openOllamaDownload()">打开 Ollama 下载页</button></div>
         <details class="advanced-settings" style="margin-top:12px"><summary>高级配置</summary><div style="margin-top:12px">
         <div class="form-row">
           <div class="form-label">本机 AI 服务地址</div>
@@ -669,23 +673,32 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       </div>
 
       <div class="settings-section">
-        <h2>基础能力授权</h2>
-        <p>按项授权系统在本机完成工作所需的基础能力，可跳过，默认不访问整台电脑。</p>
-        <div id="permission-capabilities" aria-live="polite"></div>
-      </div>
-
-      <div class="settings-section">
-        <h2>设备</h2>
-        <p>这里显示能够替你执行任务的设备。本机应用正在运行即在线；远端设备按最近在线时间判断，离线或已移除的设备不会被派发任务。</p>
-        <div id="device-list" aria-live="polite"></div>
-      </div>
-
-      <div class="settings-section">
         <h2>Agent</h2>
         <p>这里显示接入的连接 Agent（本机命令行工具适配器）。权限分三档：只读（仅列出与健康检测）、授权目录内协作（目标必须在授权目录内）、完全访问（每次执行强制强化确认）。</p>
         <div id="agent-list" aria-live="polite"></div>
       </div>
 
+      <div class="settings-section" id="agents-section">
+        <h2>🤝 智能体管理</h2>
+        <p style="font-size:12px;color:var(--muted);margin-bottom:10px">哥白尼仍是唯一入口：普通对话不需要管这些。这里为高级协作准备有明确职责的智能体——可邀请进群聊分工讨论；权限档位、调用预算与操作审计照常生效。</p>
+        <div class="row" id="agent-templates" style="flex-wrap:wrap;gap:6px"></div>
+        <form id="agent-editor" onsubmit="event.preventDefault();saveSmartAgent()" style="margin-top:10px">
+          <div class="form-row"><div class="form-label">名称</div><input id="agent-name" maxlength="40" required></div>
+          <div class="form-row"><div class="form-label">职责</div><textarea id="agent-responsibility" maxlength="300" required style="min-height:52px"></textarea></div>
+          <div class="form-row"><div class="form-label">模型</div><select id="agent-provider"></select></div>
+          <div class="form-row"><div class="form-label">覆盖模型 ID</div><input id="agent-model" list="agent-model-options" autocomplete="off" placeholder="留空用默认"><datalist id="agent-model-options"></datalist></div>
+          <div class="form-row"><div class="form-label">资料范围</div><select id="agent-space" onchange="loadSmartAgents()"><option value="work">工作</option><option value="life">生活</option></select></div>
+          <div class="form-row"><div class="form-label">执行档位</div><select id="agent-tier"><option value="read_only">只读</option><option value="workspace">工作区内</option><option value="full_access">完全访问</option></select></div>
+          <div class="form-row"><div class="form-label">调用上限</div><input id="agent-budget" type="number" min="0" placeholder="留空不限"></div>
+          <div class="row"><button class="btn btn-primary" type="submit">保存智能体</button><button class="btn" type="button" onclick="resetAgentEditor()">新建</button></div>
+          <output id="agent-result" aria-live="polite"></output>
+        </form>
+        <div id="agent-list" style="margin-top:10px"></div>
+      </div>
+      </details>
+
+      <details class="panel-fold" id="settings-group-connect">
+        <summary>连接（连接器 · 通道 · 设备 · 归档）</summary>
       <div class="settings-section">
         <h2>连接总览</h2>
         <p>这里汇总已配置的连接应用。状态由真实凭证与最近测试结果推导，未经验证的连接不会显示为已连接。</p>
@@ -743,6 +756,12 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       </div>
 
       <div class="settings-section">
+        <h2>设备</h2>
+        <p>这里显示能够替你执行任务的设备。本机应用正在运行即在线；远端设备按最近在线时间判断，离线或已移除的设备不会被派发任务。</p>
+        <div id="device-list" aria-live="polite"></div>
+      </div>
+
+      <div class="settings-section">
         <details id="legacy-chat-archive" ontoggle="toggleLegacyChatArchive(this.open)">
           <summary>旧对话归档（只读）</summary>
           <p>升级前未标记空间的对话只在这里查看，不参与模型问答。</p>
@@ -755,6 +774,15 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
           <button type="button" class="btn btn-ghost" id="legacy-chat-more" onclick="loadLegacyChatPage()" hidden>加载更多</button>
         </details>
       </div>
+      </details>
+
+      <details class="panel-fold" id="settings-group-privacy">
+        <summary>资料与隐私（授权 · 隐私 · 备份 · 空间）</summary>
+      <div class="settings-section">
+        <h2>基础能力授权</h2>
+        <p>按项授权系统在本机完成工作所需的基础能力，可跳过，默认不访问整台电脑。</p>
+        <div id="permission-capabilities" aria-live="polite"></div>
+      </div>
 
       <!-- Privacy -->
       <div class="settings-section">
@@ -765,24 +793,6 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         <textarea id="privacy-preview-input" maxlength="4000" placeholder="粘贴待检查文本（仅在本机检查）" style="margin-top:10px;min-height:55px"></textarea>
         <button class="btn" onclick="previewPrivacy()">检查发送方式</button>
         <p id="privacy-preview-result" aria-live="polite" style="font-size:12px;margin-top:6px"></p>
-      </div>
-
-      <div class="settings-section" id="agents-section">
-        <h2>🤝 智能体管理</h2>
-        <p style="font-size:12px;color:var(--muted);margin-bottom:10px">哥白尼仍是唯一入口：普通对话不需要管这些。这里为高级协作准备有明确职责的智能体——可邀请进群聊分工讨论；权限档位、调用预算与操作审计照常生效。</p>
-        <div class="row" id="agent-templates" style="flex-wrap:wrap;gap:6px"></div>
-        <form id="agent-editor" onsubmit="event.preventDefault();saveSmartAgent()" style="margin-top:10px">
-          <div class="form-row"><div class="form-label">名称</div><input id="agent-name" maxlength="40" required></div>
-          <div class="form-row"><div class="form-label">职责</div><textarea id="agent-responsibility" maxlength="300" required style="min-height:52px"></textarea></div>
-          <div class="form-row"><div class="form-label">模型</div><select id="agent-provider"></select></div>
-          <div class="form-row"><div class="form-label">覆盖模型 ID</div><input id="agent-model" list="agent-model-options" autocomplete="off" placeholder="留空用默认"><datalist id="agent-model-options"></datalist></div>
-          <div class="form-row"><div class="form-label">资料范围</div><select id="agent-space" onchange="loadSmartAgents()"><option value="work">工作</option><option value="life">生活</option></select></div>
-          <div class="form-row"><div class="form-label">执行档位</div><select id="agent-tier"><option value="read_only">只读</option><option value="workspace">工作区内</option><option value="full_access">完全访问</option></select></div>
-          <div class="form-row"><div class="form-label">调用上限</div><input id="agent-budget" type="number" min="0" placeholder="留空不限"></div>
-          <div class="row"><button class="btn btn-primary" type="submit">保存智能体</button><button class="btn" type="button" onclick="resetAgentEditor()">新建</button></div>
-          <output id="agent-result" aria-live="polite"></output>
-        </form>
-        <div id="agent-list" style="margin-top:10px"></div>
       </div>
 
       <div class="settings-section">
@@ -800,6 +810,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         <button class="btn btn-ghost" onclick="loadStorageStatus()">刷新用量</button>
         <button class="btn btn-ghost" id="cleanup-storage-button" onclick="cleanupStaleSemanticCache()" disabled>清理过期搜索缓存</button>
       </div>
+      </details>
 
       <details class="settings-section advanced-settings">
         <summary>开发工具（高级）</summary>
@@ -1069,10 +1080,14 @@ async function autoWakeLocalModel(localModelOk) {
   if (wake.status === 'ready' || wake.status === 'awake') {
     dot.className = 'status-dot dot-ok';
     label.textContent = uiText('本机 AI');
+    const guide = document.getElementById('local-model-guide');
+    if (guide) guide.hidden = true;
     if (wake.status === 'awake') showToast(uiText('本机 AI 已自动唤醒'));
     return;
   }
   label.textContent = wake.status === 'not_installed' ? uiText('本机 AI 未安装') : uiText('本机 AI 离线');
+  const guide = document.getElementById('local-model-guide');
+  if (guide) guide.hidden = wake.status !== 'not_installed';
   if (wake.status === 'not_installed') showToast(uiText('本机 AI 未安装：本机没有找到 Ollama，安装后自动接入'));
   else if (wake.status === 'not_running') showToast(uiText('本机 AI 已安装但自动启动未成功，可手动打开 Ollama 后重试'));
   else showToast(uiText('本机 AI 服务地址不可达，请检查本机 AI 服务地址设置'));
@@ -1157,7 +1172,11 @@ async function loadConnectorInsights() {
       const detail = document.createElement('div');
       detail.textContent = insight.detail;
       const source = document.createElement('small');
-      source.textContent = uiText('来源：') + insight.source_path;
+      source.textContent = uiText('来源：') + displayPath(insight.source_path);
+      const derive = document.createElement('button');
+      derive.className = 'btn btn-ghost';
+      derive.textContent = uiText('就这件事建个任务');
+      derive.addEventListener('click', () => createTaskFromInsight(title.textContent, insight.detail));
       item.append(title, detail);
       if (insight.warning) {
         const warning = document.createElement('div');
@@ -1165,7 +1184,7 @@ async function loadConnectorInsights() {
         warning.textContent = insight.warning;
         item.append(warning);
       }
-      item.append(source);
+      item.append(source, derive);
       target.append(item);
     }
   } catch (error) {
@@ -1608,7 +1627,7 @@ async function loadConnectorConfigs() {
       const title = document.createElement('strong'); title.textContent = config.name;
       const status = document.createElement('div');
       status.textContent = `${connectorKindLabel(config.kind)} · ${config.space === 'life' ? uiText('生活') : uiText('工作')} · ${config.enabled ? uiText('已启用') : uiText('已停用')} · ${config.item_count} 项 · ${config.status}`;
-      const path = document.createElement('small'); path.textContent = config.path;
+      const path = document.createElement('small'); path.textContent = displayPath(config.path);
       const actions = document.createElement('div'); actions.className = 'row';
       const button = (label, action) => { const el=document.createElement('button'); el.className='btn'; el.textContent=label; el.onclick=action; actions.append(el); };
       button(uiText('编辑'), () => editConnectorConfig(config));
@@ -2272,7 +2291,7 @@ async function loadIndexedRoots() {
       row.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:6px';
       const item = document.createElement('span');
       const spaces = { work: uiText('工作空间'), life: uiText('生活空间'), mixed: uiText('旧索引空间混合') };
-      item.textContent = `${spaces[coverage?.space] || uiText('空间待确认')} · ${root}`;
+      item.textContent = `${spaces[coverage?.space] || uiText('空间待确认')} · ${displayPath(root)}`;
       item.style.cssText = 'overflow-wrap:anywhere;flex:1';
       const remove = document.createElement('button');
       remove.className = 'btn btn-ghost';
@@ -2857,6 +2876,29 @@ function addWritingDraftAction(message, content) {
   message.append(actions);
 }
 function esc(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;').replace(/\n/g,'<br>'); }
+// 显示层剥掉 Windows canonicalize 的 \\?\ 前缀（数据库真实值仍含前缀，编辑回填时用原值）
+function displayPath(p) { return String(p ?? '').replace(/^\\\\\?\\/, ''); }
+
+// 未安装本机 AI 时的真实安装指引（哲学⑪：真实路径，不代劳不假授权）
+async function openOllamaDownload() {
+  try {
+    await invoke('cmd_open_ollama_download');
+    showToast(uiText('已在浏览器打开 Ollama 下载页'));
+  } catch (error) {
+    showToast(uiText('打开失败：') + error);
+  }
+}
+
+// 连接器成果一键派生任务：成果不再只是只读展示（cmd_submit_intent 走既有闸门与审批）
+async function createTaskFromInsight(title, detail) {
+  try {
+    const taskId = await invoke('cmd_submit_intent', { input: `${title}：${detail}` });
+    showToast(uiText('任务已创建：') + taskId);
+    loadTasks?.();
+  } catch (error) {
+    showToast(uiText('任务创建失败：') + error);
+  }
+}
 function escAttr(s) { return esc(s).replace(/`/g, '&#96;').replace(/\r/g, '&#13;'); }
 function safeClass(s) { return String(s ?? '').toLowerCase().replace(/[^a-z0-9_-]/g, ''); }
 

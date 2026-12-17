@@ -2021,6 +2021,70 @@ pub async fn cmd_open_system_settings() -> Result<(), String> {
     }
 }
 
+/// 打开 Ollama 官方下载页（白名单单 URL）。哲学⑪：真实指引而非代劳——
+/// 未安装本机 AI 时给用户一条真实可走的安装路径，系统不代装、不下载二进制。
+#[tauri::command]
+pub async fn cmd_open_ollama_download() -> Result<(), String> {
+    const OLLAMA_DOWNLOAD_URL: &str = "https://ollama.com/download";
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(OLLAMA_DOWNLOAD_URL)
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+    #[cfg(all(not(target_os = "macos"), target_os = "windows"))]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", OLLAMA_DOWNLOAD_URL])
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        Err(format!("请手动访问 {OLLAMA_DOWNLOAD_URL}"))
+    }
+}
+
+/// 已授权目录路径清单（静默重扫用）。读失败返回空清单：重扫是增益动作，
+/// 没有目录就什么都不做，不编造也不报错打扰。
+fn list_indexed_root_paths(db: &Connection) -> Vec<String> {
+    let Ok(mut stmt) = db.prepare("SELECT path FROM indexed_roots ORDER BY path") else {
+        return Vec::new();
+    };
+    stmt.query_map([], |row| row.get::<_, String>(0))
+        .map(|rows| rows.filter_map(|row| row.ok()).collect())
+        .unwrap_or_default()
+}
+
+/// 启动后对已授权目录做静默增量重扫。automatic 闸门照常生效：
+/// 只重扫"原授权、无暂停进度、单一空间"的普通文件夹，资格性拒绝如实跳过；
+/// 已有扫描在跑则本轮直接放弃，不排队不叠加。进度事件照常发出，前端未在扫描
+/// 视图时自然静默（activeScanPath 未置位则不渲染）。
+pub fn spawn_scheduled_rescan(app: AppHandle, initial_delay_secs: u64) {
+    tauri::async_runtime::spawn(async move {
+        if initial_delay_secs > 0 {
+            tokio::time::sleep(std::time::Duration::from_secs(initial_delay_secs)).await;
+        }
+        let roots: Vec<String> = {
+            let daemon = app.state::<Daemon>();
+            let db = daemon.db.lock().unwrap();
+            list_indexed_root_paths(&db)
+        };
+        for path in roots {
+            let daemon = app.state::<Daemon>();
+            if daemon.index_scan_running.load(Ordering::Acquire) {
+                return;
+            }
+            // 资格性拒绝（未确认空间、暂停进度等）诚实跳过，不打扰用户；
+            // 新增/变更文件照常入库，扫描完成后自动进入增量语义索引。
+            let _ = cmd_index_directory(app.clone(), path, None, Some(true)).await;
+        }
+    });
+}
+
 // ── 设备对象（0.5.0 阶段 3）─────────────────────────────────────────────────
 
 /// 本机设备身份在 settings 表中的持久化键。键缺失即“身份丢失”。
