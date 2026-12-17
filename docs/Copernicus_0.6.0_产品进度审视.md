@@ -1,6 +1,6 @@
 # Copernicus 0.6.0 产品进度审视（按设计哲学逐条对照）
 
-日期：2026-12-17 首版 · **2026-12-18 02:55 随批刷新（本文件此后随功能批次同步更新，不再滞留过时差距）** · 分支：`fix/issue-2-mac-usability`（PR #3 待审） · 基线：Rust 218/218 · Node 29 文件全绿
+日期：2026-12-17 首版 · **2026-12-18 02:55 随批刷新（本文件此后随功能批次同步更新，不再滞留过时差距）** · 分支：`fix/issue-2-mac-usability`（PR #3 待审） · 基线：Rust 229/229 · Node 30 文件全绿
 
 准绳：0.6.0 产品定义、AI_Shell_6.3 设计哲学（13 条）、桌面助手产品定义 V3.0。
 本审视只记录已核实的现状与差距；模拟数据不得冒充已交付（哲学⑪）。
@@ -104,6 +104,7 @@
 - 「我的资料」浏览形态重排（本体列表置顶、整理折叠、备份折叠）。
 - 文档纪律修正：本审视随功能批次同步更新（2026-12-18 起）。
 - 外链授权四段式（2026-12-18 新增，Paseo 范式落地，见第九章 Paseo ②）：聊天受控外链渲染 + 逐协议授权 + generation guard + 设置页外链授权管理。
+- 深链回调偏执校验（2026-12-18 新增，Pachat 范式校验层前置落地，见第九章 Pachat ①）：deep_links.rs + cmd_handle_deep_link，通道 OAuth 交换接入前先把回调校验与静默忽略口径立住。
 
 ## 九、连接与本地授权范式库（2026-12-18，解包实证）
 
@@ -122,7 +123,7 @@
 
 ### Pachat 0.1.11 可借鉴模式（2026-12-18 补，用户已装并登录）
 
-1. **深链登录的偏执校验**（src/core/deep-link.ts）：token 格式白名单 `^[A-Za-z0-9_-]{43,128}$`（base64url 43+ 位），不合格式直接拒；结构严格——不允许 username/password/port、host 恰为 auth、无 path、code/state 各恰好一个、总长上限 2048；三分类 auth/ignored/website，**格式不对的登录链接静默忽略只记 reason**（不弹窗不打扰，攻击面零感知）。→ 挂账：通道 OAuth 接入（渠道开放平台回调）时按此实现，格式不符一律忽略不提示。
+1. **深链登录的偏执校验**（src/core/deep-link.ts）：token 格式白名单 `^[A-Za-z0-9_-]{43,128}$`（base64url 43+ 位），不合格式直接拒；结构严格——不允许 username/password/port、host 恰为 auth、无 path、code/state 各恰好一个、总长上限 2048；三分类 auth/ignored/website，**格式不对的登录链接静默忽略只记 reason**（不弹窗不打扰，攻击面零感知）。→ ✅ 校验层前置落地（2026-12-18）：deep_links.rs 实现 `copernicus-connector://auth?code=…&state=…` 回调偏执校验——state 过严格白名单（base64url 43–128，本方生成格式可控）、code 过保守白名单（16–1024，第三方格式不统一只拒注入向量，与 Pachat 自有 token 口径差异已如实注明）、结构逐项拒绝（credentials/port/host/path/fragment/duplicate/missing/empty）、总长 ≤2048；三分类 auth/website/ignored，ignored 全部静默（reason 为机器标签，零用户可见文案，模块不弹窗不 spawn）；website 交 cmd_open_external_link 唯一打开路径，token 值不出模块（审计只记长度）。诚实边界：**OAuth 交换链路尚未接入**，校验通过不登录只审计（note=exchange_pending），交换接入时以 cmd_handle_deep_link 为唯一入口复用判定结果。cargo 229/229（deep_links 11 项单测）、test-deep-links 45 项。
 2. **最小版本门控**：getMinimumVersion() + 强制更新页，窗口钉住直到版本达标（"This version is too old to connect"）——连接协议失配宁可不让用，不出诡异行为。→ 挂账：哥白尼 updater 已有 minisign+双源，加 min_server_version 门控待 0.7。
 3. **敏感信息防泄漏**（网络层）：重定向剥 SENSITIVE_REDIRECT_HEADERS（authorization/cookie/x-api-key/...）；SENSITIVE_FIELD_PATTERNS（token/password/secret/apikey/credential/passphrase/*key）用于日志与序列化脱敏。→ ✅ 已落地（2026-12-18）：connection.rs 增 redact_key_value_pairs（键值对+Bearer/Basic 方案头，键名含 secret/token/password/authorization/credential/apikey/passphrase/cookie 或 *key 结尾）+ redact_secret_values（已知密钥值替换，<8 字符保守跳过）+ redact_for_storage 统一入口；通道 last_error 持久化与 channel_saved/channel_tested 审计全部过脱敏（此前保存/测试无审计记录，一并补齐）。cargo 207/207。
 4. **登录走系统浏览器**：app 只经深链收 code/state 做交换，密码不进客户端窗口。→ 通道 OAuth 落地时遵循。

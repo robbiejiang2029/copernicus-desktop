@@ -124,6 +124,10 @@ Copernicus 吸收以下交互原则。
 
 聊天里的外部链接按 Paseo 四段式授权打开（设计哲学⑬范式库实证）：①先分类——网页链接（http/https）点击后直接在系统浏览器打开，其他协议一律先授权（deny-by-default），javascript/data/file 等可执行或本地资源类协议在命令层一律拒绝，http(s) 内嵌账号凭证的链接一律拒绝；②协议级持久化允许清单 + "始终允许该协议"复选框（默认不勾选），打开动作全应用只经 `cmd_open_external_link` 一条命令路径，不直接 shell open；③确认框同 URL 去重防风暴；④generation guard——设置页重置清单时递增世代号，过期确认框的授权写入被服务端丢弃。设置 › 资料与隐私 › 外链授权 可查看、逐项撤回或重置，全部动作写审计，审计中的 URL 先过敏感键值脱敏。
 
+### 深链回调校验（实现注记，2026-12-18）
+
+通道 OAuth 回调走自定义深链 `copernicus-connector://auth?code=…&state=…`，入口按 Pachat 偏执校验口径（设计哲学⑬范式库实证）：state 过严格白名单（base64url 43–128，本方生成）、code 过保守白名单（只拒注入向量）、结构逐项拒绝（不允许 username/password/port，host 恰为 auth，无 path/fragment，code/state 各恰好一个，总长 ≤2048）；三分类 auth/website/ignored，**格式不符一律静默忽略只记 reason（机器标签），不弹窗不打扰**；website 交外链唯一打开路径，全部动作写审计且 token 值不入日志。诚实边界：OAuth 交换链路尚未接入，校验通过不登录只审计（`cmd_handle_deep_link` 为唯一入口，交换接入时复用判定结果）。
+
 ## 七、桌面多智能体与群聊
 
 ### 桌面多智能体管理

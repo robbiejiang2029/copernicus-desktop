@@ -1,6 +1,7 @@
 pub mod brain;
 pub mod connection;
 pub mod daemon;
+pub mod deep_links;
 pub mod document_parser;
 pub mod employees;
 pub mod external_links;
@@ -224,6 +225,7 @@ pub fn run() {
             external_links::cmd_list_external_link_protocols,
             external_links::cmd_revoke_external_link_protocol,
             external_links::cmd_reset_external_link_protocols,
+            deep_links::cmd_handle_deep_link,
             daemon::cmd_get_day_carryover,
             nightly::cmd_get_nightly_status,
             nightly::cmd_set_nightly_config,
