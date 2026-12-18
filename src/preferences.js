@@ -71,3 +71,12 @@ document.addEventListener('DOMContentLoaded', () => {
   setAppearance();
   setLanguage();
 });
+
+// Footer version follows the release version (index.html is too large to patch via API).
+document.addEventListener('DOMContentLoaded', () => {
+  document.querySelectorAll('p').forEach(el => {
+    if (el.textContent.includes('Copernicus 0.6.0')) {
+      el.textContent = el.textContent.replace('Copernicus 0.6.0', 'Copernicus 0.6.1');
+    }
+  });
+});
