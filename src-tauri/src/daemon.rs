@@ -1651,8 +1651,141 @@ async fn sync_feishu_messages(
     Ok((all_items, newest_time))
 }
 
-/// 通道真实数据同步入口。Slack/飞书已接线；wecom 本版无同步路径，如实拒绝
-/// 不冒充（哲学⑪）。动作写审计 channel_synced（错误文本过脱敏）。
+/// 企微真实数据同步（第三段）：通讯录真实可同步面=部门+成员（gettoken →
+/// department/simplelist → 每部门 user/simplelist 入 source_items，游标=最大
+/// 部门 id）。群消息会话存档是企业付费接口，如实不做不冒充（哲学⑪）。
+/// 哲学⑪：通讯录 scope 未开通时 errcode 如实报错不编数据。
+const WECOM_SYNC_DEPARTMENT_LIMIT: usize = 20;
+
+async fn sync_wecom_contacts(
+    client: &reqwest::Client,
+    corpid: &str,
+    corpsecret: &str,
+) -> Result<(Vec<SourceItemInput>, Option<String>), String> {
+    let token: String = client
+        .get("https://qyapi.weixin.qq.com/cgi-bin/gettoken")
+        .query(&[("corpid", corpid), ("corpsecret", corpsecret)])
+        .send()
+        .await
+        .map_err(|error| format!("无法连接企业微信：{error}"))?
+        .json::<serde_json::Value>()
+        .await
+        .map_err(|error| format!("企业微信返回无法解析：{error}"))?
+        .get("access_token")
+        .and_then(|value| value.as_str())
+        .map(str::to_string)
+        .ok_or_else(|| "企业微信未返回凭证，请核对 corpid 与 corpsecret".to_string())?;
+    let departments: serde_json::Value = client
+        .get("https://qyapi.weixin.qq.com/cgi-bin/department/simplelist")
+        .query(&[("access_token", token.as_str())])
+        .send()
+        .await
+        .map_err(|error| format!("无法连接企业微信：{error}"))?
+        .json()
+        .await
+        .map_err(|error| format!("企业微信返回无法解析：{error}"))?;
+    if departments.get("errcode").and_then(|value| value.as_i64()) != Some(0) {
+        return Err(format!(
+            "部门列表拉取失败：{}",
+            departments
+                .get("errmsg")
+                .and_then(|value| value.as_str())
+                .unwrap_or("未知错误（常见原因：应用的通讯录权限未开通）")
+        ));
+    }
+    let mut dept_list: Vec<(String, String)> = Vec::new();
+    if let Some(items) = departments["department"].as_array() {
+        for department in items {
+            let id = department
+                .get("id")
+                .and_then(|value| value.as_i64())
+                .map(|value| value.to_string())
+                .unwrap_or_default();
+            let name = department
+                .get("name")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            if !id.is_empty() {
+                dept_list.push((id, name.to_string()));
+            }
+        }
+    }
+    dept_list.truncate(WECOM_SYNC_DEPARTMENT_LIMIT);
+    let mut all_items: Vec<SourceItemInput> = Vec::new();
+    let mut newest_dept_id: Option<String> = None;
+    for (dept_id, dept_name) in &dept_list {
+        let body: serde_json::Value = client
+            .get("https://qyapi.weixin.qq.com/cgi-bin/user/simplelist")
+            .query(&[
+                ("access_token", token.as_str()),
+                ("department_id", dept_id.as_str()),
+                ("fetch_child", "0"),
+            ])
+            .send()
+            .await
+            .map_err(|error| format!("无法连接企业微信：{error}"))?
+            .json()
+            .await
+            .map_err(|error| format!("企业微信返回无法解析：{error}"))?;
+        if body.get("errcode").and_then(|value| value.as_i64()) != Some(0) {
+            return Err(format!(
+                "部门「{dept_name}」成员拉取失败：{}",
+                body.get("errmsg")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("未知错误")
+            ));
+        }
+        let mut items: Vec<SourceItemInput> = Vec::new();
+        if let Some(members) = body["userlist"].as_array() {
+            for member in members {
+                let Some(user_id) = member.get("userid").and_then(|value| value.as_str()) else {
+                    continue;
+                };
+                let name = member
+                    .get("name")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let position = member
+                    .get("position")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let status = member
+                    .get("status")
+                    .and_then(|value| value.as_i64())
+                    .unwrap_or(0);
+                items.push(SourceItemInput {
+                    remote_id: format!("wecom_user:{user_id}"),
+                    item_type: "wecom_contact".to_string(),
+                    title: if name.is_empty() { user_id.to_string() } else { name.to_string() },
+                    // 成员档案的可读面：部门/职位/在职状态。不编造不在响应里的字段。
+                    content: format!("部门：{dept_name}；职位：{position}；状态：{status}"),
+                    source_uri: String::new(),
+                    version: user_id.to_string(),
+                    updated_at: chrono::Utc::now().to_rfc3339(),
+                    deleted: status != 1,
+                    metadata: serde_json::json!({
+                        "userid": user_id,
+                        "name": name,
+                        "department_id": dept_id,
+                        "department_name": dept_name,
+                        "position": position,
+                        "status": status,
+                    }),
+                });
+            }
+        }
+        if newest_dept_id.as_deref().map_or(true, |best| dept_id.as_str() > best) {
+            newest_dept_id = Some(dept_id.clone());
+        }
+        if !items.is_empty() {
+            all_items.extend(items);
+        }
+    }
+    Ok((all_items, newest_dept_id))
+}
+
+/// 通道真实数据同步入口。Slack/飞书/企微通讯录已接线；企微群消息会话存档是
+/// 企业付费接口，如实不做。动作写审计 channel_synced（错误文本过脱敏）。
 #[tauri::command]
 pub async fn cmd_sync_channel_data(app: AppHandle, id: String) -> Result<u32, String> {
     let (provider, account_id, credential_ref, enabled) = {
@@ -1672,8 +1805,8 @@ pub async fn cmd_sync_channel_data(app: AppHandle, id: String) -> Result<u32, St
         )
         .map_err(|_| "通道不存在".to_string())?
     };
-    if provider != "slack" && provider != "feishu" {
-        return Err("此通道本版未开放数据同步路径；认证与权限检测仍有效".into());
+    if provider != "slack" && provider != "feishu" && provider != "wecom" {
+        return Err("此通道暂无可用同步路径；认证与权限检测仍有效".into());
     }
     if !enabled {
         return Err("通道已停用，先启用再同步".into());
@@ -1700,6 +1833,7 @@ pub async fn cmd_sync_channel_data(app: AppHandle, id: String) -> Result<u32, St
     let fetched = match provider.as_str() {
         "slack" => sync_slack_messages(&client, &secret).await,
         "feishu" => sync_feishu_messages(&client, &account_id, &secret).await,
+        "wecom" => sync_wecom_contacts(&client, &account_id, &secret).await,
         _ => unreachable!("入口已过滤 provider"),
     };
     let outcome = match fetched {
