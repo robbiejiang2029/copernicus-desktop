@@ -1,6 +1,6 @@
 # Copernicus 0.6.0 产品进度审视（按设计哲学逐条对照）
 
-日期：2026-12-17 首版 · **2026-12-18 08:48 随批刷新（本文件此后随功能批次同步更新，不再滞留过时差距）** · 分支：`fix/issue-2-mac-usability`（PR #3 待审） · 基线：Rust 274/274 · Node 31 文件全绿
+日期：2026-12-17 首版 · **2026-12-18 09:55 随批刷新（本文件此后随功能批次同步更新，不再滞留过时差距）** · 分支：`fix/issue-2-mac-usability`（PR #3 待审） · 基线：Rust 274/274 · Node 31 文件全绿
 
 准绳：0.6.0 产品定义、AI_Shell_6.3 设计哲学（13 条）、桌面助手产品定义 V3.0。
 本审视只记录已核实的现状与差距；模拟数据不得冒充已交付（哲学⑪）。
@@ -53,6 +53,7 @@
 | 通道凭证拒绝独立态（Today reauthorization_required 范式） | ✅ 凭证被第三方拒绝落 auth_failed（统一态=授权过期，恢复动作=重新填写凭证），网络/限流维持 error 可重试；connection.rs channel_failure_kind 分类纯函数 | daemon.rs 四态落库 + test-channel-config ⑪节 |
 | 断开范围声明（Today 断开确认范式） | ✅ 通道断开确认框三段式如实声明：只删什么（真实数量：索引条目/同步进度 COUNT）/保留什么/第三方口径；cmd_get_channel_disconnect_scope 与删除同源可核对，channel_revoked 审计带 scope 明细 | daemon.rs cmd_get_channel_disconnect_scope + test-channel-config ⑫节 |
 | 通道真实数据同步（第一段，Slack 已接线） | ✅ 2026-12-18：cmd_sync_channel_data——conversations.list 全量分页（上限 20 频道）+ 每频道最近 50 条 conversations.history 入 source_items（remote_id=频道:ts，source_uri=官方归档链接，游标=最新 ts），断开范围声明的索引条目从此有真实来源；feishu/wecom 无同步路径如实拒绝不冒充（哲学⑪），按钮仅对 Slack 渲染；channel_synced 审计过脱敏 | daemon.rs sync_slack_messages（拉取锁外/persist 锁内两段）+ test-channel-config ⑬节 |
+| 国产生态预设目录扩展（Today CN 实机截图实证） | ✅ 2026-12-18：按 Today CN 办公协作目录实证清单补齐钉钉、腾讯文档、金山文档（WPS）、腾讯会议、滴答清单、网易邮箱、QQ邮箱 七个预设，八语言文案齐全；本版均无执行路径，统一 planned「正在接入」不冒充可接（哲学⑪），前端 planned 卡不渲染配置按钮、说明卡不画伪造步骤；网易/QQ 邮箱按真实 IMAP 授权码路径标 app_credentials | connector-presets.js + test-connector-presets 防回潮（保持 planned/按钮守卫） |
 
 **差距与下一步**：~~成果一键建任务~~ ✅ 已做（createTaskFromInsight，走既有闸门）。
 
@@ -113,6 +114,8 @@
 - 通道凭证拒绝独立态（2026-12-18 新增，Today 范式 reauthorization_required 落地，见第九章 Today 已落地）：channel_failure_kind 分类纯函数——token 端点是纯凭证校验，限流/系统繁忙白名单（飞书 99991400、企微 -1/45009、Slack ratelimited）之外的一律判凭证被拒；四态落库 auth_failed/error/permission_limited/ready；auth_failed 映射统一态 AuthorizationExpired（恢复动作=重新填写凭证，保存后自动重测清态，重试无效不画假按钮）；TemporarilyFailed→AuthorizationExpired 跳转合法化（重试可揭示凭证问题）；审计带 auth_rejected 标记；设置页异常自动展开+总览编辑入口；i18n 新键×7。cargo 261/261、Node 31 文件全绿。
 - 断开范围声明（2026-12-18 新增，Today 范式断开确认落地，见第九章）：通道断开确认框改为三段式如实声明——只删什么（cmd_get_channel_disconnect_scope 返回真实数量：该通道索引条目 COUNT、同步进度 COUNT、凭证存在性）/保留什么（已导入「我的资料」的本体对象与证据、任务、聊天记录、审计日志）/第三方口径（断开只影响本机）；范围查询与删除同源可核对（channel_disconnect_scope 纯函数），channel_revoked 审计带 scope_source_items/scope_sync_state/scope_credential 明细；断开失败如实 toast 不吞错；i18n 新键×7（8 语言列齐全）。cargo 262/262（断开范围声明单测：空库如实为 0/真实计数/不存在通道如实报错/删除规模与声明一致/审计明细）、Node 31 文件全绿。
 - 更新放量策略（2026-12-18 新增，Paseo ④ 范式提前落地，原挂账 0.7，见第九章 Paseo ④）：新文件 update_rollout.rs——latest.json 顶层可选 `rollout_percent`（0–100 整数，非整数/负数/越界视为未声明不猜）→ 稳定桶位 = 安装 ID 的 FNV-1a 64 位哈希 mod 100（安装 ID = app_data_dir/install_id 首次生成 32 位十六进制持久化，跨重启跨版本恒定；格式校验防垃圾内容，垃圾触发重新生成）→ 桶位 < 放量比例才主动提供更新；未轮到的机器 cmd_check_update 如实返回 rollout_deferred 态（available=false 但不落入「已是最新」，前端独立展示「已发布、分批放量中（本机桶位 x/100、放量 y%）、尚未轮到本机」），写审计 update_rollout_deferred（L0，只记桶位与比例）；口径：fail-open（未声明/非法/清单不可达一律放行，与门控一致，不因网络抖动让用户错过更新）；放量只影响「是否主动提供」，cmd_install_update 不做放量拦截（门控修复路径不受放量影响）；上调比例先期用户始终包含（桶 0–9 ⊂ 桶 0–49）。cmd_check_update/cmd_install_update 复用既有注册，无新命令。cargo 274/274（放量纯函数 12 项：FNV-1a 标准向量/桶位恒定与分布/判定边界/字段提取非法值 fail-open/安装 ID 真实文件系统创建-稳定-垃圾重生-既有不覆盖/端到端自洽），test-updater 50 项（⑧ 节放量防回潮：分桶纯函数/0–100 限定/语义 bucket<percent/不冒充已最新/install 路径不拦截/fail-open 注明/前端放量分支/语言键×7）、Node 31 文件全绿。
+- 通道真实数据同步第一段（2026-12-18 新增，Slack 已接线）：cmd_sync_channel_data——conversations.list 全量分页（上限 20 频道）+ 每频道最近 50 条 conversations.history 入 source_items（官方归档 permalink + ts 游标）；feishu/wecom 无同步路径如实拒绝；channel_synced 审计过脱敏（详见 §三）。
+- 国产生态预设目录扩展（2026-12-18 新增，Today CN 实机截图实证清单落地，见第九章对哥白尼映射段）：connector-presets.js 补齐钉钉、腾讯文档、金山文档（WPS）、腾讯会议、滴答清单、网易邮箱、QQ邮箱 七个国产生态预设（14→21 个），预设名与一句话价值文案八语言齐全；本版均无执行路径，统一 planned「正在接入」不冒充可接（哲学⑪），planned 卡不渲染配置按钮、说明卡对未登记凭证路径的预设隐藏步骤区；网易/QQ 邮箱按真实 IMAP 授权码路径标 app_credentials。无 Rust 改动（cargo 274/274 复核），test-connector-presets 防回潮升级（国产七预设保持 planned + 前端配置按钮仅对 available/authentication_ready 渲染守卫），Node 31 文件全绿。
 
 ## 九、连接与本地授权范式库（2026-12-18，解包实证）
 
@@ -161,7 +164,7 @@
 - 授权同意卡：connectors.authorization.consentBody「授权过程中可能使用你已验证的手机号码完成账号关联」——国内手机号实名体系下的账号关联口径。
 - WPS/腾讯文档/ima 在本机该版本 bundle 中无痕（wps:0、腾讯文档:0）——**但用户实机截图证实线上目录已有**：办公协作分类下有金山文档|WPS文档、腾讯会议、企业微信、飞书、钉钉、腾讯文档、滴答清单、网易邮箱、QQ邮箱，加上全球的 Slack、Figma、Notion、Microsoft 365、Todoist、Linear、Dropbox（连接态卡片：图标+名称+一句话价值+右侧 ✓已连接/+可连接）。客户端 bundle 枚举只圈「客户端要参与」的连接对象（任务推荐等），纯服务端连接器不进客户端枚举——目录全靠服务端下发，新增零客户端改动。目录顶部分类：精选/办公协作/金融理财/学习资讯/生活出行/健康运动/智能硬件，「系统能力」独立分区。
 
-**对哥白尼的映射**：一段码通道≈账号型（凭证一次粘贴，能力后续展开）；本机文件夹/日历文件≈设备型（local_folder 已有）；「已连接但第三方账号缺权限」独立态≈ reauthorization_required（数据同步开通时启用）；钉钉组织审批流≈ 企微通道将来遇到「管理员未授权」时的可借鉴交互；卡片一句话价值文案（"查找文档，整理和更新内容"式）与 ✓/+ 状态徽标已对齐（preset-badge）；连接目录由服务端发布 + 客户端白名单校验的形态值得 0.7 云端预设目录沿用。国产预设扩展候选（按截图实证）：腾讯文档、金山文档 WPS、腾讯会议、滴答清单、网易邮箱、QQ邮箱。
+**对哥白尼的映射**：一段码通道≈账号型（凭证一次粘贴，能力后续展开）；本机文件夹/日历文件≈设备型（local_folder 已有）；「已连接但第三方账号缺权限」独立态≈ reauthorization_required（数据同步开通时启用）；钉钉组织审批流≈ 企微通道将来遇到「管理员未授权」时的可借鉴交互；卡片一句话价值文案（"查找文档，整理和更新内容"式）与 ✓/+ 状态徽标已对齐（preset-badge）；连接目录由服务端发布 + 客户端白名单校验的形态值得 0.7 云端预设目录沿用。~~国产预设扩展候选（按截图实证）~~ ✅ 已落地（2026-12-18）：腾讯文档、金山文档 WPS、腾讯会议、滴答清单、网易邮箱、QQ邮箱、钉钉 七个预设已入目录（全 planned 如实「正在接入」，详见 §三 与 §八）。
 
 ### 三应用范式速查
 
