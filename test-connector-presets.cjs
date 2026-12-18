@@ -7,6 +7,7 @@ const expectedIds = [
   'local_ics', 'local_eml', 'feishu', 'wecom', 'personal_wechat',
   'google_workspace', 'gmail', 'google_calendar', 'slack', 'microsoft_365',
   'outlook', 'microsoft_teams', 'notion', 'zoom',
+  'figma', 'todoist', 'linear', 'dropbox',
   'dingtalk', 'tencent_docs', 'wps_docs', 'tencent_meeting',
   'ticktick', 'netease_mail', 'qq_mail'
 ];
@@ -47,6 +48,27 @@ for (const id of chinaIds) {
   const preset = catalog.presets.find(item => item.id === id);
   assert.ok(preset, `国产预设 ${id} 必须在目录中`);
   assert.equal(preset.category, 'china_collaboration', `${id} category`);
+  assert.equal(preset.status, 'planned', `${id} 本版无执行路径，必须保持 planned`);
+  for (const locale of expectedLocales) {
+    assert.ok(preset.name[locale] && preset.name[locale].trim(), `${id} name ${locale} 非空`);
+    assert.ok(preset.description[locale] && preset.description[locale].trim(), `${id} description ${locale} 非空`);
+  }
+}
+
+// 全球生态扩展第二批防回潮（2026-12-18，Today 实机截图实证的全球目录清单）：
+// ① 四个全球预设（Figma/Todoist/Linear/Dropbox）全部在目录中，分类归属正确；
+// ② 本版无执行路径，全部 planned（如实「正在接入」，不冒充可接——哲学⑪）；
+// ③ 八语言文案齐全（通用 for 循环已覆盖，此处再断言分类归属防漂移）。
+const globalBatch2 = [
+  ['figma', 'global_collaboration'],
+  ['todoist', 'global_productivity'],
+  ['linear', 'global_collaboration'],
+  ['dropbox', 'global_documents']
+];
+for (const [id, category] of globalBatch2) {
+  const preset = catalog.presets.find(item => item.id === id);
+  assert.ok(preset, `全球预设 ${id} 必须在目录中`);
+  assert.equal(preset.category, category, `${id} category`);
   assert.equal(preset.status, 'planned', `${id} 本版无执行路径，必须保持 planned`);
   for (const locale of expectedLocales) {
     assert.ok(preset.name[locale] && preset.name[locale].trim(), `${id} name ${locale} 非空`);

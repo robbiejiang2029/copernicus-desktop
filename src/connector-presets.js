@@ -83,6 +83,29 @@
       name: text('Zoom', 'Zoom', 'Zoom', 'Zoom', 'Zoom', 'Zoom', 'Zoom', 'Zoom'),
       description: text('读取会议安排、参会信息和可用回执，形成准备清单与会后待办。', '讀取會議安排、參會資訊和可用回執，形成準備清單與會後待辦。', 'Read meeting schedules, participation data, and receipts to prepare briefs and follow-up actions.', '会議予定、参加情報、結果を読み、準備事項とフォローアップを作成します。', '회의 일정, 참석 정보, 결과를 읽어 준비 목록과 후속 할 일을 만듭니다.', 'Besprechungspläne, Teilnahmedaten und Belege lesen, um Vorbereitung und Nachbereitung zu erstellen.', 'Lisez calendriers, participation et reçus pour préparer les réunions et les suivis.', 'Lee horarios, participación y comprobantes para preparar reuniones y seguimientos.')
     },
+    // 全球生态扩展第二批（2026-12-18，依据 Today 实机截图实证的全球目录清单）。
+    // 与国产生态扩展同口径：本版均无执行路径，统一 planned 如实标注「正在接入」；
+    // 说明卡不画假步骤（哲学⑪）。
+    {
+      id: 'figma', category: 'global_collaboration', status: 'planned', configMode: 'oauth',
+      name: text('Figma', 'Figma', 'Figma', 'Figma', 'Figma', 'Figma', 'Figma', 'Figma'),
+      description: text('只读同步设计稿与评论，把设计决定和后续待办整理成资料。', '唯讀同步設計稿與評論，把設計決定和後續待辦整理成資料。', 'Read design files and comments to organize design decisions and follow-up actions.', 'デザインファイルとコメントを読み取り、決定事項とタスクを整理します。', '디자인 파일과 댓글을 읽어 결정 사항과 후속 할 일을 정리합니다.', 'Designdateien und Kommentare lesen, um Designentscheidungen und Aufgaben zu ordnen.', 'Lisez fichiers de design et commentaires pour organiser décisions et actions à suivre.', 'Lee archivos de diseño y comentarios para organizar decisiones y tareas de seguimiento.')
+    },
+    {
+      id: 'todoist', category: 'global_productivity', status: 'planned', configMode: 'oauth',
+      name: text('Todoist', 'Todoist', 'Todoist', 'Todoist', 'Todoist', 'Todoist', 'Todoist', 'Todoist'),
+      description: text('同步任务与截止日期（先只读），把收到的承诺落到可核对的待办。', '同步任務與截止日期（先唯讀），把收到的承諾落到可核對的待辦。', 'Sync tasks and due dates (read-only first) to turn received commitments into trackable actions.', 'タスクと期限を同期し（最初は読み取り専用）、受けた約束を追跡可能なタスクにします。', '작업과 마감일을 동기화하고(우선 읽기 전용) 받은 약속을 확인 가능한 할 일로 만듭니다.', 'Aufgaben und Fristen synchronisieren (zunächst nur lesend) und Zusagen in überprüfbare Aufgaben überführen.', 'Synchronisez tâches et échéances (lecture seule d’abord) pour rendre les engagements traçables.', 'Sincroniza tareas y plazos (solo lectura primero) para hacer seguibles los compromisos recibidos.')
+    },
+    {
+      id: 'linear', category: 'global_collaboration', status: 'planned', configMode: 'oauth',
+      name: text('Linear', 'Linear', 'Linear', 'Linear', 'Linear', 'Linear', 'Linear', 'Linear'),
+      description: text('只读同步事项与项目进展，把团队承诺整理成可追踪的事项。', '唯讀同步事項與專案進展，把團隊承諾整理成可追蹤的事項。', 'Read issues and project progress to turn team commitments into trackable items.', '課題とプロジェクトの進捗を読み取り、チームの約束を追跡可能な項目にします。', '이슈와 프로젝트 진행 상황을 읽어 팀의 약속을 추적 가능한 항목으로 정리합니다.', 'Issues und Projektfortschritt lesen, um Team-Zusagen in nachverfolgbare Punkte zu ordnen.', 'Lisez tickets et avancement des projets pour suivre les engagements de l’équipe.', 'Lee incidencias y avances de proyectos para convertir compromisos del equipo en elementos rastreables.')
+    },
+    {
+      id: 'dropbox', category: 'global_documents', status: 'planned', configMode: 'oauth',
+      name: text('Dropbox', 'Dropbox', 'Dropbox', 'Dropbox', 'Dropbox', 'Dropbox', 'Dropbox', 'Dropbox'),
+      description: text('只读同步你明确授权的文件，保留来源链接，整理成资料与证据。', '唯讀同步你明確授權的檔案，保留來源連結，整理成資料與證據。', 'Read files you explicitly authorize, keep source links, and organize them into notes and evidence.', '明示的に承認したファイルのみを読み、リンクを保持して資料と証拠に整理します。', '명시적으로 승인한 파일만 읽고 원본 링크를 보존해 자료와 증거로 정리합니다.', 'Nur ausdrücklich freigegebene Dateien lesen, Quelllinks behalten und in Notizen und Nachweise ordnen.', 'Lisez les fichiers explicitement autorisés, conservez les liens source et organisez-les en notes et preuves.', 'Lee archivos autorizados explícitamente, conserva enlaces de origen y los organiza en notas y evidencias.')
+    },
     // 国产生态扩展（2026-12-18，依据 Today CN 实机截图实证的办公协作目录清单）。
     // 本版均无执行路径，统一 planned 如实标注「正在接入」；说明卡不画假步骤（哲学⑪）。
     {
