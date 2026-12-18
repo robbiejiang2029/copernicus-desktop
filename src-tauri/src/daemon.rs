@@ -1481,8 +1481,8 @@ async fn sync_slack_messages(
 }
 
 /// 把拉取结果落库（在锁内执行，无 await）：upsert 条目 + 最终游标一次写入
-/// （upsert_source_items 每批覆盖 cursor，这里再落最终值）。
-fn persist_slack_messages(
+/// （upsert_source_items 每批覆盖 cursor，这里再落最终值）。Slack/飞书共用。
+fn persist_channel_source_items(
     db: &Connection,
     channel_id: &str,
     items: &[SourceItemInput],
@@ -1501,21 +1501,178 @@ fn persist_slack_messages(
     Ok(total)
 }
 
-/// 通道真实数据同步入口。Slack 已接线；feishu/wecom 本版无同步路径，如实拒绝
+/// 飞书真实数据同步（第二段）：tenant_access_token → im/v1/chats 分页（上限
+/// 20 群）+ 每群最近 50 条 im/v1/messages 入 source_items；游标记录最新消息
+/// create_time。哲学⑪：im:message scope 未开通时如实报错不编数据。
+const FEISHU_SYNC_CHANNEL_LIMIT: usize = 20;
+const FEISHU_SYNC_MESSAGE_LIMIT: u32 = 50;
+
+async fn sync_feishu_messages(
+    client: &reqwest::Client,
+    app_id: &str,
+    app_secret: &str,
+) -> Result<(Vec<SourceItemInput>, Option<String>), String> {
+    let token: String = client
+        .post("https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal")
+        .json(&serde_json::json!({"app_id": app_id, "app_secret": app_secret}))
+        .send()
+        .await
+        .map_err(|error| format!("无法连接飞书：{error}"))?
+        .json::<serde_json::Value>()
+        .await
+        .map_err(|error| format!("飞书返回无法解析：{error}"))?
+        .get("tenant_access_token")
+        .and_then(|value| value.as_str())
+        .map(str::to_string)
+        .ok_or_else(|| "飞书未返回租户凭证，请核对应用标识与密钥".to_string())?;
+    let mut page_token: Option<String> = None;
+    let mut chats: Vec<(String, String)> = Vec::new();
+    loop {
+        let mut request = client
+            .get("https://open.feishu.cn/open-apis/im/v1/chats")
+            .query(&[("page_size", "100")])
+            .bearer_auth(&token);
+        if let Some(token_value) = &page_token {
+            request = request.query(&[("page_token", token_value)]);
+        }
+        let body: serde_json::Value = request
+            .send()
+            .await
+            .map_err(|error| format!("无法连接飞书：{error}"))?
+            .json()
+            .await
+            .map_err(|error| format!("飞书返回无法解析：{error}"))?;
+        if body.get("code").and_then(|value| value.as_i64()) != Some(0) {
+            return Err(format!(
+                "群列表拉取失败：{}",
+                body.get("msg")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("未知错误")
+            ));
+        }
+        if let Some(items) = body["data"]["items"].as_array() {
+            for chat in items {
+                let id = chat.get("chat_id").and_then(|value| value.as_str()).unwrap_or("");
+                let name = chat.get("name").and_then(|value| value.as_str()).unwrap_or("");
+                if !id.is_empty() {
+                    chats.push((id.to_string(), name.to_string()));
+                }
+            }
+        }
+        page_token = if body["data"]["has_more"].as_bool() == Some(true) {
+            body["data"]["page_token"]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        } else {
+            None
+        };
+        if page_token.is_none() || chats.len() >= FEISHU_SYNC_CHANNEL_LIMIT {
+            break;
+        }
+    }
+    chats.truncate(FEISHU_SYNC_CHANNEL_LIMIT);
+    let mut all_items: Vec<SourceItemInput> = Vec::new();
+    let mut newest_time: Option<String> = None;
+    for (chat_id, chat_name) in &chats {
+        let body: serde_json::Value = client
+            .get("https://open.feishu.cn/open-apis/im/v1/messages")
+            .query(&[
+                ("container_id_type", "chat"),
+                ("container_id", chat_id.as_str()),
+                ("page_size", FEISHU_SYNC_MESSAGE_LIMIT.to_string().as_str()),
+                ("sort_type", "ByCreateTimeDesc"),
+            ])
+            .bearer_auth(&token)
+            .send()
+            .await
+            .map_err(|error| format!("无法连接飞书：{error}"))?
+            .json()
+            .await
+            .map_err(|error| format!("飞书返回无法解析：{error}"))?;
+        if body.get("code").and_then(|value| value.as_i64()) != Some(0) {
+            return Err(format!(
+                "群「{chat_name}」消息拉取失败：{}",
+                body.get("msg")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("未知错误")
+            ));
+        }
+        let mut items: Vec<SourceItemInput> = Vec::new();
+        if let Some(messages) = body["data"]["items"].as_array() {
+            for message in messages {
+                let Some(message_id) = message.get("message_id").and_then(|value| value.as_str())
+                else {
+                    continue;
+                };
+                let msg_type = message
+                    .get("msg_type")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("unknown");
+                let create_time = message
+                    .get("create_time")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("0");
+                let content = message
+                    .get("body")
+                    .and_then(|body| body.get("content"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let updated_at = chrono::DateTime::from_timestamp_millis(
+                    create_time.parse::<i64>().unwrap_or(0),
+                )
+                .map(|time| time.to_rfc3339())
+                .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+                items.push(SourceItemInput {
+                    remote_id: format!("{chat_id}:{message_id}"),
+                    item_type: format!("feishu_{msg_type}"),
+                    title: chat_name.clone(),
+                    content: content.to_string(),
+                    // 飞书消息无稳定公开永久链接，如实留空不编造（哲学⑪）。
+                    source_uri: String::new(),
+                    version: create_time.to_string(),
+                    updated_at,
+                    deleted: false,
+                    metadata: serde_json::json!({
+                        "chat_id": chat_id,
+                        "chat_name": chat_name,
+                        "msg_type": msg_type,
+                    }),
+                });
+                if newest_time.as_deref().map_or(true, |best| create_time > best) {
+                    newest_time = Some(create_time.to_string());
+                }
+            }
+        }
+        if !items.is_empty() {
+            all_items.extend(items);
+        }
+    }
+    Ok((all_items, newest_time))
+}
+
+/// 通道真实数据同步入口。Slack/飞书已接线；wecom 本版无同步路径，如实拒绝
 /// 不冒充（哲学⑪）。动作写审计 channel_synced（错误文本过脱敏）。
 #[tauri::command]
 pub async fn cmd_sync_channel_data(app: AppHandle, id: String) -> Result<u32, String> {
-    let (provider, credential_ref, enabled) = {
+    let (provider, account_id, credential_ref, enabled) = {
         let daemon = app.state::<Daemon>();
         let db = daemon.db.lock().unwrap();
         db.query_row(
-            "SELECT provider,credential_ref,enabled FROM channel_configs WHERE id=?1",
+            "SELECT provider,account_id,credential_ref,enabled FROM channel_configs WHERE id=?1",
             [&id],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)? != 0)),
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)? != 0,
+                ))
+            },
         )
         .map_err(|_| "通道不存在".to_string())?
     };
-    if provider != "slack" {
+    if provider != "slack" && provider != "feishu" {
         return Err("此通道本版未开放数据同步路径；认证与权限检测仍有效".into());
     }
     if !enabled {
@@ -1540,11 +1697,15 @@ pub async fn cmd_sync_channel_data(app: AppHandle, id: String) -> Result<u32, St
     }
     let daemon = app.state::<Daemon>();
     // 先拉取（锁外，无 await 持锁）再落库（锁内）。
-    let fetched = sync_slack_messages(&client, &secret).await;
+    let fetched = match provider.as_str() {
+        "slack" => sync_slack_messages(&client, &secret).await,
+        "feishu" => sync_feishu_messages(&client, &account_id, &secret).await,
+        _ => unreachable!("入口已过滤 provider"),
+    };
     let outcome = match fetched {
         Ok((items, newest_ts)) => {
             let db = daemon.db.lock().unwrap();
-            persist_slack_messages(&db, &id, &items, newest_ts.as_deref()).map(|total| total)
+            persist_channel_source_items(&db, &id, &items, newest_ts.as_deref())
         }
         Err(error) => Err(error),
     };
@@ -1556,7 +1717,7 @@ pub async fn cmd_sync_channel_data(app: AppHandle, id: String) -> Result<u32, St
             Ok(count) => {
                 db.execute(
                     "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'channel_synced',?2,'L1',?3)",
-                    rusqlite::params![Uuid::new_v4().to_string(), format!("id={id}; provider=slack; items={count}"), now],
+                    rusqlite::params![Uuid::new_v4().to_string(), format!("id={id}; provider={provider}; items={count}"), now],
                 ).map_err(|error| error.to_string())?;
             }
             Err(error) => {
@@ -1567,7 +1728,7 @@ pub async fn cmd_sync_channel_data(app: AppHandle, id: String) -> Result<u32, St
                 ).map_err(|update_error| update_error.to_string())?;
                 db.execute(
                     "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'channel_synced',?2,'L1',?3)",
-                    rusqlite::params![Uuid::new_v4().to_string(), format!("id={id}; provider=slack; ok=false; error={redacted}"), now],
+                    rusqlite::params![Uuid::new_v4().to_string(), format!("id={id}; provider={provider}; ok=false; error={redacted}"), now],
                 ).map_err(|error| error.to_string())?;
             }
         }

@@ -83,12 +83,19 @@ for (const key of ['"已连接，但第三方账号缺权限"', '"已连接但�
 
 console.log('Permission-limited state: probe + three-state persistence + i18n');
 
-// ⑪ 通道真实数据同步（2026-12-18）：Slack 第一段真实拉取入 source_items
+// ⑪ 通道真实数据同步（2026-12-18）：Slack 第一段 + 飞书第二段真实拉取入 source_items
 assert.match(backend, /async fn sync_slack_messages/);
-assert.match(backend, /fn persist_slack_messages/);
+assert.match(backend, /async fn sync_feishu_messages/);
+assert.match(backend, /fn persist_channel_source_items/); // Slack/飞书共用落库
 assert.match(backend, /conversations\.history/);
 assert.match(backend, /SLACK_SYNC_CHANNEL_LIMIT/);
-assert.match(backend, /此通道本版未开放数据同步路径/); // feishu/wecom 如实拒绝，不冒充
+assert.match(backend, /FEISHU_SYNC_CHANNEL_LIMIT/);
+assert.match(backend, /im\/v1\/messages/);
+assert.match(backend, /tenant_access_token/);
+// wecom 本版无同步路径仍如实拒绝；feishu 已接线
+assert.match(backend, /此通道本版未开放数据同步路径/);
+assert.match(backend, /channel_configs WHERE id=\?1/, '同步入口查询通道');
+assert.match(backend, /provider != "slack" && provider != "feishu"/);
 assert.match(backend, /'channel_synced'/);
 assert.match(commands, /daemon::cmd_sync_channel_data/);
 assert.match(html, /cmd_sync_channel_data/);

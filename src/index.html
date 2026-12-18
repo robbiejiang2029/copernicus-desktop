@@ -1999,8 +1999,8 @@ async function loadChannelConfigs() {
         const button=(label,action)=>{const el=document.createElement('button');el.className='btn';el.textContent=label;el.onclick=action;actions.append(el);};
         button(uiText('编辑'),()=>editChannelConfig(config));
         button(uiText('测试认证'),async()=>{try{const report=await invoke('cmd_test_channel_config',{id:config.id});showChannelTestResult(report, config.name);}catch(error){showToast(String(error));}await loadChannelConfigs();});
-        // 真实能力才进界面（哲学⑪）：Slack 已接线真实同步；其他通道不显示按钮，不画假入口。
-        if (config.provider === 'slack') {
+        // 真实能力才进界面（哲学⑪）：Slack/飞书已接线真实同步；其他通道不显示按钮，不画假入口。
+        if (config.provider === 'slack' || config.provider === 'feishu') {
           button(uiText('同步消息'),async()=>{
             try{
               const count=await invoke('cmd_sync_channel_data',{id:config.id});
