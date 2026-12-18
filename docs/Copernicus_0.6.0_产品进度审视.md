@@ -1,6 +1,6 @@
 # Copernicus 0.6.0 产品进度审视（按设计哲学逐条对照）
 
-日期：2026-12-17 首版 · **2026-12-18 07:43 随批刷新（本文件此后随功能批次同步更新，不再滞留过时差距）** · 分支：`fix/issue-2-mac-usability`（PR #3 待审） · 基线：Rust 262/262 · Node 31 文件全绿
+日期：2026-12-17 首版 · **2026-12-18 08:48 随批刷新（本文件此后随功能批次同步更新，不再滞留过时差距）** · 分支：`fix/issue-2-mac-usability`（PR #3 待审） · 基线：Rust 274/274 · Node 31 文件全绿
 
 准绳：0.6.0 产品定义、AI_Shell_6.3 设计哲学（13 条）、桌面助手产品定义 V3.0。
 本审视只记录已核实的现状与差距；模拟数据不得冒充已交付（哲学⑪）。
@@ -111,6 +111,7 @@
 - 最小版本门控（2026-12-18 新增，Pachat ② 范式提前落地，见第九章 Pachat ②）：version_gate.rs + cmd_get_version_gate，latest.json 可选 min_client_version，低于即前端钉住强制更新层；不可判定 fail-open 放行如实落标签。
 - 通道凭证拒绝独立态（2026-12-18 新增，Today 范式 reauthorization_required 落地，见第九章 Today 已落地）：channel_failure_kind 分类纯函数——token 端点是纯凭证校验，限流/系统繁忙白名单（飞书 99991400、企微 -1/45009、Slack ratelimited）之外的一律判凭证被拒；四态落库 auth_failed/error/permission_limited/ready；auth_failed 映射统一态 AuthorizationExpired（恢复动作=重新填写凭证，保存后自动重测清态，重试无效不画假按钮）；TemporarilyFailed→AuthorizationExpired 跳转合法化（重试可揭示凭证问题）；审计带 auth_rejected 标记；设置页异常自动展开+总览编辑入口；i18n 新键×7。cargo 261/261、Node 31 文件全绿。
 - 断开范围声明（2026-12-18 新增，Today 范式断开确认落地，见第九章）：通道断开确认框改为三段式如实声明——只删什么（cmd_get_channel_disconnect_scope 返回真实数量：该通道索引条目 COUNT、同步进度 COUNT、凭证存在性）/保留什么（已导入「我的资料」的本体对象与证据、任务、聊天记录、审计日志）/第三方口径（断开只影响本机）；范围查询与删除同源可核对（channel_disconnect_scope 纯函数），channel_revoked 审计带 scope_source_items/scope_sync_state/scope_credential 明细；断开失败如实 toast 不吞错；i18n 新键×7（8 语言列齐全）。cargo 262/262（断开范围声明单测：空库如实为 0/真实计数/不存在通道如实报错/删除规模与声明一致/审计明细）、Node 31 文件全绿。
+- 更新放量策略（2026-12-18 新增，Paseo ④ 范式提前落地，原挂账 0.7，见第九章 Paseo ④）：新文件 update_rollout.rs——latest.json 顶层可选 `rollout_percent`（0–100 整数，非整数/负数/越界视为未声明不猜）→ 稳定桶位 = 安装 ID 的 FNV-1a 64 位哈希 mod 100（安装 ID = app_data_dir/install_id 首次生成 32 位十六进制持久化，跨重启跨版本恒定；格式校验防垃圾内容，垃圾触发重新生成）→ 桶位 < 放量比例才主动提供更新；未轮到的机器 cmd_check_update 如实返回 rollout_deferred 态（available=false 但不落入「已是最新」，前端独立展示「已发布、分批放量中（本机桶位 x/100、放量 y%）、尚未轮到本机」），写审计 update_rollout_deferred（L0，只记桶位与比例）；口径：fail-open（未声明/非法/清单不可达一律放行，与门控一致，不因网络抖动让用户错过更新）；放量只影响「是否主动提供」，cmd_install_update 不做放量拦截（门控修复路径不受放量影响）；上调比例先期用户始终包含（桶 0–9 ⊂ 桶 0–49）。cmd_check_update/cmd_install_update 复用既有注册，无新命令。cargo 274/274（放量纯函数 12 项：FNV-1a 标准向量/桶位恒定与分布/判定边界/字段提取非法值 fail-open/安装 ID 真实文件系统创建-稳定-垃圾重生-既有不覆盖/端到端自洽），test-updater 50 项（⑧ 节放量防回潮：分桶纯函数/0–100 限定/语义 bucket<percent/不冒充已最新/install 路径不拦截/fail-open 注明/前端放量分支/语言键×7）、Node 31 文件全绿。
 
 ## 九、连接与本地授权范式库（2026-12-18，解包实证）
 
@@ -121,7 +122,7 @@
 1. **会话权限 deny-by-default + 受信 origin fail-closed**（features/session-permissions.js）：设备权限（USB/蓝牙/摄像头等）默认全拒；按 session 类型分允许清单（浏览器 webview 仅 fullscreen+剪贴板写，主应用另有通知/剪贴板读/纯音频）；只有受信主框架能获得权限，webview 子框架一律拒绝；origin 解析失败即拒绝（fail-closed）。→ 映射：Tauri capabilities 体系已等价覆盖当前形态；将来若嵌入浏览器视图（如打开网页预览），按此模式实现。
 2. **外链授权四段式**（protocol/external-protocol-policy.js）：先分类（web 链接自动放行、内部 paseo: 协议应用内路由、仅 OS 外部协议需授权）→ 协议级持久化允许清单 + "Always allow X links" 复选框（默认 Cancel）→ 提示排队 + 同 URL 去重防风暴 → **generation guard**：重置清单时递增世代号，过期写入被丢弃；设置可查看/重置已允许协议。→ ~~挂账~~ ✅ 已落地（2026-12-18）：聊天消息渲染受控外链（http/https 点开直进系统浏览器；其他协议先授权，可"始终允许该协议"默认不勾选记住）；javascript/data/vbscript/file/blob/about 一律拒绝，http(s) 内嵌凭证一律拒绝；全应用只有 `cmd_open_external_link` 一条打开路径，不直接 shell open；确认框同 URL 去重；设置 › 资料与隐私 › 外链授权 可查看/逐项撤回/重置（重置世代号 +1，过期写入丢弃）；全部动作写审计，URL 过敏感键值脱敏。cargo 218/218（external_links 11 项单测）、test-external-links 54 项。
 3. **CLI 安装纪律**（integrations/cli-install）：安装前状态查询（getCliInstallStatus）——已有可用 CLI 就不重复装；**绝不覆盖用户自装**（"Left a paseo CLI this app did not install"）；多 shell rc 分别处理（bash/zsh/fish）。→ 已核对：哥白尼 Ollama 安装走独立托管目录+候选优先级，安装入口仅在 wake=not_installed 时展示，等价满足；用户自装的 Ollama 永不被触碰。
-4. **更新节奏**（features/app-update-pacing/rollout）：分批放量与节奏控制。→ 挂账：哥白尼 updater 已有双源+签名，放量策略待 0.7 考虑。
+4. **更新节奏**（features/app-update-pacing/rollout）：分批放量与节奏控制。→ ~~挂账~~ ✅ 已提前落地（2026-12-18，见下方第四批）：update_rollout.rs 稳定桶位分批放量，latest.json 可选 `rollout_percent`，未轮到如实展示放量态并写审计，fail-open 口径与门控一致，安装修复路径不被放量拦截。
 
 ### Today 已落地（f6886da + 7fa76aa）
 
@@ -173,5 +174,6 @@
 | 外链授权 | — | 四段式+generation guard | — |
 | 深链/OAuth 校验 | — | — | token 白名单+结构严格+静默忽略 |
 | 版本门控 | — | — | min version 强制更新页 ✅（2026-12-18 落地） |
+| 更新节奏 | — | 分批放量 rollout ✅（2026-12-18 落地：稳定桶位+如实放量态+fail-open） | — |
 | 敏感信息 | — | — | 重定向剥敏感头+字段脱敏 |
 | CLI 安装 | — | 状态查询先行+不覆盖自装 | — |
