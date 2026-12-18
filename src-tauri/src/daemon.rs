@@ -1829,7 +1829,155 @@ async fn sync_wecom_contacts(
     Ok((all_items, newest_dept_id))
 }
 
-/// 通道真实数据同步入口。Slack/飞书/企微通讯录已接线；企微群消息会话存档是
+/// Notion 真实数据同步（第四段）：官方 Search API 只读拉取用户明确共享给该
+/// 集成的页面与数据库入 source_items（remote_id=notion_{type}:{id}，
+/// source_uri=官方 url，游标=最新 last_edited_time）。哲学⑪：集成未共享任何
+/// 页面时如实返回空集（Notion 对无权限返回空结果不报错，不冒充同步了数据）；
+/// 已归档/回收站条目如实跳过；凭证无效时官方 401 如实报错。
+const NOTION_SYNC_ITEM_LIMIT: usize = 100;
+const NOTION_API_VERSION: &str = "2022-06-11";
+
+/// 把 Notion Search 返回的单个 result（page 或 database）转成来源项；
+/// 无法提取标题、已归档/回收站的条目返回 None（调用方跳过）。纯函数可测。
+fn notion_result_to_item(result: &serde_json::Value) -> Option<SourceItemInput> {
+    // 回收站或已归档：真实状态如实跳过，不冒充仍在使用。
+    if result.get("archived").and_then(|value| value.as_bool()) == Some(true)
+        || result.get("in_trash").and_then(|value| value.as_bool()) == Some(true)
+    {
+        return None;
+    }
+    let object_type = result.get("object").and_then(|value| value.as_str())?;
+    // 数据库：顶层 title 数组；页面：properties 中 type=="title" 的属性。
+    let title = if object_type == "database" {
+        result["title"]
+            .as_array()
+            .map(|parts| {
+                parts
+                    .iter()
+                    .filter_map(|part| part.get("plain_text").and_then(|value| value.as_str()))
+                    .collect::<Vec<_>>()
+                    .join("")
+            })
+            .unwrap_or_default()
+    } else if object_type == "page" {
+        result["properties"]
+            .as_object()
+            .map(|properties| {
+                properties
+                    .values()
+                    .find(|property| {
+                        property.get("type").and_then(|value| value.as_str()) == Some("title")
+                    })
+                    .and_then(|property| property["title"].as_array())
+                    .map(|parts| {
+                        parts
+                            .iter()
+                            .filter_map(|part| {
+                                part.get("plain_text").and_then(|value| value.as_str())
+                            })
+                            .collect::<Vec<_>>()
+                            .join("")
+                    })
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default()
+    } else {
+        return None;
+    };
+    let title = title.trim().to_string();
+    if title.is_empty() {
+        return None;
+    }
+    let id = result.get("id").and_then(|value| value.as_str())?;
+    if id.is_empty() {
+        return None;
+    }
+    let updated_at = result
+        .get("last_edited_time")
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .to_string();
+    Some(SourceItemInput {
+        remote_id: format!("notion_{object_type}:{id}"),
+        item_type: object_type.to_string(),
+        title,
+        content: String::new(),
+        // Notion 官方返回 url 字段（https://www.notion.so/...），稳定可回跳。
+        source_uri: result
+            .get("url")
+            .and_then(|value| value.as_str())
+            .unwrap_or("")
+            .to_string(),
+        version: updated_at.clone(),
+        updated_at,
+        deleted: false,
+        metadata: serde_json::json!({"object": object_type, "id": id}),
+    })
+}
+
+async fn sync_notion_pages(
+    client: &reqwest::Client,
+    token: &str,
+) -> Result<(Vec<SourceItemInput>, Option<String>), String> {
+    let mut cursor: Option<String> = None;
+    let mut items: Vec<SourceItemInput> = Vec::new();
+    let mut newest_edit: Option<String> = None;
+    loop {
+        let mut request = client
+            .post("https://api.notion.com/v1/search")
+            .header("Notion-Version", NOTION_API_VERSION)
+            .bearer_auth(token)
+            .json(&serde_json::json!({"page_size": 100}));
+        if let Some(start_cursor) = &cursor {
+            request =
+                request.json(&serde_json::json!({"page_size": 100, "start_cursor": start_cursor}));
+        }
+        let body: serde_json::Value = request
+            .send()
+            .await
+            .map_err(|error| format!("无法连接 Notion：{error}"))?
+            .json()
+            .await
+            .map_err(|error| format!("Notion 返回无法解析：{error}"))?;
+        if body.get("object").and_then(|value| value.as_str()) == Some("error") {
+            return Err(format!(
+                "Notion 页面搜索失败：{}",
+                body.get("message")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("请核对集成密钥与页面共享设置")
+            ));
+        }
+        if let Some(results) = body["results"].as_array() {
+            for result in results {
+                if items.len() >= NOTION_SYNC_ITEM_LIMIT {
+                    break;
+                }
+                if let Some(item) = notion_result_to_item(result) {
+                    let edit = item.updated_at.clone();
+                    if !edit.is_empty()
+                        && newest_edit
+                            .as_deref()
+                            .map_or(true, |best| edit.as_str() > best)
+                    {
+                        newest_edit = Some(edit);
+                    }
+                    items.push(item);
+                }
+            }
+        }
+        let has_more = body.get("has_more").and_then(|value| value.as_bool()) == Some(true);
+        cursor = body["next_cursor"]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .map(|value| value.to_string());
+        if !has_more || cursor.is_none() || items.len() >= NOTION_SYNC_ITEM_LIMIT {
+            break;
+        }
+    }
+    Ok((items, newest_edit))
+}
+
+/// 通道真实数据同步入口。Slack/飞书/企微通讯录/Notion 页面已接线；企微群消息会话存档是
 /// 企业付费接口，如实不做。动作写审计 channel_synced（错误文本过脱敏）。
 #[tauri::command]
 pub async fn cmd_sync_channel_data(app: AppHandle, id: String) -> Result<u32, String> {
@@ -1850,7 +1998,7 @@ pub async fn cmd_sync_channel_data(app: AppHandle, id: String) -> Result<u32, St
         )
         .map_err(|_| "通道不存在".to_string())?
     };
-    if provider != "slack" && provider != "feishu" && provider != "wecom" {
+    if provider != "slack" && provider != "feishu" && provider != "wecom" && provider != "notion" {
         return Err("此通道暂无可用同步路径；认证与权限检测仍有效".into());
     }
     if !enabled {
@@ -1879,6 +2027,7 @@ pub async fn cmd_sync_channel_data(app: AppHandle, id: String) -> Result<u32, St
         "slack" => sync_slack_messages(&client, &secret).await,
         "feishu" => sync_feishu_messages(&client, &account_id, &secret).await,
         "wecom" => sync_wecom_contacts(&client, &account_id, &secret).await,
+        "notion" => sync_notion_pages(&client, &secret).await,
         _ => unreachable!("入口已过滤 provider"),
     };
     let outcome = match fetched {
@@ -2002,7 +2151,10 @@ pub async fn cmd_save_channel_config(
     if input.name.is_empty() || input.account_id.is_empty() {
         return Err("请填写通道名称和应用标识".into());
     }
-    if !matches!(input.provider.as_str(), "feishu" | "wecom" | "slack") {
+    if !matches!(
+        input.provider.as_str(),
+        "feishu" | "wecom" | "slack" | "notion"
+    ) {
         return Err("暂不支持此通道".into());
     }
     if !matches!(input.space.as_str(), "work" | "life") {
@@ -2085,6 +2237,15 @@ async fn test_channel(
                 .send()
                 .await
         }
+        "notion" => {
+            // 官方 token 自检端点：凭证有效返回 object=user，无效返回 object=error。
+            client
+                .get("https://api.notion.com/v1/users/me")
+                .header("Notion-Version", NOTION_API_VERSION)
+                .bearer_auth(secret)
+                .send()
+                .await
+        }
         _ => {
             return Err(ChannelTestError {
                 kind: crate::connection::ChannelFailureKind::AuthRejected,
@@ -2105,6 +2266,8 @@ async fn test_channel(
         "feishu" => body.get("code").and_then(|value| value.as_i64()) == Some(0),
         "wecom" => body.get("errcode").and_then(|value| value.as_i64()) == Some(0),
         "slack" => body.get("ok").and_then(|value| value.as_bool()) == Some(true),
+        // Notion：成功返回 object=user；失败返回 object=error（401/403 等）。
+        "notion" => body.get("object").and_then(|value| value.as_str()) == Some("user"),
         _ => false,
     };
     if !success {
@@ -2115,6 +2278,8 @@ async fn test_channel(
             body.get("msg")
                 .or_else(|| body.get("errmsg"))
                 .or_else(|| body.get("error"))
+                // Notion 错误体用 message 字段；error 字段是机器码（如 unauthorized）。
+                .or_else(|| body.get("message"))
                 .and_then(|value| value.as_str())
                 .unwrap_or("请核对应用标识、密钥和权限")
         );
@@ -2914,6 +3079,7 @@ fn connector_console_url(platform: &str) -> Option<&'static str> {
         "feishu" => Some("https://open.feishu.cn/app"),
         "wecom" => Some("https://work.weixin.qq.com/wework_admin/frame#apps"),
         "slack" => Some("https://api.slack.com/apps"),
+        "notion" => Some("https://www.notion.so/my-integrations"),
         _ => None,
     }
 }
@@ -12274,4 +12440,79 @@ pub async fn cmd_vacuum_database(app: AppHandle) -> Result<serde_json::Value, St
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod notion_sync_tests {
+    use super::{notion_result_to_item, SourceItemInput};
+    use serde_json::json;
+
+    #[test]
+    fn notion_database_result_parses_title_url_and_type() {
+        let result = json!({
+            "object": "database",
+            "id": "abc-123",
+            "title": [{"plain_text": "项目台账", "type": "text"}],
+            "url": "https://www.notion.so/abc123",
+            "last_edited_time": "2026-12-18T10:00:00.000Z"
+        });
+        let item: SourceItemInput = notion_result_to_item(&result).expect("database 应解析");
+        assert_eq!(item.remote_id, "notion_database:abc-123");
+        assert_eq!(item.item_type, "database");
+        assert_eq!(item.title, "项目台账");
+        assert_eq!(item.source_uri, "https://www.notion.so/abc123");
+        assert_eq!(item.updated_at, "2026-12-18T10:00:00.000Z");
+        assert!(!item.deleted);
+    }
+
+    #[test]
+    fn notion_page_result_finds_title_property_among_others() {
+        let result = json!({
+            "object": "page",
+            "id": "p-1",
+            "properties": {
+                "Tags": {"type": "multi_select", "multi_select": []},
+                "Name": {"type": "title", "title": [{"plain_text": "周报 "}, {"plain_text": "12-18"}]},
+                "Done": {"type": "checkbox", "checkbox": false}
+            },
+            "url": "https://www.notion.so/p1",
+            "last_edited_time": "2026-12-18T09:00:00.000Z"
+        });
+        let item = notion_result_to_item(&result).expect("page 应解析");
+        assert_eq!(item.remote_id, "notion_page:p-1");
+        assert_eq!(item.title, "周报 12-18");
+    }
+
+    #[test]
+    fn notion_archived_and_trashed_entries_are_skipped_honestly() {
+        let archived = json!({"object": "page", "id": "a", "archived": true,
+            "properties": {"Name": {"type": "title", "title": [{"plain_text": "旧页"}]}}, "url": "", "last_edited_time": ""});
+        let trashed = json!({"object": "database", "id": "b", "in_trash": true,
+            "title": [{"plain_text": "废库"}], "url": "", "last_edited_time": ""});
+        assert!(notion_result_to_item(&archived).is_none(), "已归档如实跳过");
+        assert!(notion_result_to_item(&trashed).is_none(), "回收站如实跳过");
+    }
+
+    #[test]
+    fn notion_missing_or_empty_title_returns_none_without_guessing() {
+        let no_title = json!({"object": "page", "id": "c",
+            "properties": {"Done": {"type": "checkbox", "checkbox": true}}, "url": "u", "last_edited_time": ""});
+        let blank_title = json!({"object": "database", "id": "d", "title": [{"plain_text": "  "}], "url": "u", "last_edited_time": ""});
+        let unknown_object = json!({"object": "block", "id": "e"});
+        assert!(notion_result_to_item(&no_title).is_none(), "无标题不猜");
+        assert!(
+            notion_result_to_item(&blank_title).is_none(),
+            "空白标题不猜"
+        );
+        assert!(
+            notion_result_to_item(&unknown_object).is_none(),
+            "未知对象类型不猜"
+        );
+    }
+
+    #[test]
+    fn notion_missing_id_returns_none() {
+        let no_id = json!({"object": "database", "title": [{"plain_text": "x"}], "url": "u", "last_edited_time": ""});
+        assert!(notion_result_to_item(&no_id).is_none());
+    }
 }

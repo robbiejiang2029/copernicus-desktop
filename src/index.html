@@ -789,7 +789,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
             <input type="hidden" id="channel-id">
             <label>一段码连接（可选）<input id="channel-paste" autocomplete="off" placeholder="粘贴 应用标识:密钥，自动拆分填充"></label>
             <label>通道名称<input id="channel-name" maxlength="80" required placeholder="例如：公司飞书"></label>
-            <label>服务<select id="channel-provider"><option value="feishu">飞书</option><option value="wecom">企业微信</option><option value="slack">Slack</option></select></label>
+            <label>服务<select id="channel-provider"><option value="feishu">飞书</option><option value="wecom">企业微信</option><option value="slack">Slack</option><option value="notion">Notion</option></select></label>
             <label>应用标识<input id="channel-account" required placeholder="飞书 App ID、企业微信 Corp ID；Slack 可填工作区名称"></label>
             <label>应用密钥或令牌<input id="channel-secret" type="password" autocomplete="off" placeholder="留空沿用已保存的凭证"></label>
             <label>所属空间<select id="channel-space"><option value="work">工作</option><option value="life">生活</option></select></label>
@@ -1868,6 +1868,11 @@ const PRESET_CREDENTIAL_STEPS = {
     '在 OAuth & Permissions 页安装到工作区，复制 Bot Token（xoxb 开头）',
     '回到这里把 Token 粘贴到密钥输入框'
   ],
+  notion: [
+    '打开 notion.so/my-integrations 并创建「内部集成」（Internal Integration）',
+    '在要同步的页面点右上「···」→「连接」→ 选择该集成（只读默认权限）',
+    '回到这里把 Integration Secret（ntn_ 开头）粘贴到密钥输入框'
+  ],
   local_folder: [
     '把导出的 .ics（日历）或 .eml（邮件）文件放进同一个文件夹',
     '点「选择…」授权该文件夹',
@@ -1896,7 +1901,8 @@ function openPresetIntro(preset) {
   const CONSOLE_URLS = {
     feishu: 'https://open.feishu.cn/app',
     wecom: 'https://work.weixin.qq.com/wework_admin/frame#apps',
-    slack: 'https://api.slack.com/apps'
+    slack: 'https://api.slack.com/apps',
+    notion: 'https://www.notion.so/my-integrations'
   };
   const consoleRow = document.getElementById('preset-intro-console-row');
   const consoleUrl = CONSOLE_URLS[preset.id];
@@ -1965,7 +1971,7 @@ document.getElementById('connector-editor').onsubmit = async event => {
 };
 
 function channelProviderLabel(provider) {
-  return {feishu:uiText('飞书'),wecom:uiText('企业微信'),slack:'Slack'}[provider] || provider;
+  return {feishu:uiText('飞书'),wecom:uiText('企业微信'),slack:'Slack',notion:'Notion'}[provider] || provider;
 }
 function clearChannelEditor() {
   for (const id of ['channel-id','channel-name','channel-account','channel-secret','channel-paste']) document.getElementById(id).value = '';
@@ -2130,13 +2136,13 @@ async function loadChannelConfigs() {
         const button=(label,action)=>{const el=document.createElement('button');el.className='btn';el.textContent=label;el.onclick=action;actions.append(el);};
         button(uiText('编辑'),()=>editChannelConfig(config));
         button(uiText('测试认证'),async()=>{try{const report=await invoke('cmd_test_channel_config',{id:config.id});showChannelTestResult(report, config.name);}catch(error){showToast(String(error));}await loadChannelConfigs();});
-        // 真实能力才进界面（哲学⑪）：Slack/飞书消息、企微通讯录已接线真实同步；
+        // 真实能力才进界面（哲学⑪）：Slack/飞书消息、企微通讯录、Notion 页面已接线真实同步；
         // 其他对象（如企微群消息存档=企业付费接口）不画假入口。
-        if (config.provider === 'slack' || config.provider === 'feishu' || config.provider === 'wecom') {
-          button(config.provider === 'wecom' ? uiText('同步通讯录') : uiText('同步消息'),async()=>{
+        if (config.provider === 'slack' || config.provider === 'feishu' || config.provider === 'wecom' || config.provider === 'notion') {
+          button(config.provider === 'wecom' ? uiText('同步通讯录') : config.provider === 'notion' ? uiText('同步页面') : uiText('同步消息'),async()=>{
             try{
               const count=await invoke('cmd_sync_channel_data',{id:config.id});
-              const unit=config.provider === 'wecom' ? uiText('个成员') : uiText('条消息');
+              const unit=config.provider === 'wecom' ? uiText('个成员') : config.provider === 'notion' ? uiText('个页面') : uiText('条消息');
               showToast(`${config.name} ${uiText('已同步')} ${count} ${unit}`);
             }catch(error){showToast(String(error));}
             await loadChannelConfigs();

@@ -52,8 +52,14 @@ pub const KNOWN_CONFIG_MODES: &[&str] = &[
 
 /// 哲学⑪白名单上限：客户端有真实执行路径的预设（连接器配置/通道配置实际存在）。
 /// 只有这些 id 允许云端声明 available/authentication_ready；其余一律降级 planned。
-pub const LOCAL_EXECUTABLE_PRESETS: &[&str] =
-    &["local_ics", "local_eml", "feishu", "wecom", "slack"];
+pub const LOCAL_EXECUTABLE_PRESETS: &[&str] = &[
+    "local_ics",
+    "local_eml",
+    "feishu",
+    "wecom",
+    "slack",
+    "notion",
+];
 
 /// 单目录条目上限：防垃圾清单撑爆内存（超出部分整条拒绝）。
 pub const MAX_PRESETS: usize = 200;
@@ -297,7 +303,14 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    const EXEC: &[&str] = &["local_ics", "local_eml", "feishu", "wecom", "slack"];
+    const EXEC: &[&str] = &[
+        "local_ics",
+        "local_eml",
+        "feishu",
+        "wecom",
+        "slack",
+        "notion",
+    ];
 
     fn preset_json(id: &str, status: &str, extra: &str) -> String {
         format!(
@@ -406,7 +419,9 @@ mod tests {
     // ── 哲学⑪白名单上限：无执行路径的预设一律降级 planned ──
     #[test]
     fn entry_downgrades_unknown_id_claiming_available() {
-        let v: Value = serde_json::from_str(&preset_json("notion", "available", "")).unwrap();
+        // notion 已接线真实同步（Notion 通道 Search API），不再是"无执行路径"样本；
+        // 降级样本改用仍为 planned 的 gmail。
+        let v: Value = serde_json::from_str(&preset_json("gmail", "available", "")).unwrap();
         let p = validate_preset_entry(&v, EXEC).unwrap();
         assert_eq!(
             p.status, "planned",
@@ -426,6 +441,10 @@ mod tests {
         let p = validate_preset_entry(&v, EXEC).unwrap();
         assert_eq!(p.status, "authentication_ready");
         let v: Value = serde_json::from_str(&preset_json("local_ics", "available", "")).unwrap();
+        let p = validate_preset_entry(&v, EXEC).unwrap();
+        assert_eq!(p.status, "available");
+        // notion 已接线真实同步（官方 Search API 只读），云端声称 available 如实保留。
+        let v: Value = serde_json::from_str(&preset_json("notion", "available", "")).unwrap();
         let p = validate_preset_entry(&v, EXEC).unwrap();
         assert_eq!(p.status, "available");
         // planned 保持 planned

@@ -529,6 +529,18 @@ pub fn channel_failure_kind(provider: &str, body: &serde_json::Value) -> Channel
                 ChannelFailureKind::AuthRejected
             }
         }
+        // Notion 错误体：object=error + code（unauthorized/rate_limited/...）。
+        "notion" => {
+            let code = body
+                .get("code")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            if code.eq_ignore_ascii_case("rate_limited") {
+                ChannelFailureKind::Transient
+            } else {
+                ChannelFailureKind::AuthRejected
+            }
+        }
         // 未知 provider 不做分类假设，按凭证问题处理（调用方在更早处已拒绝）。
         _ => ChannelFailureKind::AuthRejected,
     }

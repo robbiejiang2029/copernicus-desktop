@@ -74,7 +74,9 @@
       description: text('按最小权限读取团队、频道、聊天和会议回执。', '按最小權限讀取團隊、頻道、聊天和會議回執。', 'Read teams, channels, chats, and meeting receipts with minimum permissions.', '最小権限でチーム、チャンネル、チャット、会議結果を読み取ります。', '최소 권한으로 팀, 채널, 채팅, 회의 결과를 읽습니다.', 'Teams, Kanäle, Chats und Besprechungsbelege mit minimalen Rechten lesen.', 'Lisez équipes, canaux, discussions et reçus de réunion avec des droits minimaux.', 'Lee equipos, canales, chats y comprobantes de reuniones con permisos mínimos.')
     },
     {
-      id: 'notion', category: 'global_documents', status: 'planned', configMode: 'oauth',
+      // 2026-12-18 接线真实只读同步：官方 Search API，用户把页面共享给内部集成后
+      // 可同步（internal integration token 直连，免费无付费门槛，哲学⑪真实能力）。
+      id: 'notion', category: 'global_documents', status: 'authentication_ready', configMode: 'app_credentials',
       name: text('Notion', 'Notion', 'Notion', 'Notion', 'Notion', 'Notion', 'Notion', 'Notion'),
       description: text('只读取用户明确共享的页面和数据库，保留页面来源与版本。', '唯讀取使用者明確分享的頁面和資料庫，保留頁面來源與版本。', 'Read only explicitly shared pages and databases while preserving source links and versions.', '明示的に共有されたページとデータベースのみを読み、リンクと版を保持します。', '명시적으로 공유된 페이지와 데이터베이스만 읽고 링크와 버전을 보존합니다.', 'Nur ausdrücklich freigegebene Seiten und Datenbanken lesen, inklusive Quelllinks und Versionen.', 'Lisez uniquement les pages et bases explicitement partagées, avec liens source et versions.', 'Lee solo páginas y bases compartidas explícitamente, conservando enlaces y versiones.')
     },

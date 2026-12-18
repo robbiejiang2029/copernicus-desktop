@@ -1,6 +1,6 @@
 # Copernicus 0.6.0 产品进度审视（按设计哲学逐条对照）
 
-日期：2026-12-17 首版 · **2026-12-18 20:25 随批刷新（本文件此后随功能批次同步更新，不再滞留过时差距）** · 分支：`fix/issue-2-mac-usability`（PR #3 待审） · 基线：Rust 293/293 · Node 34 文件全绿
+日期：2026-12-17 首版 · **2026-12-18 22:25 随批刷新（本文件此后随功能批次同步更新，不再滞留过时差距）** · 分支：`fix/issue-2-mac-usability`（PR #3 待审） · 基线：Rust 303/303 · Node 38 文件全绿
 
 准绳：0.6.0 产品定义、AI_Shell_6.3 设计哲学（13 条）、桌面助手产品定义 V3.0。
 本审视只记录已核实的现状与差距；模拟数据不得冒充已交付（哲学⑪）。
@@ -55,7 +55,8 @@
 | 通道真实数据同步（三通道全部接线） | ✅ 2026-12-18：cmd_sync_channel_data——**Slack**：conversations.list 全量分页（上限 20 频道）+ 每频道最近 50 条 conversations.history 入 source_items（remote_id=频道:ts，source_uri=官方归档链接，游标=最新 ts）；**飞书**：tenant_access_token → im/v1/chats 分页（上限 20 群）+ 每群最近 50 条 im/v1/messages（remote_id=chat:message，无稳定公开 permalink 时 source_uri 如实留空，游标=最新 create_time）；**企微**：gettoken → department/simplelist（上限 20 部门）+ 每部门 user/simplelist 通讯录成员入 source_items（remote_id=wecom_user:{userid}，离职状态如实标 deleted；群消息会话存档是企业付费接口，如实不做不冒充哲学⑪）；三通道共用 persist_channel_source_items 落库；同步按钮按通道渲染「同步消息/同步通讯录」；channel_synced 审计过脱敏 | daemon.rs sync_slack_messages/sync_feishu_messages/sync_wecom_contacts（拉取锁外/persist 锁内两段）+ test-channel-config ⑬节 |
 | 国产生态预设目录扩展（国内主流生态公开目录调研） | ✅ 2026-12-18：按国内主流办公协作生态公开目录补齐钉钉、腾讯文档、金山文档（WPS）、腾讯会议、滴答清单、网易邮箱、QQ邮箱 七个预设，八语言文案齐全；本版均无执行路径，统一 planned「正在接入」不冒充可接（哲学⑪），前端 planned 卡不渲染配置按钮、说明卡不画伪造步骤；网易/QQ 邮箱按真实 IMAP 授权码路径标 app_credentials | connector-presets.js + test-connector-presets 防回潮（保持 planned/按钮守卫） |
 | 全球生态预设目录扩展第二批（主流生态公开目录调研） | ✅ 2026-12-18：按 全球主流生态公开目录清单补齐 Figma、Todoist、Linear、Dropbox 四个预设（目录 21→25 个），八语言文案齐全；与国产批次同口径——无执行路径统一 planned「正在接入」（哲学⑪），分类归属防漂移断言入防回潮；至此全球实证清单（Slack/Figma/Notion/Microsoft 365/Todoist/Linear/Dropbox）全部进目录 | connector-presets.js + test-connector-presets 防回潮（全球第二批 planned + 分类归属） |
-| 云端预设目录（0.7 提前落地，成熟范式：服务端发布+客户端白名单） | ✅ 2026-12-18：cmd_fetch_cloud_presets——双源拉取 presets.json（copernicus.traceclaw.cn 服务器直连优先 + GitHub releases 兜底，no_proxy 直连 + 10 秒超时，目录零密钥）→ 客户端白名单逐条校验（id 格式白名单 ^[a-z0-9_]{1,64}$、status/category/configMode 枚举白名单、八语言文案结构必校验，垃圾条目整条拒绝记机器标签不猜不修）→ **哲学⑪白名单上限：客户端没有执行路径的预设，云端声称 available/authentication_ready 也一律降级 planned**（本机可执行白名单 local_ics/local_eml/feishu/wecom/slack，只有它们可声明可接）；前端合并渲染本地基线为准（同 id 不覆盖、执行能力由客户端说了算），planned 卡不渲染配置按钮天然不画假入口；不可达/整体格式异常 fail-open 返回空目录+机器标签，本地静态目录兜底零打扰；目录不落库不持久化（撤销=重启回本地）；cloud_presets_refreshed 审计 L0 只记来源与计数 | cloud_presets.rs（校验纯函数+loopback 真实 HTTP 测试 17 项）+ index.html 合并渲染 + test-cloud-presets 38 项防回潮 |
+| 云端预设目录（0.7 提前落地，成熟范式：服务端发布+客户端白名单） | ✅ 2026-12-18：cmd_fetch_cloud_presets——双源拉取 presets.json（copernicus.traceclaw.cn 服务器直连优先 + GitHub releases 兜底，no_proxy 直连 + 10 秒超时，目录零密钥）→ 客户端白名单逐条校验（id 格式白名单 ^[a-z0-9_]{1,64}$、status/category/configMode 枚举白名单、八语言文案结构必校验，垃圾条目整条拒绝记机器标签不猜不修）→ **哲学⑪白名单上限：客户端没有执行路径的预设，云端声称 available/authentication_ready 也一律降级 planned**（本机可执行白名单 local_ics/local_eml/feishu/wecom/slack/notion，只有它们可声明可接）；前端合并渲染本地基线为准（同 id 不覆盖、执行能力由客户端说了算），planned 卡不渲染配置按钮天然不画假入口；不可达/整体格式异常 fail-open 返回空目录+机器标签，本地静态目录兜底零打扰；目录不落库不持久化（撤销=重启回本地）；cloud_presets_refreshed 审计 L0 只记来源与计数 | cloud_presets.rs（校验纯函数+loopback 真实 HTTP 测试 17 项）+ index.html 合并渲染 + test-cloud-presets 38 项防回潮 |
+| Notion 真实只读同步（全球预设首个接线，官方 Search API） | ✅ 2026-12-18：预设 planned→authentication_ready（internal integration token 直连，免费无付费门槛）——认证测试=官方 /v1/users/me 自检（object=user 判定）；同步=官方 /v1/search 分页（Notion-Version 头，上限 100 条）入 source_items（remote_id=notion_{type}:{id}，source_uri=官方 url，游标=最新 last_edited_time）；**诚实口径**：集成未共享页面时官方返回空集如实为 0 不冒充（Notion 无权限不报错返回空）、已归档/回收站条目如实跳过、无标题/未知对象类型不猜；凭证无效官方 401 如实报错（rate_limited=暂时失败可重试，其余拒绝=需重新填写凭证）；保存校验/同步入口/控制台 URL/失败分类四处白名单同步收口；前端 provider 下拉+标签+「同步页面」按钮+说明卡真实三步（创建内部集成→页面「连接」共享→粘贴 ntn_ 密钥）；云端白名单同步加入 notion（gmail 等无执行路径 id 仍降级 planned） | daemon.rs sync_notion_pages + notion_result_to_item 纯函数 5 项单测 + connection.rs 分类分支 + cloud_presets.rs 白名单 + test-notion-sync.cjs 33 项防回潮 |
 
 **差距与下一步**：~~成果一键建任务~~ ✅ 已做（createTaskFromInsight，走既有闸门）。
 
@@ -123,6 +124,7 @@
 - 全球生态预设目录扩展第二批（2026-12-18 新增，全球主流生态公开目录清单落地）：connector-presets.js 补齐 Figma、Todoist、Linear、Dropbox 四个全球预设（21→25 个），与国产批次同口径——无执行路径统一 planned「正在接入」（哲学⑪），八语言文案齐全，分类归属 Figma/Linear→global_collaboration、Todoist→global_productivity、Dropbox→global_documents。至此 主流生态公开目录调研清单中的全球连接器全部进目录。无 Rust 改动（cargo 274/274 复核），无前端改动（planned 卡守卫为既有逻辑），test-connector-presets 防回潮新增全球第二批断言（保持 planned + 分类归属防漂移），Node 31 文件全绿。
 - **云端预设目录（2026-12-18 新增，0.7 项提前落地，成熟范式「目录服务端发布+客户端白名单校验」，详见 §三）**：新文件 cloud_presets.rs——cmd_fetch_cloud_presets 双源拉取 presets.json（服务器直连优先 + GitHub 兜底）→ 白名单逐条校验（id/枚举/八语言文案，垃圾条目整条拒绝记机器标签）→ 哲学⑪上限（无本机执行路径的预设降级 planned，前端 planned 卡无配置按钮不画假入口）→ 前端合并渲染本地基线为准；fail-open 空目录+机器标签本地兜底；cloud_presets_refreshed 审计。cargo 291/291（cloud_presets 17 项：id 格式白名单/枚举校验/八语言结构校验/降级上限/重复 id/loopback 真实 HTTP 双源兜底/not_json/bad_format/unreachable/有效条目与拒绝条目共存）、test-cloud-presets 38 项（模块注册/双源端点对齐 updater/白名单纯函数/降级口径/审计/前端合并与静默 catch/planned 卡守卫/语言键×7/本地基线不变）、Node 32 文件全绿。新增语言键×2（8 语言列齐全）。
 - **早报条目化（2026-12-18 新增，V3.0 §五「夜间早报完整交互」半做项第一步：逐条查看证据）**：loadMorningReport 从单行摘要升级为条目化早报——① 真实计数行：待审批/运行中数量来自 cmd_get_morning_report 真实返回，为 0 时不渲染行（不冒充）；② 最近任务逐条渲染（标题+状态标签+时间），点击走既有 showTaskResult 证据路径（结果/产物/验证记录），与任务列表同一套 taskLabel/taskTagClass 状态词汇；③ 空列表如实「暂无任务」；④ 不新增任何没有数据支撑的按钮（无打开文件/外链/执行路径占位，哲学⑪）。纯前端接线（后端数据结构不变，cargo 291/291 复核），文案走八语言键、新增「最近任务」键（8 语言列齐全），test-morning-report 14 项防回潮（数据来源/逐条证据路径/0 值不渲染/空态诚实/假入口禁入/挂载点/语言键齐全），Node 33 文件全绿。推迟/纠错/关闭同类建议仍待后续批次（见 §②）。
+- **Notion 真实只读同步（2026-12-18 新增，全球预设首个接线上线，详见 §三）**：预设 planned→authentication_ready——认证=官方 /users/me 自检；同步=官方 /v1/search 分页入 source_items（notion_{type}:{id}、官方 url、last_edited_time 游标）；诚实口径=未共享页面如实 0、归档/回收站跳过、无标题不猜、401 如实报错、rate_limited 暂时失败；四处白名单（保存校验/同步入口/控制台 URL/失败分类）+ cloud_presets 本机可执行白名单同步收口；前端下拉/标签/同步按钮/说明卡真实步骤；i18n 新键×2（8 语言列齐全）。cargo 303/303（notion 解析 5 项单测）、test-notion-sync.cjs 33 项防回潮、Node 38 文件全绿。
 
 ## 九、连接与本地授权范式库（2026-12-18，业界调研）方法：调研业界成熟连接器产品的公开行为与通用实现惯例，提炼可验证的结构与口径，映射到哥白尼。已梳理：连接器状态机、本地授权与 CLI 安装纪律（欧美市场基准）两大类。
 
@@ -204,7 +206,7 @@
 ### ② 半做（已有底座、缺完整闭环）
 | 项 | 已有 | 缺 |
 |---|---|---|
-| 在线连接器执行路径 | 目录 25 个预设 + ICS/EML/本机文件夹/Slack/飞书消息/企微通讯录真实路径 | 钉钉/Notion/腾讯会议/腾讯文档/WPS/滴答清单/网易/QQ 邮箱/Google/M365/Zoom/Figma/Dropbox 全 planned |
+| 在线连接器执行路径 | 目录 25 个预设 + ICS/EML/本机文件夹/Slack/飞书消息/企微通讯录/Notion 页面真实路径 | ~~Notion 全 planned~~ ✅ 2026-12-18 接线官方 Search API（详见 §三）；钉钉/腾讯会议/腾讯文档/WPS/滴答清单/网易/QQ 邮箱/Google/M365/Zoom/Figma/Dropbox 全 planned |
 | 通道数据进本体 | source_items 统一来源项+游标+撤权清理 | ~~通道数据→本体证据/冲突/待确认界面~~ ✅ 2026-12-18 落地：channel_ontology.rs——待确认条目来自 source_items 真实同步数据，用户逐条勾选确认才写入个人本体（人工确认态 confidence=1.0+metadata 回填+审计）；同名事实跨来源撞名落显式冲突表（不自动合并），裁决二选一（保留本体版本/采用通道版本+previous_source 留痕）全程审计；前端面板入口在通道卡，15 语言键×7。cargo 298/298、node 36 文件全绿 |
 | 在线写操作 | 审批闸门+审计底座 | 只读闭环未完成前不开放（发消息/建会议/改文档） |
 | Storage Manager | 库/向量/模型占用查看+失效向量清理 | ~~模型卸载、库压缩~~ ~~卷剩余容量~~ ~~大型缓存清理预览~~ ✅ 全部落地（卷容量 8951acc；模型卸载=Ollama 官方 keep_alive=0 口径、不可达/失败如实报原因；库压缩=VACUUM 独立连接 spawn_blocking+前后字节数如实返回；失效缓存清理预览此前已有）。**库迁移如实保持未做**：换数据目录涉及文件搬移与运行中连接重开，V1 不承诺不画假入口 |
