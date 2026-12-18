@@ -277,6 +277,7 @@ const translations = {
   "读取 CLI 工具失败：": ["讀取 CLI 工具失敗：","Failed to read CLI tool:","CLI ツールの読み取りに失敗しました:","CLI 도구를 읽지 못했습니다.","Das CLI-Tool konnte nicht gelesen werden:","Échec de la lecture de l'outil CLI :","No se pudo leer la herramienta CLI:"],
   "索引状态读取失败：": ["索引狀態讀取失敗：","Index status read failed:","インデックスステータスの読み取りに失敗しました:","인덱스 상태 읽기 실패:","Das Lesen des Indexstatus ist fehlgeschlagen:","Échec de la lecture de l'état de l'index :","Error de lectura del estado del índice:"],
   "存储用量读取失败：": ["存儲用量讀取失敗：","Storage usage read failed:","ストレージ使用量の読み取りに失敗しました:","저장소 사용량 읽기 실패:","Das Lesen der Speichernutzung ist fehlgeschlagen:","Échec de la lecture de l'utilisation du stockage :","Error de lectura del uso de almacenamiento:"],
+  "所在卷剩余空间：": ["所在卷剩餘空間：","Free space on volume:","ボリュームの空き容量:","볼륨 여유 공간:","Freier Speicher auf dem Volume:","Espace libre sur le volume :","Espacio libre en el volumen:"],
   "清理失败：": ["清理失敗：","Cleanup failed:","クリーンアップに失敗しました:","정리 실패:","Bereinigung fehlgeschlagen:","Échec du nettoyage :","Error de limpieza:"],
   "暂无数据": ["暫無數據","No data yet","まだデータがありません","아직 데이터가 없습니다","Noch keine Daten","Aucune donnée pour l'instant","Aún no hay datos"],
   "指标读取失败：": ["指標讀取失敗：","Indicator reading failed:","インジケーターの読み取りに失敗しました:","표시기 판독 실패:","Das Lesen des Indikators ist fehlgeschlagen:","La lecture de l'indicateur a échoué :","La lectura del indicador falló:"],

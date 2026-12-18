@@ -2821,7 +2821,7 @@ async function loadStorageStatus() {
   if (!el) return;
   try {
     const s = await invoke('cmd_get_storage_status');
-    el.textContent = `本体数据库：${formatBytes(s.database_bytes)} · ${s.database_path}\n文件正文：${s.indexed_documents} 份 · 向量 ${s.vector_chunks} 段（约 ${formatBytes(s.vector_bytes)}）\n失效向量：${s.stale_chunks} 段（约 ${formatBytes(s.stale_bytes)}）\nOllama 模型：${formatBytes(s.model_bytes)} · ${s.model_directory}`;
+    el.textContent = `本体数据库：${formatBytes(s.database_bytes)} · ${s.database_path}\n文件正文：${s.indexed_documents} 份 · 向量 ${s.vector_chunks} 段（约 ${formatBytes(s.vector_bytes)}）\n失效向量：${s.stale_chunks} 段（约 ${formatBytes(s.stale_bytes)}）\nOllama 模型：${formatBytes(s.model_bytes)} · ${s.model_directory}` + (s.volume_free_bytes ? `\n${uiText('所在卷剩余空间：')}${formatBytes(s.volume_free_bytes)} / ${formatBytes(s.volume_total_bytes)}` : '');
     el.style.whiteSpace = 'pre-wrap';
     button.disabled = s.stale_chunks === 0;
     button.dataset.count = s.stale_chunks;

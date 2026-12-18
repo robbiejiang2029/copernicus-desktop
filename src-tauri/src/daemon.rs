@@ -11735,6 +11735,9 @@ pub struct StorageStatus {
     pub stale_bytes: u64,
     pub model_directory: String,
     pub model_bytes: u64,
+    /// Volume hosting the Copernicus data directory. 0 when detection fails (fail-open, frontend hides the line).
+    pub volume_free_bytes: u64,
+    pub volume_total_bytes: u64,
 }
 
 #[tauri::command]
@@ -11756,6 +11759,8 @@ pub async fn cmd_get_storage_status(app: AppHandle) -> Result<StorageStatus, Str
             std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
                 .join(".ollama/models")
         });
+    let (volume_free_bytes, volume_total_bytes) =
+        volume_free_space(&data_dir).unwrap_or((0, 0));
     Ok(StorageStatus {
         database_path: database.display().to_string(),
         database_bytes,
@@ -11766,6 +11771,8 @@ pub async fn cmd_get_storage_status(app: AppHandle) -> Result<StorageStatus, Str
         stale_bytes,
         model_directory: model_dir.display().to_string(),
         model_bytes: directory_size(&model_dir),
+        volume_free_bytes,
+        volume_total_bytes,
     })
 }
 
@@ -11807,6 +11814,40 @@ fn directory_size(path: &std::path::Path) -> u64 {
         .sum()
 }
 
+/// Real free/total space on the volume hosting `path` (OS API, no estimates).
+/// Fails honestly instead of guessing — the caller treats failure as "not shown".
+fn volume_free_space(path: &std::path::Path) -> Result<(u64, u64), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let (mut free_to_caller, mut total, mut free_total): (u64, u64, u64) = (0, 0, 0);
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(wide.as_ptr(), &mut free_to_caller, &mut total, &mut free_total)
+        };
+        if ok == 0 {
+            return Err("GetDiskFreeSpaceExW failed".to_string());
+        }
+        Ok((free_to_caller, total))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        use std::ffi::CString;
+        let c_path = CString::new(path.to_str().unwrap_or_default())
+            .map_err(|_| "volume path contains NUL".to_string())?;
+        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        let rc = unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) };
+        if rc != 0 {
+            return Err("statvfs failed".to_string());
+        }
+        Ok((
+            stat.f_bavail as u64 * stat.f_bsize as u64,
+            stat.f_blocks as u64 * stat.f_bsize as u64,
+        ))
+    }
+}
+
 #[cfg(test)]
 mod storage_manager_tests {
     use rusqlite::Connection;
@@ -11831,6 +11872,31 @@ mod storage_manager_tests {
             .unwrap();
         assert_eq!(vectors, 1);
         assert_eq!(completed, 1);
+    }
+
+    #[test]
+    fn volume_free_space_reports_real_capacity_for_existing_path() {
+        let (free, total) =
+            super::volume_free_space(&std::env::temp_dir()).expect("temp dir volume should be detectable");
+        assert!(free > 0, "free space should be positive, got {free}");
+        assert!(total >= free, "total {total} must be >= free {free}");
+        // Subdirectory of the same volume reports the same capacity.
+        let nested = std::env::temp_dir().join("copernicus-volume-probe");
+        std::fs::create_dir_all(&nested).unwrap();
+        let (free_nested, total_nested) =
+            super::volume_free_space(&nested).expect("nested path same volume");
+        let _ = std::fs::remove_dir(&nested);
+        assert_eq!(free_nested, free);
+        assert_eq!(total_nested, total);
+    }
+
+    #[test]
+    fn volume_free_space_fails_honestly_for_nonexistent_path() {
+        let bogus = std::env::temp_dir().join("copernicus-no-such-volume-dir");
+        assert!(
+            super::volume_free_space(&bogus).is_err(),
+            "nonexistent volume path must fail, not fabricate numbers"
+        );
     }
 }
 

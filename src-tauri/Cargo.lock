@@ -491,6 +491,7 @@ version = "0.6.0"
 dependencies = [
  "chrono",
  "keyring",
+ "libc",
  "notify",
  "pdf-extract",
  "quick-xml 0.38.4",
