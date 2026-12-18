@@ -1,6 +1,13 @@
 # Copernicus 当前交付
 
-当前统一版本为 **0.5.0**（2026-12-17 正式发布，GitHub Release `v0.5.0`）。
+**当前对外版本为 0.6.0**（2026-12-18 更新）。发行事实与仓库事实如实对齐：
+
+- **已对外分发（0.6.0）**：Windows NSIS + MSI 双包及 `.sig` 更新签名已上 GitHub Release 与 `https://copernicus.traceclaw.cn/updates/`（服务器 latest.json 实测返回 0.6.0 清单）；服务器热更新端点已启用（见文末"服务器直连分发端点上线"节）。
+- **仓库事实**：0.6.0 代码位于 `fix/issue-2-mac-usability` 分支（PR #3，含 64+ 提交），**尚未合入 main**；main 当前为 0.5.0 发版基线。对外已分发与代码未合 main 的错位已由产品负责人确认为已知事实（Issue #6 C3/D4），处置约定：**自此以后先合 main 后发版**；本次错位不再扩大，PR #3 补齐文档后由 Muse 审查合并。
+- **Intel Mac 0.6.0 DMG**：CI 构建中（run#50288843909，artifact 兜底），尚未对外分发；Mac 就绪后按"先合 main 后发版"流程打 tag 由 CI release job 统一挂包并生成 darwin 平台清单。
+- **诚实边界**：0.6.0 Windows 包未做 Authenticode 代码签名（用户安装可能遇 SmartScreen 提示）；更新签名 minisign 已生效。历史 0.5.0 及更早记录见下方各节，规划能力不代表已交付。
+
+历史版本基线：0.5.0（2026-12-17 正式发布，GitHub Release `v0.5.0`）。
 
 当前发行与历史快照分别管理。
 

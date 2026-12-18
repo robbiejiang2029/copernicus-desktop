@@ -93,21 +93,28 @@ jobs:
           NSIS_EXE=$(find artifacts -name '*-setup.exe' ! -name '*.sig' | head -1)
           APP_TGZ=$(find artifacts -name '*.app.tar.gz' | head -1)
           python3 - "$VERSION" "$NSIS_SIG" "$DMG_SIG" "$NSIS_EXE" "$APP_TGZ" <<'PY'
-          import json, pathlib, sys
+          import json, os, pathlib, sys
           version, nsis_sig, dmg_sig, nsis_exe, app_tgz = sys.argv[1:6]
           def sig(p): return pathlib.Path(p).read_text().strip() if p else ""
-          def manifest(base):
-              def url(p): return f"{base}/v{version}/{pathlib.Path(p).name}" if p else None
+          # 门控字段：仅在仓库变量 MIN_CLIENT_VERSION 显式设置时生成（不设=不做版本门控，如实缺省）。
+          gate = {}
+          min_ver = os.environ.get("MIN_CLIENT_VERSION", "").strip()
+          if min_ver:
+              gate["min_client_version"] = min_ver
+          def manifest(base, versioned):
+              # 服务器端点产物平铺在 /updates/（与 push 步骤一致）；GitHub release 资产路径必含 tag。
+              def url(p): return f"{base}/v{version}/{pathlib.Path(p).name}" if (p and versioned) else (f"{base}/{pathlib.Path(p).name}" if p else None)
               m = {"version": version, "pub_date": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
                 "platforms": {}}
               if nsis_sig and nsis_exe:
                   m["platforms"]["windows-x86_64"] = {"signature": sig(nsis_sig), "url": url(nsis_exe)}
               if dmg_sig and app_tgz:
                   m["platforms"]["darwin-x86_64"] = {"signature": sig(dmg_sig), "url": url(app_tgz)}
+              m.update(gate)
               return m
-          # 服务器版：直链分发端点；GitHub 版：release 下载兜底
-          pathlib.Path("latest.json").write_text(json.dumps(manifest("https://copernicus.traceclaw.cn/updates"), indent=2))
-          pathlib.Path("latest.github.json").write_text(json.dumps(manifest("https://github.com/robbiejiang2029/copernicus-desktop/releases/download"), indent=2))
+          # 服务器版：直链分发端点（平铺路径）；GitHub 版：release 下载兜底（含 tag 路径）
+          pathlib.Path("latest.json").write_text(json.dumps(manifest("https://copernicus.traceclaw.cn/updates", False), indent=2))
+          pathlib.Path("latest.github.json").write_text(json.dumps(manifest("https://github.com/robbiejiang2029/copernicus-desktop/releases/download", True), indent=2))
           print(pathlib.Path("latest.json").read_text())
           PY
       - name: Push artifacts to update server
