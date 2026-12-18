@@ -6,7 +6,7 @@
 
 - Tauri 2 提供 Windows 与 macOS 原生窗口、托盘、全局快捷键、文件对话框和安装包。
 - Rust 负责模型路由、任务、审批、资料索引、本体、连接器、通道、凭证引用、备份恢复和审计。
-- HTML、CSS 和原生 JavaScript 提供 Today、对话、工作台、资料和设置界面。
+- HTML、CSS 和原生 JavaScript 提供今天页、对话、工作台、资料和设置界面。
 - SQLite 保存本机结构化状态，sqlite-vec 保存语义向量。
 - Ollama 提供可选本机聊天和嵌入模型。云模型支持 OpenAI Chat Completions 与 Anthropic Messages 兼容协议。
 

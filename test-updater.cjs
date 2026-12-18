@@ -64,7 +64,7 @@ ok(multiRs.includes('sources TEXT NOT NULL DEFAULT \'[]\''), '消息表缺 sourc
 ok(multiRs.includes('&s.sources'), '发言写回未带 sources');
 ok(html.includes('uiText(\'所用资料：\')'), '前端未渲染所用资料');
 
-// 8. 更新放量策略（Paseo ④ app-update-pacing/rollout 范式，第九章范式库）
+// 8. 更新放量策略（app-update-pacing/rollout 成熟范式，第九章范式库）
 const rolloutRs = fs.readFileSync('src-tauri/src/update_rollout.rs', 'utf8');
 ok(rolloutRs.includes('pub fn fnv1a64') && rolloutRs.includes('pub fn rollout_bucket'),
    '放量分桶纯函数缺失（须稳定哈希而非默认哈希）');

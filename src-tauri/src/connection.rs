@@ -237,7 +237,7 @@ impl ConnectionState {
                 ConnectionState::Authorized,
                 ConnectionState::Connected,
                 ConnectionState::Syncing,
-                // 重试揭示凭证已被第三方拒绝（Today 范式 reauthorization_required）：
+                // 重试揭示凭证已被第三方拒绝（成熟范式 reauthorization_required）：
                 // 暂时失败可以是凭证问题的第一次误判，允许进入授权失效态。
                 ConnectionState::AuthorizationExpired,
                 ConnectionState::Disconnected,
@@ -388,8 +388,8 @@ pub fn derive_state(signals: &ConnectionSignals) -> ConnectionState {
     ConnectionState::Connectable
 }
 
-// ── 敏感信息脱敏（设计哲学⑬：Pachat 实证范式落地）────────────────────────
-// 来源：解包 Pachat 0.1.11 的网络层清单——SENSITIVE_REDIRECT_HEADERS
+// ── 敏感信息脱敏（设计哲学⑬：成熟客户端 实证范式落地）────────────────────────
+// 来源：解包 成熟桌面客户端的网络层安全清单——SENSITIVE_REDIRECT_HEADERS
 // （authorization/cookie/xapikey/privatetoken/...）与 SENSITIVE_FIELD_PATTERNS
 // （token/password/secret/authorization/credential/apikey/passphrase/…key）。
 // 用于审计日志与 last_error 持久化前的脱敏，密钥本体永不入日志。
@@ -412,7 +412,7 @@ pub fn redact_secret_values(detail: &str, secrets: &[&str]) -> String {
 
 /// 把 `敏感键=值` / `敏感键: 值`（含 JSON `"key":"value"`、query `key=value`）中的值替换为占位符。
 /// 敏感键：含 secret/token/password/passwd/authorization/credential/apikey/passphrase/cookie，
-/// 或以 key 结尾（Pachat 的 *key 后缀规则）。键名不分大小写、允许 `_`/`-`/`.`。
+/// 或以 key 结尾（成熟客户端 的 *key 后缀规则）。键名不分大小写、允许 `_`/`-`/`.`。
 pub fn redact_key_value_pairs(detail: &str) -> String {
     // ① Bearer/Basic 方案头先剥（裸凭证，键名不一定在前面；先剥避免键值规则只吃掉 "Bearer" 一词）。
     let scheme = regex::Regex::new(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._+/=-]{16,}")
@@ -459,8 +459,8 @@ pub fn redact_for_storage(detail: &str, secrets: &[&str]) -> String {
     redact_secret_values(&redact_key_value_pairs(detail), secrets)
 }
 
-// ── 通道凭证拒绝分类（设计哲学⑬：Today 范式 reauthorization_required 落地）──
-// 来源：解包 Today 的账号状态机——active / reauthorization_required / disconnected。
+// ── 通道凭证拒绝分类（设计哲学⑬：成熟范式 reauthorization_required 落地）──
+// 来源：成熟连接器产品的账号状态机——active / reauthorization_required / disconnected。
 // 通道测试第一跳（token 端点）是纯凭证校验：请求里只有应用标识与密钥，服务端拒绝
 // 即凭证问题，「重试」永远不会成功；只有网络/限流类暂时错误才归重试路径。恢复
 // 动作相应分开：凭证被拒=重新填写凭证，暂时失败=稍后重试。
@@ -832,7 +832,7 @@ mod tests {
 
     #[test]
     fn temporarily_failed_can_reveal_expired_credentials_on_retry() {
-        // Today 范式：第一次失败可能是网络抖动（暂时失败），重试揭示凭证已被拒。
+        // 成熟范式：第一次失败可能是网络抖动（暂时失败），重试揭示凭证已被拒。
         assert!(ConnectionState::TemporarilyFailed
             .can_transition(ConnectionState::AuthorizationExpired));
         assert_eq!(

@@ -927,7 +927,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
   <button type="button" id="execution-stop" onclick="controlExecution('stop')">停止</button>
 </aside>
 
-<!-- 最小版本门控（Pachat ②：版本过低钉住，宁可不让用；检查失败/未声明放行） -->
+<!-- 最小版本门控（成熟客户端 ②：版本过低钉住，宁可不让用；检查失败/未声明放行） -->
 <div id="version-gate-overlay" role="dialog" aria-modal="true" aria-labelledby="version-gate-title" style="display:none;position:fixed;inset:0;z-index:9999;background:var(--bg,#faf7f2);align-items:center;justify-content:center;">
   <div style="max-width:420px;padding:28px 32px;border-radius:16px;background:var(--card,#fff);box-shadow:0 8px 40px rgba(0,0,0,.14);text-align:center;">
     <strong id="version-gate-title" style="display:block;font-size:16px;margin-bottom:10px;">此版本过低，需更新后才能继续使用</strong>
@@ -1488,7 +1488,7 @@ async function loadAgents() {
     const agents = await invoke('cmd_list_agent_objects');
     target.replaceChildren();
     if (!agents.length) {
-      // 傻瓜化空态：直接给出"自动检测已装 Agent"的真实路径（Today §4.4）。
+      // 傻瓜化空态：直接给出"自动检测已装 Agent"的真实路径（）。
       const empty = document.createElement('div'); empty.className = 'empty-state';
       empty.textContent = uiText('尚未接入任何 Agent——点"自动检测已装 Agent"，一键接入本机已装的 CLI Agent 与 AI 客户端');
       const detect = document.createElement('button'); detect.className = 'btn';
@@ -1580,7 +1580,7 @@ async function loadAgents() {
           actions.append(el);
         }
       }
-      // Pachat 式派活：一句话目标 + 白名单参数，走既有全部闸门（授权位/档位/目录/预算/审批）。
+      // 成熟客户端 式派活：一句话目标 + 白名单参数，走既有全部闸门（授权位/档位/目录/预算/审批）。
       // 需要审批时如实显示审批编号，不假装已在执行。
       if (['workspace', 'full_access'].includes(agent.tier)) {
         const dispatch = document.createElement('button'); dispatch.className = 'btn btn-primary';
@@ -1614,7 +1614,7 @@ async function pickWhitelistedArg(agent) {
   if (selected === null) return null;
   return clean(selected);
 }
-// Today §4.4：自动检测已安装的常见 CLI Agent 与 AI 客户端。
+// 自动检测已安装的常见 CLI Agent 与 AI 客户端。
 // CLI Agent 一键只读档接入（可派活）；客户端没有程序执行路径，只展示 + 可打开，不冒充可派活。
 async function showDetectedAgents(target) {
   target.replaceChildren();
@@ -1766,7 +1766,7 @@ function presetStatusLabel(status) {
     limited: uiText('受服务能力限制')
   }[status] || status;
 }
-// ── 云端预设目录（0.7，Today 范式：目录由服务端发布 + 客户端白名单校验）──
+// ── 云端预设目录（0.7，成熟范式：目录由服务端发布 + 客户端白名单校验）──
 // 后端已做白名单校验与哲学⑪上限（无本机执行路径的条目一律降级 planned）；
 // 前端只做合并渲染：本地静态目录为基线（同 id 不覆盖），云端新增条目追加。
 // 不可达/整体格式异常静默放行（本地目录兜底），不打扰用户。
@@ -1948,7 +1948,7 @@ document.getElementById('connector-editor').onsubmit = async event => {
     const saved = await invoke('cmd_save_connector_config',{config});
     result.textContent = uiText('已保存，正在自动测试…');
     document.getElementById('connector-id').value = saved.id;
-    // Today §4.2：保存即自动测试，不用用户自己找测试按钮；结果如实展示。
+    // 保存即自动测试，不用用户自己找测试按钮；结果如实展示。
     try {
       await invoke('cmd_test_connector_config',{id:saved.id});
       showToast(`${config.name} ${uiText('已连接')}`);
@@ -2028,7 +2028,7 @@ async function loadChannelConfigs() {
         const title=document.createElement('strong'); title.textContent=config.name;
         const status=document.createElement('div');
         // 诚实状态：通道本版只有认证测试，没有数据同步——"ready"如实显示为仅认证通过；
-        // "auth_failed"=凭证被第三方拒绝（Today 范式 reauthorization_required），重试无效需重新填写凭证。
+        // "auth_failed"=凭证被第三方拒绝（成熟范式 reauthorization_required），重试无效需重新填写凭证。
         status.textContent=`${channelProviderLabel(config.provider)} · ${config.space === 'life' ? uiText('生活') : uiText('工作')} · ${config.enabled ? uiText('已启用') : uiText('已停用')} · ${config.status === 'ready' ? uiText('仅认证通过') : config.status === 'permission_limited' ? uiText('已连接但缺权限') : config.status === 'auth_failed' ? uiText('凭证被拒绝，需重新连接') : config.status}`;
         const account=document.createElement('small'); account.textContent=config.account_id;
         const actions=document.createElement('div'); actions.className='row';
@@ -2048,7 +2048,7 @@ async function loadChannelConfigs() {
           });
         }
         button(uiText('删除'),async()=>{
-          // Today 范式「断开范围声明」：确认框如实声明只删什么（真实数量）/保留什么/第三方口径。
+          // 成熟范式「断开范围声明」：确认框如实声明只删什么（真实数量）/保留什么/第三方口径。
           let scope=null;
           try{scope=await invoke('cmd_get_channel_disconnect_scope',{id:config.id});}catch(_){/* 查询失败退回通用口径，不冒充精确数字 */}
           const removed=[uiText('连接配置'),uiText('本机保存的凭证')];
@@ -2079,7 +2079,7 @@ document.getElementById('channel-editor').onsubmit = async event => {
     document.getElementById('channel-id').value=saved.id;
     document.getElementById('channel-secret').value='';
     document.getElementById('channel-result').textContent=uiText('已保存，正在自动测试认证…');
-    // Today §4.2：保存即自动测试认证；失败原因直接给出，不让用户自己排查。
+    // 保存即自动测试认证；失败原因直接给出，不让用户自己排查。
     try {
       const report=await invoke('cmd_test_channel_config',{id:saved.id});
       showToast(report.permission_note ? `${saved.name} ${uiText('已连接，但第三方账号缺权限')}` : report.session_count == null ? `${saved.name} ${uiText('已连接')}` : `${saved.name} ${uiText('已连接')}：${report.session_count} ${uiText('个会话')}`);
@@ -3266,7 +3266,7 @@ function appendMessage(containerId, role, content, timestamp) {
   return div;
 }
 
-// ── 外链授权四段式（设计哲学⑬：Paseo 实证范式落地） ────────────────
+// ── 外链授权四段式（设计哲学⑬：成熟客户端 实证范式落地） ────────────────
 // ① 分类：web 链接（http/https）直接经 cmd_open_external_link 打开系统浏览器；
 //    其他协议一律先授权（deny-by-default）。不可执行协议（javascript: 等）
 //    在 Rust 侧一律拒绝，前端也不渲染成链接之外的任何入口。
@@ -3464,7 +3464,7 @@ async function checkForUpdate() {
     const r = await invoke('cmd_check_update');
     if (r.error) { el.textContent = uiText('检查更新失败：') + r.error; return; }
     if (r.rollout_deferred != null) {
-      // 放量态（Paseo ④）：更新已发布但本机桶位尚未轮到——如实展示放量进度，独立于无更新分支
+      // 放量态（成熟客户端 ④）：更新已发布但本机桶位尚未轮到——如实展示放量进度，独立于无更新分支
       pendingUpdateVersion = null;
       el.textContent = uiText('发现新版本 v') + r.version +
         uiText('，分批放量中（本机批次 ') + r.rollout_bucket +
@@ -3497,7 +3497,7 @@ async function installUpdateNow() {
     el.textContent = uiText('更新失败：') + error;
   }
 }
-// ── 最小版本门控（Pachat ② 范式，第九章范式库） ──
+// ── 最小版本门控（成熟范式，第九章范式库） ──
 // 版本过低 → 钉住覆盖层（不提供关闭，宁可不让用）；网络不可达/服务器未声明/
 // 检查命令报错一律放行（后端如实审计，桌面应用不因网络抖动绑架用户）。
 async function initVersionGate() {

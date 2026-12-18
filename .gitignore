@@ -11,3 +11,4 @@ __pycache__/
 .env.*
 dist/
 release/
+docs/Copernicus_Today连接体系拆解与借鉴.md

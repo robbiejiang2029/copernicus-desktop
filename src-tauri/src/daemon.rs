@@ -2022,7 +2022,7 @@ pub async fn cmd_save_channel_config(
 }
 
 /// 通道测试失败：分类（凭证被拒/暂时失败）+ 已脱敏前的原始错误文本。
-/// 凭证被拒时「重试」永远不会成功，恢复路径是重新填写凭证（Today 范式
+/// 凭证被拒时「重试」永远不会成功，恢复路径是重新填写凭证（成熟范式
 /// reauthorization_required）；只有暂时失败才引导重试。
 #[derive(Debug, Clone)]
 pub struct ChannelTestError {
@@ -2278,7 +2278,7 @@ pub async fn cmd_test_channel_config(
     let secret = load_provider_key(&credential_ref)
         .ok_or_else(|| "系统凭证库中没有此通道密钥".to_string())?;
     let result = test_channel(&provider, &account_id, &secret).await;
-    // Pachat 范式（哲学⑬）：错误文本持久化前脱敏——已知密钥值替换 + 敏感键值对遮蔽，
+    // 成熟客户端 范式（哲学⑬）：错误文本持久化前脱敏——已知密钥值替换 + 敏感键值对遮蔽，
     // 供应商回显密钥时也不入 last_error 与审计。
     let redacted_error = result
         .as_ref()
@@ -2289,7 +2289,7 @@ pub async fn cmd_test_channel_config(
         .ok()
         .and_then(|report| report.permission_note.as_ref())
         .map(|note| crate::connection::redact_for_storage(note, &[&secret]));
-    // 四态落库（范式库 Today 账号状态机 reauthorization_required）：凭证被第三方
+    // 四态落库（成熟连接器账号状态机 reauthorization_required）：凭证被第三方
     // 拒绝=auth_failed（恢复路径=重新填写凭证，重试无效）；网络/限流类暂时失败=
     // error；认证通过但业务 scope 未开通=permission_limited；全通=ready。说明文本
     // 同样过脱敏。
@@ -2354,7 +2354,7 @@ pub async fn cmd_test_channel_config(
     })
 }
 
-/// Today 范式「断开范围声明」（2026-12-18 落地，哲学⑬ 第九章对照基准）：
+/// 成熟范式「断开范围声明」（2026-12-18 落地，哲学⑬ 第九章对照基准）：
 /// 断开确认前如实返回将被删除的本机数据规模与凭证状态，前端确认框据此声明
 /// 只删什么（真实数量）/保留什么/第三方口径；断开动作本身仍走
 /// cmd_delete_channel_config 并写 channel_revoked 审计（审计带 scope 明细）。
@@ -2497,7 +2497,7 @@ fn connector_signals(
 
 /// 在线通道信号：系统凭证库存在密钥视为已授权；缺失密钥表示等待用户完成授权，
 /// 此时测试状态不参与推导。凭证被第三方拒绝（auth_failed）映射授权过期信号——
-/// 恢复动作是重新填写凭证而非重试（Today 范式 reauthorization_required）；
+/// 恢复动作是重新填写凭证而非重试（成熟范式 reauthorization_required）；
 /// permission_limited 保留「已连接但缺权限」独立态，不降级成仅认证通过。
 fn channel_signals(
     enabled: bool,
@@ -2887,7 +2887,7 @@ pub async fn cmd_open_ollama_download() -> Result<(), String> {
 }
 
 /// 连接器/通道凭证控制台白名单（代码内常量，不接外部输入）。
-/// Paseo 式 fail-closed：不在清单一律拒绝打开。
+/// 成熟 fail-closed：不在清单一律拒绝打开。
 fn connector_console_url(platform: &str) -> Option<&'static str> {
     match platform {
         "feishu" => Some("https://open.feishu.cn/app"),
@@ -4022,7 +4022,7 @@ mod secretary_tests {
         assert_eq!(cursor, "cursor-2");
     }
 
-    // ── Today 范式「断开范围声明」（2026-12-18，第九章对照基准）──
+    // ── 成熟范式「断开范围声明」（2026-12-18，第九章对照基准）──
     #[test]
     fn disconnect_scope_declares_real_counts_then_delete_matches() {
         let db = Connection::open_in_memory().unwrap();
@@ -7936,7 +7936,7 @@ pub async fn cmd_execute_cli_adapter(
     run_cli_adapter(&app, &id, args, None, false).await
 }
 
-/// Pachat 式一句话派活：用户给出目标，执行入口自动登记带 goal 的任务，
+/// 成熟客户端 式一句话派活：用户给出目标，执行入口自动登记带 goal 的任务，
 /// 全部既有闸门（授权位、档位、白名单、目录、预算、审批）不变。
 /// goal 在这里校验并清洗；审批分支把 goal 随 payload 带回，审批通过重放不丢失。
 #[tauri::command]
@@ -8409,7 +8409,7 @@ pub struct AgentDetectionReport {
 }
 
 /// 自动检测本机已安装的常见 CLI Agent 与 AI 客户端
-/// （Today §4.4：自动检测已安装应用、Agent、CLI），
+/// （自动检测已安装应用、Agent、CLI），
 /// 供界面一键以只读档接入。默认授权目录取用户主目录，只读档不执行任何任务，
 /// 升级档位时会要求重新确认目录。
 #[tauri::command]

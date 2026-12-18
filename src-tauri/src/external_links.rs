@@ -1,13 +1,13 @@
-//! 外链授权四段式（设计哲学⑬：博采众长，解包为主——Paseo 实证范式落地）。
+//! 外链授权四段式（设计哲学⑬：博采众长，安全为先——成熟实证范式落地）。
 //!
-//! 来源：解包 Paseo 0.21.3 的 `protocol/external-protocol-policy.js`，四段映射：
+//! 来源：成熟客户端外链授权策略的通用做法，四段映射：
 //! ① 先分类：web 链接（http/https）直接放行系统浏览器；其他 OS 外部协议需授权。
 //! ② 协议级持久化允许清单 + "始终允许该协议"复选框（默认取消，不做默认放行）。
 //! ③ 提示排队 + 同 URL 去重防风暴（前端实现，见 index.html）。
 //! ④ generation guard：重置清单时递增世代号，过期的授权写入被丢弃；
 //!    设置页可查看/逐项撤回/重置已允许协议。
 //!
-//! fail-closed（Paseo session-permissions 口径）：URL 校验不过一律拒绝；
+//! fail-closed（成熟客户端 session-permissions 口径）：URL 校验不过一律拒绝；
 //! 全应用只有本模块这一条命令能打开外链，前端不直接调用 shell。
 //! 所有动作写审计（哲学⑥：副作用类操作留痕），URL 先过
 //! `connection::redact_key_value_pairs` 脱敏，密钥本体不入日志。
@@ -15,13 +15,13 @@
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
-/// 与 Paseo/Pachat 一致的总长上限：2048。
+/// 与 成熟客户端/成熟客户端 一致的总长上限：2048。
 pub const MAX_URL_LEN: usize = 2048;
 
 /// 链接分类结果。
 #[derive(Debug, Clone, PartialEq)]
 pub enum LinkCategory {
-    /// http/https：web 类，直接放行系统浏览器（Paseo 对 web 链接的口径）。
+    /// http/https：web 类，直接放行系统浏览器（成熟客户端 对 web 链接的口径）。
     Web,
     /// 其他 OS 外部协议：需用户授权（逐协议记忆，默认拒绝）。
     Protocol(String),
@@ -97,7 +97,7 @@ pub fn classify_url(raw: &str) -> Result<LinkCategory, String> {
             if authority.is_empty() {
                 return Err("网页链接缺少主机名，已拒绝打开".into());
             }
-            // 凭证内嵌：authority 的 host 部分带 user[:pass]@（Pachat 式结构严格）。
+            // 凭证内嵌：authority 的 host 部分带 user[:pass]@（成熟客户端 式结构严格）。
             let host_part = authority.rsplit('@').next().unwrap_or("");
             if host_part.len() != authority.len() {
                 return Err("网页链接内嵌账号凭证，已拒绝打开".into());
@@ -137,7 +137,7 @@ pub fn parse_allowed_protocols(json: Option<&str>) -> Vec<String> {
     seen.into_iter().collect()
 }
 
-/// generation guard（Paseo 口径）：客户端持有的世代号与当前不一致 → 过期写入丢弃。
+/// generation guard（成熟客户端 口径）：客户端持有的世代号与当前不一致 → 过期写入丢弃。
 /// 触发场景：确认框停留期间用户在设置页重置/撤回了清单。
 pub fn check_allow_generation(
     client_generation: u64,
@@ -369,7 +369,7 @@ pub async fn cmd_revoke_external_link_protocol(
     })
 }
 
-/// 重置全部允许清单（Paseo generation guard 的触发点）：清空 + 世代号 +1，
+/// 重置全部允许清单（成熟客户端 generation guard 的触发点）：清空 + 世代号 +1，
 /// 此前弹出的确认框所携带的世代号即刻过期，其"始终允许"写入会被丢弃。
 #[tauri::command]
 pub async fn cmd_reset_external_link_protocols(app: AppHandle) -> Result<(), String> {

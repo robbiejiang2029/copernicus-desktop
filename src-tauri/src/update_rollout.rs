@@ -1,4 +1,4 @@
-//! 更新放量策略（Paseo ④ app-update-pacing/rollout 范式，第九章范式库）。
+//! 更新放量策略（app-update-pacing/rollout 成熟范式，第九章范式库）。
 //!
 //! 服务器在 latest.json 顶层可选声明 `rollout_percent`（0–100 整数）：
 //! 新版本不一次性推给全部用户，而是按机器稳定桶位分批放量。

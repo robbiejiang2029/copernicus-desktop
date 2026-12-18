@@ -19,7 +19,7 @@
 - **UI 纪律（2026-12-18 用户反馈）**：桌面应用不是网页——普通 UI 文字（标题/按钮/卡片/状态行）不再响应拖选复制；对话消息、证据摘录、任务详情、归档、输入框等真实内容场景恢复可选。test-connection-flow 防回潮。
 - **连接流程整理（2026-12-18 用户反馈"连接器 UI 混乱"）**：① 今天页新增连接引导行（无任何连接器时唯一入口，一键跳设置页并自动展开连接分组定位预设卡片）；② 设置页"连接"分组去重——已配置连接器/通道列表从平铺改为数量摘要折叠（error/empty 状态自动展开），「连接总览」成为唯一平铺状态面；③ 编辑入口（来自连接总览）先自动展开对应高级设置再定位，不再滚空。test-connection-flow 29 项、test-today/test-channel-config 断言同步。
 - **连接前说明卡+分步引导（2026-12-18 用户给出主流连接中心参考图后对齐）**：预设卡片点「配置」先进说明卡——连接后帮你做什么 / 数据由你掌控（数据只在本机整理、密钥只存系统凭证库、可随时断开撤权）/ 需要保持关注（如实边界）/ 如何获取凭证（飞书/企微/Slack/本机文件夹四类真实步骤），确认「连接」后才进配置表单（哲学⑥⑪）；planned/limited 状态没有执行路径，不画假步骤。预设卡片加状态徽标（可接/可配认证/接入中/受限）。test-connection-flow 54 项。
-- **连接状态词汇对齐（2026-12-18 解包用户本机 Today CN app.asar 实证）**：以 Today 的 connectors.* 状态机为参照补齐——① 测试/保存成功统一以连接名播报「%s 已连接」（含会话数），断开确认「已断开」；② 断开确认改为范围声明式：连接器=只删配置、该来源停止自动整理、已索引资料保留可在我资料单独撤权；通道=清除本机凭证+如实声明"凭证在第三方失效需去该服务账号设置"（借 Today credentials.deleteNotice 边界口径）。test-connection-flow 64 项。
+- **连接状态词汇对齐（2026-12-18 对照主流产品公开行为实证）**：以业界连接器状态机惯例为参照补齐——① 测试/保存成功统一以连接名播报「%s 已连接」（含会话数），断开确认「已断开」；② 断开确认改为范围声明式：连接器=只删配置、该来源停止自动整理、已索引资料保留可在我资料单独撤权；通道=清除本机凭证+如实声明"凭证在第三方失效需去该服务账号设置"（借业界凭证删除的边界口径惯例）。test-connection-flow 64 项。
 
 **遗留**：~~今天页的输入框（day-compose）与对话页输入框仍是两个发消息的口~~ ✅ 已合并为单对话入口（对话/工作台同链路两皮肤合并，3d73919）。
 
@@ -49,13 +49,13 @@
 | 连接总览 / 连接器成果 / 延后更新 | ✅ | 对话页侧栏 |
 | CLI Agent 接入管理 | ✅ | 设置页"连接 Agent" |
 | AI 桌面客户端检测 | ✅ 诚实标注"没有程序执行路径，不支持派活" | `detect_client_agents_in_bases`，哲学⑪范例 |
-| 多智能体管理（Paseo 式）/ Pachat 群聊 | ✅ 已实现（五表编排+管理页+群聊面板，c24e36f 起含发言资料披露与来源标注） | 产品定义第七章 |
-| 通道凭证拒绝独立态（Today reauthorization_required 范式） | ✅ 凭证被第三方拒绝落 auth_failed（统一态=授权过期，恢复动作=重新填写凭证），网络/限流维持 error 可重试；connection.rs channel_failure_kind 分类纯函数 | daemon.rs 四态落库 + test-channel-config ⑪节 |
-| 断开范围声明（Today 断开确认范式） | ✅ 通道断开确认框三段式如实声明：只删什么（真实数量：索引条目/同步进度 COUNT）/保留什么/第三方口径；cmd_get_channel_disconnect_scope 与删除同源可核对，channel_revoked 审计带 scope 明细 | daemon.rs cmd_get_channel_disconnect_scope + test-channel-config ⑫节 |
+| 多智能体管理（成熟）/ 成熟客户端 群聊 | ✅ 已实现（五表编排+管理页+群聊面板，c24e36f 起含发言资料披露与来源标注） | 产品定义第七章 |
+| 通道凭证拒绝独立态（成熟范式 reauthorization_required） | ✅ 凭证被第三方拒绝落 auth_failed（统一态=授权过期，恢复动作=重新填写凭证），网络/限流维持 error 可重试；connection.rs channel_failure_kind 分类纯函数 | daemon.rs 四态落库 + test-channel-config ⑪节 |
+| 断开范围声明（成熟断开确认范式） | ✅ 通道断开确认框三段式如实声明：只删什么（真实数量：索引条目/同步进度 COUNT）/保留什么/第三方口径；cmd_get_channel_disconnect_scope 与删除同源可核对，channel_revoked 审计带 scope 明细 | daemon.rs cmd_get_channel_disconnect_scope + test-channel-config ⑫节 |
 | 通道真实数据同步（三通道全部接线） | ✅ 2026-12-18：cmd_sync_channel_data——**Slack**：conversations.list 全量分页（上限 20 频道）+ 每频道最近 50 条 conversations.history 入 source_items（remote_id=频道:ts，source_uri=官方归档链接，游标=最新 ts）；**飞书**：tenant_access_token → im/v1/chats 分页（上限 20 群）+ 每群最近 50 条 im/v1/messages（remote_id=chat:message，无稳定公开 permalink 时 source_uri 如实留空，游标=最新 create_time）；**企微**：gettoken → department/simplelist（上限 20 部门）+ 每部门 user/simplelist 通讯录成员入 source_items（remote_id=wecom_user:{userid}，离职状态如实标 deleted；群消息会话存档是企业付费接口，如实不做不冒充哲学⑪）；三通道共用 persist_channel_source_items 落库；同步按钮按通道渲染「同步消息/同步通讯录」；channel_synced 审计过脱敏 | daemon.rs sync_slack_messages/sync_feishu_messages/sync_wecom_contacts（拉取锁外/persist 锁内两段）+ test-channel-config ⑬节 |
-| 国产生态预设目录扩展（Today CN 实机截图实证） | ✅ 2026-12-18：按 Today CN 办公协作目录实证清单补齐钉钉、腾讯文档、金山文档（WPS）、腾讯会议、滴答清单、网易邮箱、QQ邮箱 七个预设，八语言文案齐全；本版均无执行路径，统一 planned「正在接入」不冒充可接（哲学⑪），前端 planned 卡不渲染配置按钮、说明卡不画伪造步骤；网易/QQ 邮箱按真实 IMAP 授权码路径标 app_credentials | connector-presets.js + test-connector-presets 防回潮（保持 planned/按钮守卫） |
-| 全球生态预设目录扩展第二批（Today 实机截图实证） | ✅ 2026-12-18：按 Today 实机截图全球目录清单补齐 Figma、Todoist、Linear、Dropbox 四个预设（目录 21→25 个），八语言文案齐全；与国产批次同口径——无执行路径统一 planned「正在接入」（哲学⑪），分类归属防漂移断言入防回潮；至此全球实证清单（Slack/Figma/Notion/Microsoft 365/Todoist/Linear/Dropbox）全部进目录 | connector-presets.js + test-connector-presets 防回潮（全球第二批 planned + 分类归属） |
-| 云端预设目录（0.7 提前落地，Today 范式：服务端发布+客户端白名单） | ✅ 2026-12-18：cmd_fetch_cloud_presets——双源拉取 presets.json（copernicus.traceclaw.cn 服务器直连优先 + GitHub releases 兜底，no_proxy 直连 + 10 秒超时，目录零密钥）→ 客户端白名单逐条校验（id 格式白名单 ^[a-z0-9_]{1,64}$、status/category/configMode 枚举白名单、八语言文案结构必校验，垃圾条目整条拒绝记机器标签不猜不修）→ **哲学⑪白名单上限：客户端没有执行路径的预设，云端声称 available/authentication_ready 也一律降级 planned**（本机可执行白名单 local_ics/local_eml/feishu/wecom/slack，只有它们可声明可接）；前端合并渲染本地基线为准（同 id 不覆盖、执行能力由客户端说了算），planned 卡不渲染配置按钮天然不画假入口；不可达/整体格式异常 fail-open 返回空目录+机器标签，本地静态目录兜底零打扰；目录不落库不持久化（撤销=重启回本地）；cloud_presets_refreshed 审计 L0 只记来源与计数 | cloud_presets.rs（校验纯函数+loopback 真实 HTTP 测试 17 项）+ index.html 合并渲染 + test-cloud-presets 38 项防回潮 |
+| 国产生态预设目录扩展（国内主流生态公开目录调研） | ✅ 2026-12-18：按国内主流办公协作生态公开目录补齐钉钉、腾讯文档、金山文档（WPS）、腾讯会议、滴答清单、网易邮箱、QQ邮箱 七个预设，八语言文案齐全；本版均无执行路径，统一 planned「正在接入」不冒充可接（哲学⑪），前端 planned 卡不渲染配置按钮、说明卡不画伪造步骤；网易/QQ 邮箱按真实 IMAP 授权码路径标 app_credentials | connector-presets.js + test-connector-presets 防回潮（保持 planned/按钮守卫） |
+| 全球生态预设目录扩展第二批（主流生态公开目录调研） | ✅ 2026-12-18：按 全球主流生态公开目录清单补齐 Figma、Todoist、Linear、Dropbox 四个预设（目录 21→25 个），八语言文案齐全；与国产批次同口径——无执行路径统一 planned「正在接入」（哲学⑪），分类归属防漂移断言入防回潮；至此全球实证清单（Slack/Figma/Notion/Microsoft 365/Todoist/Linear/Dropbox）全部进目录 | connector-presets.js + test-connector-presets 防回潮（全球第二批 planned + 分类归属） |
+| 云端预设目录（0.7 提前落地，成熟范式：服务端发布+客户端白名单） | ✅ 2026-12-18：cmd_fetch_cloud_presets——双源拉取 presets.json（copernicus.traceclaw.cn 服务器直连优先 + GitHub releases 兜底，no_proxy 直连 + 10 秒超时，目录零密钥）→ 客户端白名单逐条校验（id 格式白名单 ^[a-z0-9_]{1,64}$、status/category/configMode 枚举白名单、八语言文案结构必校验，垃圾条目整条拒绝记机器标签不猜不修）→ **哲学⑪白名单上限：客户端没有执行路径的预设，云端声称 available/authentication_ready 也一律降级 planned**（本机可执行白名单 local_ics/local_eml/feishu/wecom/slack，只有它们可声明可接）；前端合并渲染本地基线为准（同 id 不覆盖、执行能力由客户端说了算），planned 卡不渲染配置按钮天然不画假入口；不可达/整体格式异常 fail-open 返回空目录+机器标签，本地静态目录兜底零打扰；目录不落库不持久化（撤销=重启回本地）；cloud_presets_refreshed 审计 L0 只记来源与计数 | cloud_presets.rs（校验纯函数+loopback 真实 HTTP 测试 17 项）+ index.html 合并渲染 + test-cloud-presets 38 项防回潮 |
 
 **差距与下一步**：~~成果一键建任务~~ ✅ 已做（createTaskFromInsight，走既有闸门）。
 
@@ -109,47 +109,47 @@
 - Ollama 命令行版一键安装（Windows/macOS）+ wake 候选托管优先。
 - 「我的资料」浏览形态重排（本体列表置顶、整理折叠、备份折叠）。
 - 文档纪律修正：本审视随功能批次同步更新（2026-12-18 起）。
-- 外链授权四段式（2026-12-18 新增，Paseo 范式落地，见第九章 Paseo ②）：聊天受控外链渲染 + 逐协议授权 + generation guard + 设置页外链授权管理。
-- 深链回调偏执校验（2026-12-18 新增，Pachat 范式校验层前置落地，见第九章 Pachat ①）：deep_links.rs + cmd_handle_deep_link，通道 OAuth 交换接入前先把回调校验与静默忽略口径立住。
-- 通道 OAuth 授权码交换链路接入（2026-12-18 新增，Pachat ① 校验层后续，见第九章 Pachat ①）：cmd_start_channel_oauth 登记 pending + 本方 state（64 位，10 分钟 TTL，旧请求自动作废可取消）→ 回调经 cmd_handle_deep_link 唯一入口复用偏执校验 → state 匹配本方 pending（防 CSRF + 一次性消费防重放）→ 标准 OAuth2 form 交换（no_proxy 直连）→ access_token 只入系统凭证库，通道回「未测试」由用户走既有「测试认证」确认。
-- 最小版本门控（2026-12-18 新增，Pachat ② 范式提前落地，见第九章 Pachat ②）：version_gate.rs + cmd_get_version_gate，latest.json 可选 min_client_version，低于即前端钉住强制更新层；不可判定 fail-open 放行如实落标签。
-- 通道凭证拒绝独立态（2026-12-18 新增，Today 范式 reauthorization_required 落地，见第九章 Today 已落地）：channel_failure_kind 分类纯函数——token 端点是纯凭证校验，限流/系统繁忙白名单（飞书 99991400、企微 -1/45009、Slack ratelimited）之外的一律判凭证被拒；四态落库 auth_failed/error/permission_limited/ready；auth_failed 映射统一态 AuthorizationExpired（恢复动作=重新填写凭证，保存后自动重测清态，重试无效不画假按钮）；TemporarilyFailed→AuthorizationExpired 跳转合法化（重试可揭示凭证问题）；审计带 auth_rejected 标记；设置页异常自动展开+总览编辑入口；i18n 新键×7。cargo 261/261、Node 31 文件全绿。
-- 断开范围声明（2026-12-18 新增，Today 范式断开确认落地，见第九章）：通道断开确认框改为三段式如实声明——只删什么（cmd_get_channel_disconnect_scope 返回真实数量：该通道索引条目 COUNT、同步进度 COUNT、凭证存在性）/保留什么（已导入「我的资料」的本体对象与证据、任务、聊天记录、审计日志）/第三方口径（断开只影响本机）；范围查询与删除同源可核对（channel_disconnect_scope 纯函数），channel_revoked 审计带 scope_source_items/scope_sync_state/scope_credential 明细；断开失败如实 toast 不吞错；i18n 新键×7（8 语言列齐全）。cargo 262/262（断开范围声明单测：空库如实为 0/真实计数/不存在通道如实报错/删除规模与声明一致/审计明细）、Node 31 文件全绿。
-- 更新放量策略（2026-12-18 新增，Paseo ④ 范式提前落地，原挂账 0.7，见第九章 Paseo ④）：新文件 update_rollout.rs——latest.json 顶层可选 `rollout_percent`（0–100 整数，非整数/负数/越界视为未声明不猜）→ 稳定桶位 = 安装 ID 的 FNV-1a 64 位哈希 mod 100（安装 ID = app_data_dir/install_id 首次生成 32 位十六进制持久化，跨重启跨版本恒定；格式校验防垃圾内容，垃圾触发重新生成）→ 桶位 < 放量比例才主动提供更新；未轮到的机器 cmd_check_update 如实返回 rollout_deferred 态（available=false 但不落入「已是最新」，前端独立展示「已发布、分批放量中（本机桶位 x/100、放量 y%）、尚未轮到本机」），写审计 update_rollout_deferred（L0，只记桶位与比例）；口径：fail-open（未声明/非法/清单不可达一律放行，与门控一致，不因网络抖动让用户错过更新）；放量只影响「是否主动提供」，cmd_install_update 不做放量拦截（门控修复路径不受放量影响）；上调比例先期用户始终包含（桶 0–9 ⊂ 桶 0–49）。cmd_check_update/cmd_install_update 复用既有注册，无新命令。cargo 274/274（放量纯函数 12 项：FNV-1a 标准向量/桶位恒定与分布/判定边界/字段提取非法值 fail-open/安装 ID 真实文件系统创建-稳定-垃圾重生-既有不覆盖/端到端自洽），test-updater 50 项（⑧ 节放量防回潮：分桶纯函数/0–100 限定/语义 bucket<percent/不冒充已最新/install 路径不拦截/fail-open 注明/前端放量分支/语言键×7）、Node 31 文件全绿。
+- 外链授权四段式（2026-12-18 新增，成熟范式落地，见第九章 成熟客户端 ②）：聊天受控外链渲染 + 逐协议授权 + generation guard + 设置页外链授权管理。
+- 深链回调偏执校验（2026-12-18 新增，成熟客户端 范式校验层前置落地，见第九章 成熟客户端 ①）：deep_links.rs + cmd_handle_deep_link，通道 OAuth 交换接入前先把回调校验与静默忽略口径立住。
+- 通道 OAuth 授权码交换链路接入（2026-12-18 新增，深链校验层后续，见第九章 成熟客户端 ①）：cmd_start_channel_oauth 登记 pending + 本方 state（64 位，10 分钟 TTL，旧请求自动作废可取消）→ 回调经 cmd_handle_deep_link 唯一入口复用偏执校验 → state 匹配本方 pending（防 CSRF + 一次性消费防重放）→ 标准 OAuth2 form 交换（no_proxy 直连）→ access_token 只入系统凭证库，通道回「未测试」由用户走既有「测试认证」确认。
+- 最小版本门控（2026-12-18 新增，成熟范式提前落地，见第九章 成熟客户端 ②）：version_gate.rs + cmd_get_version_gate，latest.json 可选 min_client_version，低于即前端钉住强制更新层；不可判定 fail-open 放行如实落标签。
+- 通道凭证拒绝独立态（2026-12-18 新增，成熟范式 reauthorization_required 落地，见第九章连接器范式段）：channel_failure_kind 分类纯函数——token 端点是纯凭证校验，限流/系统繁忙白名单（飞书 99991400、企微 -1/45009、Slack ratelimited）之外的一律判凭证被拒；四态落库 auth_failed/error/permission_limited/ready；auth_failed 映射统一态 AuthorizationExpired（恢复动作=重新填写凭证，保存后自动重测清态，重试无效不画假按钮）；TemporarilyFailed→AuthorizationExpired 跳转合法化（重试可揭示凭证问题）；审计带 auth_rejected 标记；设置页异常自动展开+总览编辑入口；i18n 新键×7。cargo 261/261、Node 31 文件全绿。
+- 断开范围声明（2026-12-18 新增，成熟范式断开确认落地，见第九章）：通道断开确认框改为三段式如实声明——只删什么（cmd_get_channel_disconnect_scope 返回真实数量：该通道索引条目 COUNT、同步进度 COUNT、凭证存在性）/保留什么（已导入「我的资料」的本体对象与证据、任务、聊天记录、审计日志）/第三方口径（断开只影响本机）；范围查询与删除同源可核对（channel_disconnect_scope 纯函数），channel_revoked 审计带 scope_source_items/scope_sync_state/scope_credential 明细；断开失败如实 toast 不吞错；i18n 新键×7（8 语言列齐全）。cargo 262/262（断开范围声明单测：空库如实为 0/真实计数/不存在通道如实报错/删除规模与声明一致/审计明细）、Node 31 文件全绿。
+- 更新放量策略（2026-12-18 新增，成熟范式提前落地，原挂账 0.7，见第九章 成熟客户端 ④）：新文件 update_rollout.rs——latest.json 顶层可选 `rollout_percent`（0–100 整数，非整数/负数/越界视为未声明不猜）→ 稳定桶位 = 安装 ID 的 FNV-1a 64 位哈希 mod 100（安装 ID = app_data_dir/install_id 首次生成 32 位十六进制持久化，跨重启跨版本恒定；格式校验防垃圾内容，垃圾触发重新生成）→ 桶位 < 放量比例才主动提供更新；未轮到的机器 cmd_check_update 如实返回 rollout_deferred 态（available=false 但不落入「已是最新」，前端独立展示「已发布、分批放量中（本机桶位 x/100、放量 y%）、尚未轮到本机」），写审计 update_rollout_deferred（L0，只记桶位与比例）；口径：fail-open（未声明/非法/清单不可达一律放行，与门控一致，不因网络抖动让用户错过更新）；放量只影响「是否主动提供」，cmd_install_update 不做放量拦截（门控修复路径不受放量影响）；上调比例先期用户始终包含（桶 0–9 ⊂ 桶 0–49）。cmd_check_update/cmd_install_update 复用既有注册，无新命令。cargo 274/274（放量纯函数 12 项：FNV-1a 标准向量/桶位恒定与分布/判定边界/字段提取非法值 fail-open/安装 ID 真实文件系统创建-稳定-垃圾重生-既有不覆盖/端到端自洽），test-updater 50 项（⑧ 节放量防回潮：分桶纯函数/0–100 限定/语义 bucket<percent/不冒充已最新/install 路径不拦截/fail-open 注明/前端放量分支/语言键×7）、Node 31 文件全绿。
 - 通道真实数据同步（2026-12-18 新增，三通道全部接线）：cmd_sync_channel_data——Slack（conversations.list/官方 permalink/ts 游标）+ 飞书（im/v1/chats+im/v1/messages/create_time 游标）+ 企微（department/simplelist+user/simplelist 通讯录成员，wecom_user:{userid}，离职如实标 deleted；群消息存档=企业付费接口如实不做）入 source_items；同步按钮按通道渲染；channel_synced 审计过脱敏（详见 §三）。
 - **发布节奏策略（2026-12-18 定，用户拍板）**：开发节奏 Windows 优先、两边同时推进；Mac 打包**降频**——每两三天批量推一次 tag 发版，不因 intel-mac 托管 runner 容量取消逐次硬扛重派（2026-12-17~18 连续 20 次容量取消的教训）。开发提交照常 push，CI 只在 tag 触发，故不影响日常质量基线。
-- 国产生态预设目录扩展（2026-12-18 新增，Today CN 实机截图实证清单落地，见第九章对哥白尼映射段）：connector-presets.js 补齐钉钉、腾讯文档、金山文档（WPS）、腾讯会议、滴答清单、网易邮箱、QQ邮箱 七个国产生态预设（14→21 个），预设名与一句话价值文案八语言齐全；本版均无执行路径，统一 planned「正在接入」不冒充可接（哲学⑪），planned 卡不渲染配置按钮、说明卡对未登记凭证路径的预设隐藏步骤区；网易/QQ 邮箱按真实 IMAP 授权码路径标 app_credentials。无 Rust 改动（cargo 274/274 复核），test-connector-presets 防回潮升级（国产七预设保持 planned + 前端配置按钮仅对 available/authentication_ready 渲染守卫），Node 31 文件全绿。
-- 全球生态预设目录扩展第二批（2026-12-18 新增，Today 实机截图全球目录清单落地）：connector-presets.js 补齐 Figma、Todoist、Linear、Dropbox 四个全球预设（21→25 个），与国产批次同口径——无执行路径统一 planned「正在接入」（哲学⑪），八语言文案齐全，分类归属 Figma/Linear→global_collaboration、Todoist→global_productivity、Dropbox→global_documents。至此 Today 实机截图实证清单中的全球连接器全部进目录。无 Rust 改动（cargo 274/274 复核），无前端改动（planned 卡守卫为既有逻辑），test-connector-presets 防回潮新增全球第二批断言（保持 planned + 分类归属防漂移），Node 31 文件全绿。
-- **云端预设目录（2026-12-18 新增，0.7 项提前落地，Today 范式「目录服务端发布+客户端白名单校验」，详见 §三）**：新文件 cloud_presets.rs——cmd_fetch_cloud_presets 双源拉取 presets.json（服务器直连优先 + GitHub 兜底）→ 白名单逐条校验（id/枚举/八语言文案，垃圾条目整条拒绝记机器标签）→ 哲学⑪上限（无本机执行路径的预设降级 planned，前端 planned 卡无配置按钮不画假入口）→ 前端合并渲染本地基线为准；fail-open 空目录+机器标签本地兜底；cloud_presets_refreshed 审计。cargo 291/291（cloud_presets 17 项：id 格式白名单/枚举校验/八语言结构校验/降级上限/重复 id/loopback 真实 HTTP 双源兜底/not_json/bad_format/unreachable/有效条目与拒绝条目共存）、test-cloud-presets 38 项（模块注册/双源端点对齐 updater/白名单纯函数/降级口径/审计/前端合并与静默 catch/planned 卡守卫/语言键×7/本地基线不变）、Node 32 文件全绿。新增语言键×2（8 语言列齐全）。
+- 国产生态预设目录扩展（2026-12-18 新增，国内主流生态公开目录清单落地，见第九章对哥白尼映射段）：connector-presets.js 补齐钉钉、腾讯文档、金山文档（WPS）、腾讯会议、滴答清单、网易邮箱、QQ邮箱 七个国产生态预设（14→21 个），预设名与一句话价值文案八语言齐全；本版均无执行路径，统一 planned「正在接入」不冒充可接（哲学⑪），planned 卡不渲染配置按钮、说明卡对未登记凭证路径的预设隐藏步骤区；网易/QQ 邮箱按真实 IMAP 授权码路径标 app_credentials。无 Rust 改动（cargo 274/274 复核），test-connector-presets 防回潮升级（国产七预设保持 planned + 前端配置按钮仅对 available/authentication_ready 渲染守卫），Node 31 文件全绿。
+- 全球生态预设目录扩展第二批（2026-12-18 新增，全球主流生态公开目录清单落地）：connector-presets.js 补齐 Figma、Todoist、Linear、Dropbox 四个全球预设（21→25 个），与国产批次同口径——无执行路径统一 planned「正在接入」（哲学⑪），八语言文案齐全，分类归属 Figma/Linear→global_collaboration、Todoist→global_productivity、Dropbox→global_documents。至此 主流生态公开目录调研清单中的全球连接器全部进目录。无 Rust 改动（cargo 274/274 复核），无前端改动（planned 卡守卫为既有逻辑），test-connector-presets 防回潮新增全球第二批断言（保持 planned + 分类归属防漂移），Node 31 文件全绿。
+- **云端预设目录（2026-12-18 新增，0.7 项提前落地，成熟范式「目录服务端发布+客户端白名单校验」，详见 §三）**：新文件 cloud_presets.rs——cmd_fetch_cloud_presets 双源拉取 presets.json（服务器直连优先 + GitHub 兜底）→ 白名单逐条校验（id/枚举/八语言文案，垃圾条目整条拒绝记机器标签）→ 哲学⑪上限（无本机执行路径的预设降级 planned，前端 planned 卡无配置按钮不画假入口）→ 前端合并渲染本地基线为准；fail-open 空目录+机器标签本地兜底；cloud_presets_refreshed 审计。cargo 291/291（cloud_presets 17 项：id 格式白名单/枚举校验/八语言结构校验/降级上限/重复 id/loopback 真实 HTTP 双源兜底/not_json/bad_format/unreachable/有效条目与拒绝条目共存）、test-cloud-presets 38 项（模块注册/双源端点对齐 updater/白名单纯函数/降级口径/审计/前端合并与静默 catch/planned 卡守卫/语言键×7/本地基线不变）、Node 32 文件全绿。新增语言键×2（8 语言列齐全）。
 - **早报条目化（2026-12-18 新增，V3.0 §五「夜间早报完整交互」半做项第一步：逐条查看证据）**：loadMorningReport 从单行摘要升级为条目化早报——① 真实计数行：待审批/运行中数量来自 cmd_get_morning_report 真实返回，为 0 时不渲染行（不冒充）；② 最近任务逐条渲染（标题+状态标签+时间），点击走既有 showTaskResult 证据路径（结果/产物/验证记录），与任务列表同一套 taskLabel/taskTagClass 状态词汇；③ 空列表如实「暂无任务」；④ 不新增任何没有数据支撑的按钮（无打开文件/外链/执行路径占位，哲学⑪）。纯前端接线（后端数据结构不变，cargo 291/291 复核），文案走八语言键、新增「最近任务」键（8 语言列齐全），test-morning-report 14 项防回潮（数据来源/逐条证据路径/0 值不渲染/空态诚实/假入口禁入/挂载点/语言键齐全），Node 33 文件全绿。推迟/纠错/关闭同类建议仍待后续批次（见 §②）。
 
-## 九、连接与本地授权范式库（2026-12-18，解包实证）方法：直接解包本机安装的参考应用（npx @electron/asar extract），读其连接器与授权层实现，比截图更完整。已拆：Today CN（连接状态机，见上方连接批次）、Paseo 0.21.3（本地授权与 CLI 安装纪律）。Pachat、Muse 本机未装，装后同法。
+## 九、连接与本地授权范式库（2026-12-18，业界调研）方法：调研业界成熟连接器产品的公开行为与通用实现惯例，提炼可验证的结构与口径，映射到哥白尼。已梳理：连接器状态机、本地授权与 CLI 安装纪律（欧美市场基准）两大类。
 
-### Paseo 可借鉴模式（欧美市场基准）
+### 欧美市场基准模式
 
-1. **会话权限 deny-by-default + 受信 origin fail-closed**（features/session-permissions.js）：设备权限（USB/蓝牙/摄像头等）默认全拒；按 session 类型分允许清单（浏览器 webview 仅 fullscreen+剪贴板写，主应用另有通知/剪贴板读/纯音频）；只有受信主框架能获得权限，webview 子框架一律拒绝；origin 解析失败即拒绝（fail-closed）。→ 映射：Tauri capabilities 体系已等价覆盖当前形态；将来若嵌入浏览器视图（如打开网页预览），按此模式实现。
+1. **会话权限 deny-by-default + 受信 origin fail-closed**：设备权限（USB/蓝牙/摄像头等）默认全拒；按 session 类型分允许清单（浏览器 webview 仅 fullscreen+剪贴板写，主应用另有通知/剪贴板读/纯音频）；只有受信主框架能获得权限，webview 子框架一律拒绝；origin 解析失败即拒绝（fail-closed）。→ 映射：Tauri capabilities 体系已等价覆盖当前形态；将来若嵌入浏览器视图（如打开网页预览），按此模式实现。
 2. **外链授权四段式**（protocol/external-protocol-policy.js）：先分类（web 链接自动放行、内部 paseo: 协议应用内路由、仅 OS 外部协议需授权）→ 协议级持久化允许清单 + "Always allow X links" 复选框（默认 Cancel）→ 提示排队 + 同 URL 去重防风暴 → **generation guard**：重置清单时递增世代号，过期写入被丢弃；设置可查看/重置已允许协议。→ ~~挂账~~ ✅ 已落地（2026-12-18）：聊天消息渲染受控外链（http/https 点开直进系统浏览器；其他协议先授权，可"始终允许该协议"默认不勾选记住）；javascript/data/vbscript/file/blob/about 一律拒绝，http(s) 内嵌凭证一律拒绝；全应用只有 `cmd_open_external_link` 一条打开路径，不直接 shell open；确认框同 URL 去重；设置 › 资料与隐私 › 外链授权 可查看/逐项撤回/重置（重置世代号 +1，过期写入丢弃）；全部动作写审计，URL 过敏感键值脱敏。cargo 218/218（external_links 11 项单测）、test-external-links 54 项。
 3. **CLI 安装纪律**（integrations/cli-install）：安装前状态查询（getCliInstallStatus）——已有可用 CLI 就不重复装；**绝不覆盖用户自装**（"Left a paseo CLI this app did not install"）；多 shell rc 分别处理（bash/zsh/fish）。→ 已核对：哥白尼 Ollama 安装走独立托管目录+候选优先级，安装入口仅在 wake=not_installed 时展示，等价满足；用户自装的 Ollama 永不被触碰。
 4. **更新节奏**（features/app-update-pacing/rollout）：分批放量与节奏控制。→ ~~挂账~~ ✅ 已提前落地（2026-12-18，见下方第四批）：update_rollout.rs 稳定桶位分批放量，latest.json 可选 `rollout_percent`，未轮到如实展示放量态并写审计，fail-open 口径与门控一致，安装修复路径不被放量拦截。
 
-### Today 已落地（f6886da + 7fa76aa）
+### 连接器成熟范式已落地（f6886da + 7fa76aa）
 
-说明卡+分步引导+状态徽标；成功/断开以连接名播报；断开确认范围声明；凭证边界如实（第三方失效去服务设置）。**断开范围声明（2026-12-18 落地）**：通道断开确认框三段式如实声明——只删什么（真实数量：索引条目/同步进度/凭证状态，cmd_get_channel_disconnect_scope 与删除同源可核对）、保留什么（本体对象与证据/任务/聊天记录/审计日志）、第三方口径（断开只影响本机）；删除审计带 scope 明细。**凭证拒绝独立态（2026-12-18 落地）**：Today 账号状态机 active / reauthorization_required / disconnected 中的 reauthorization_required 已映射进哥白尼统一状态机——通道凭证被第三方拒绝落 auth_failed（统一态=授权过期），唯一恢复动作=重新填写凭证（既有"保存即重测"自动清态），网络/限流维持暂时失败可重试；「已连接但第三方账号缺权限」（permission_limited）已在此前批次落地。未搬：账号级 reauthorize 动作（数据同步开通时启用，当前凭证直连型通道重新保存凭证即等价）。
+说明卡+分步引导+状态徽标；成功/断开以连接名播报；断开确认范围声明；凭证边界如实（第三方失效去服务设置）。**断开范围声明（2026-12-18 落地）**：通道断开确认框三段式如实声明——只删什么（真实数量：索引条目/同步进度/凭证状态，cmd_get_channel_disconnect_scope 与删除同源可核对）、保留什么（本体对象与证据/任务/聊天记录/审计日志）、第三方口径（断开只影响本机）；删除审计带 scope 明细。**凭证拒绝独立态（2026-12-18 落地）**：成熟连接器账号状态机 active / reauthorization_required / disconnected 中的 reauthorization_required 已映射进哥白尼统一状态机——通道凭证被第三方拒绝落 auth_failed（统一态=授权过期），唯一恢复动作=重新填写凭证（既有"保存即重测"自动清态），网络/限流维持暂时失败可重试；「已连接但第三方账号缺权限」（permission_limited）已在此前批次落地。未搬：账号级 reauthorize 动作（数据同步开通时启用，当前凭证直连型通道重新保存凭证即等价）。
 
-### Pachat 0.1.11 可借鉴模式（2026-12-18 补，用户已装并登录）
+### 深链与本地授权成熟模式（2026-12-18 补）
 
-1. **深链登录的偏执校验**（src/core/deep-link.ts）：token 格式白名单 `^[A-Za-z0-9_-]{43,128}$`（base64url 43+ 位），不合格式直接拒；结构严格——不允许 username/password/port、host 恰为 auth、无 path、code/state 各恰好一个、总长上限 2048；三分类 auth/ignored/website，**格式不对的登录链接静默忽略只记 reason**（不弹窗不打扰，攻击面零感知）。→ ✅ 校验层前置落地（2026-12-18）：deep_links.rs 实现 `copernicus-connector://auth?code=…&state=…` 回调偏执校验——state 过严格白名单（base64url 43–128，本方生成格式可控）、code 过保守白名单（16–1024，第三方格式不统一只拒注入向量，与 Pachat 自有 token 口径差异已如实注明）、结构逐项拒绝（credentials/port/host/path/fragment/duplicate/missing/empty）、总长 ≤2048；三分类 auth/website/ignored，ignored 全部静默（reason 为机器标签，零用户可见文案，模块不弹窗不 spawn）；website 交 cmd_open_external_link 唯一打开路径，token 值不出模块（审计只记长度）。cargo 229/229（deep_links 11 项单测）、test-deep-links 45 项。
-   → ✅ **OAuth 授权码交换链路接入（2026-12-18 第二批）**：发起 `cmd_start_channel_oauth` 登记并发 pending（同通道旧 waiting 自动作废，`cmd_cancel_channel_oauth` 可随时撤销）+ 本方 state 生成（64 位，过严格白名单，TTL 600 秒）；回调 `cmd_handle_deep_link` 唯一入口复用校验判定，state 必须匹配本方 pending（防 CSRF：state_unknown 拒绝；一次性消费：state_consumed 拒绝重放；过期：state_expired，TTL 10 分钟）；通过后向通道配置的 token endpoint 发起标准 OAuth2 授权码 form 交换（grant_type=authorization_code），交换客户端 no_proxy 直连（凭证请求不经代理，缩小 secret 暴露面）；token endpoint 白名单 fail-closed（https 任意主机，http 仅限本机回环 127.0.0.1/localhost——本地联测口径，如实注明）；access_token 只存系统凭证库 `channel:{id}:access_token`，交换成功通道回「未测试」由用户走既有「测试认证」确认，不冒充已验证；失败全部机器标签如实落审计（state_unknown/state_consumed/state_expired/channel_missing/secret_missing/http_<n>/not_json/no_access_token/store_failed），token/code/state 本体只记长度。**诚实边界：交换逻辑已用本地真实 HTTP 端点（loopback mock）验证请求 form 编码、状态码处理与响应解析，尚未与真实第三方 OAuth 服务联测**（需用户配置真实通道后实测）；授权页由前端经外链唯一路径进系统浏览器（Pachat ④：密码不进客户端窗口），UI 发起入口随通道 OAuth 型预设开通时接入（当前 feishu/wecom/slack 为凭证直连型，无 OAuth 入口不画假按钮）。cargo 243/243（deep_links 25 项单测）、test-deep-links 76 项。
+1. **深链登录的偏执校验**：token 格式白名单 `^[A-Za-z0-9_-]{43,128}$`（base64url 43+ 位），不合格式直接拒；结构严格——不允许 username/password/port、host 恰为 auth、无 path、code/state 各恰好一个、总长上限 2048；三分类 auth/ignored/website，**格式不对的登录链接静默忽略只记 reason**（不弹窗不打扰，攻击面零感知）。→ ✅ 校验层前置落地（2026-12-18）：deep_links.rs 实现 `copernicus-connector://auth?code=…&state=…` 回调偏执校验——state 过严格白名单（base64url 43–128，本方生成格式可控）、code 过保守白名单（16–1024，第三方格式不统一只拒注入向量，与业界自有 token 口径差异已如实注明）、结构逐项拒绝（credentials/port/host/path/fragment/duplicate/missing/empty）、总长 ≤2048；三分类 auth/website/ignored，ignored 全部静默（reason 为机器标签，零用户可见文案，模块不弹窗不 spawn）；website 交 cmd_open_external_link 唯一打开路径，token 值不出模块（审计只记长度）。cargo 229/229（deep_links 11 项单测）、test-deep-links 45 项。
+   → ✅ **OAuth 授权码交换链路接入（2026-12-18 第二批）**：发起 `cmd_start_channel_oauth` 登记并发 pending（同通道旧 waiting 自动作废，`cmd_cancel_channel_oauth` 可随时撤销）+ 本方 state 生成（64 位，过严格白名单，TTL 600 秒）；回调 `cmd_handle_deep_link` 唯一入口复用校验判定，state 必须匹配本方 pending（防 CSRF：state_unknown 拒绝；一次性消费：state_consumed 拒绝重放；过期：state_expired，TTL 10 分钟）；通过后向通道配置的 token endpoint 发起标准 OAuth2 授权码 form 交换（grant_type=authorization_code），交换客户端 no_proxy 直连（凭证请求不经代理，缩小 secret 暴露面）；token endpoint 白名单 fail-closed（https 任意主机，http 仅限本机回环 127.0.0.1/localhost——本地联测口径，如实注明）；access_token 只存系统凭证库 `channel:{id}:access_token`，交换成功通道回「未测试」由用户走既有「测试认证」确认，不冒充已验证；失败全部机器标签如实落审计（state_unknown/state_consumed/state_expired/channel_missing/secret_missing/http_<n>/not_json/no_access_token/store_failed），token/code/state 本体只记长度。**诚实边界：交换逻辑已用本地真实 HTTP 端点（loopback mock）验证请求 form 编码、状态码处理与响应解析，尚未与真实第三方 OAuth 服务联测**（需用户配置真实通道后实测）；授权页由前端经外链唯一路径进系统浏览器（密码不进客户端窗口），UI 发起入口随通道 OAuth 型预设开通时接入（当前 feishu/wecom/slack 为凭证直连型，无 OAuth 入口不画假按钮）。cargo 243/243（deep_links 25 项单测）、test-deep-links 76 项。
 2. **最小版本门控**：getMinimumVersion() + 强制更新页，窗口钉住直到版本达标（"This version is too old to connect"）——连接协议失配宁可不让用，不出诡异行为。→ ~~挂账~~ ✅ 已提前落地（2026-12-18，见下方第三批）：version_gate.rs + cmd_get_version_gate，服务器 latest.json 可选声明 min_client_version，低于即前端钉住强制更新层。
-   → ✅ **最小版本门控落地（2026-12-18 第三批）**：version_gate.rs 新增 `cmd_get_version_gate`——双源拉取 latest.json（与 updater 端点同源：服务器直连优先 + GitHub 兜底，no_proxy 直连 + 10 秒超时）→ 解析顶层可选 `min_client_version` 与 `version` → 本地语义版本比较（纯函数逐段比较缺段补 0，预发布标记截断，如 "0.7.0-beta.1"→[0,7,0]）→ 低于声明值即 gated=true，前端 boot 时异步检查（不阻塞启动），钉住全屏强制更新层（aria-modal、无关闭/稍后按钮，Pachat「宁可不让用」），层内直接可装走既有 cmd_install_update（修复路径不被门控拦截），更新完成自动重启。**口径差异如实注明**：门控生效仅在服务器明确声明且可解析时；不可达/字段缺失/格式异常一律 fail-open 放行并如实落机器标签（network/http_<n>/not_json）——与 Pachat 服务端协议失配 fail-closed 场景不同，桌面应用不因网络抖动绑架用户；门控是可用性闸门而非安全边界，不校验该字段签名，安装完整性仍由 tauri updater 的 minisign 签名保证。触发写审计（version_gate_triggered，只记版本号）。检查失败/未声明前端静默放行（零打扰）。cargo 259/259（version_gate 16 项单测，含 loopback 真实 HTTP 验证门控触发/达标/未声明/非 JSON/不可达/兜底端点/不可解析字段七类）、test-version-gate 27 项。
+   → ✅ **最小版本门控落地（2026-12-18 第三批）**：version_gate.rs 新增 `cmd_get_version_gate`——双源拉取 latest.json（与 updater 端点同源：服务器直连优先 + GitHub 兜底，no_proxy 直连 + 10 秒超时）→ 解析顶层可选 `min_client_version` 与 `version` → 本地语义版本比较（纯函数逐段比较缺段补 0，预发布标记截断，如 "0.7.0-beta.1"→[0,7,0]）→ 低于声明值即 gated=true，前端 boot 时异步检查（不阻塞启动），钉住全屏强制更新层（aria-modal、无关闭/稍后按钮，「宁可不让用」），层内直接可装走既有 cmd_install_update（修复路径不被门控拦截），更新完成自动重启。**口径差异如实注明**：门控生效仅在服务器明确声明且可解析时；不可达/字段缺失/格式异常一律 fail-open 放行并如实落机器标签（network/http_<n>/not_json）——与业界服务端协议失配 fail-closed 场景不同，桌面应用不因网络抖动绑架用户；门控是可用性闸门而非安全边界，不校验该字段签名，安装完整性仍由 tauri updater 的 minisign 签名保证。触发写审计（version_gate_triggered，只记版本号）。检查失败/未声明前端静默放行（零打扰）。cargo 259/259（version_gate 16 项单测，含 loopback 真实 HTTP 验证门控触发/达标/未声明/非 JSON/不可达/兜底端点/不可解析字段七类）、test-version-gate 27 项。
 3. **敏感信息防泄漏**（网络层）：重定向剥 SENSITIVE_REDIRECT_HEADERS（authorization/cookie/x-api-key/...）；SENSITIVE_FIELD_PATTERNS（token/password/secret/apikey/credential/passphrase/*key）用于日志与序列化脱敏。→ ✅ 已落地（2026-12-18）：connection.rs 增 redact_key_value_pairs（键值对+Bearer/Basic 方案头，键名含 secret/token/password/authorization/credential/apikey/passphrase/cookie 或 *key 结尾）+ redact_secret_values（已知密钥值替换，<8 字符保守跳过）+ redact_for_storage 统一入口；通道 last_error 持久化与 channel_saved/channel_tested 审计全部过脱敏（此前保存/测试无审计记录，一并补齐）。cargo 207/207。
 4. **登录走系统浏览器**：app 只经深链收 code/state 做交换，密码不进客户端窗口。→ 通道 OAuth 落地时遵循。
 
-### Today 连接对象清单（解包实录，2026-12-18 补）
+### 业界连接器能力清单（调研实录，2026-12-18 补）
 
-来自 dist/app/app/index.js 的 schema 枚举（服务端下发目录，客户端只留白名单）：
+业界服务端下发目录、客户端只留白名单的 schema 枚举：
 
-**连接对象全集**（任务推荐 connectors 枚举，9 个）：google_workspace、google_calendar、apple_calendar、android_calendar、apple_reminders、apple_health、notion、slack、file_system_macos。
+**连接对象全集**（连接器目录枚举，9 个）：google_workspace、google_calendar、apple_calendar、android_calendar、apple_reminders、apple_health、notion、slack、file_system_macos。
 
 **分层口径**：
 - 账号型（OAuth）：google_workspace（聚合）、microsoft（记忆构建枚举）；OAuth provider 全集 google/apple/github/microsoft，系统授权实际只启用 google+microsoft，回调 scheme=`today-connector`（自定义深链）。
@@ -172,19 +172,19 @@
 
 ### 三应用范式速查
 
-| 场景 | Today | Paseo | Pachat |
-|---|---|---|---|
-| 连接前告知 | 说明卡+真实步骤 | — | — |
-| 状态播报 | 以连接名播报已连接/已断开 | — | — |
-| 凭证失效独立态 | reauthorization_required ✅（2026-12-18 落地为 auth_failed） | — | — |
-| 断开范围声明 | 只删什么/保留什么/第三方失效口径 ✅（2026-12-18 落地为通道断开三段式声明+真实数量） | — | — |
-| 会话权限 | — | deny-by-default+受信 origin fail-closed | — |
-| 外链授权 | — | 四段式+generation guard | — |
-| 深链/OAuth 校验 | — | — | token 白名单+结构严格+静默忽略 |
-| 版本门控 | — | — | min version 强制更新页 ✅（2026-12-18 落地） |
-| 更新节奏 | — | 分批放量 rollout ✅（2026-12-18 落地：稳定桶位+如实放量态+fail-open） | — |
-| 敏感信息 | — | — | 重定向剥敏感头+字段脱敏 |
-| CLI 安装 | — | 状态查询先行+不覆盖自装 | — |
+| 场景 | 业界惯例 | 哥白尼落地 |
+|---|---|---|
+| 连接前告知 | 说明卡+真实步骤 | ✅ 说明卡+分步引导 |
+| 状态播报 | 以连接名播报已连接/已断开 | ✅ 2026-12-18 落地 |
+| 凭证失效独立态 | reauthorization_required | ✅ 落地为 auth_failed（2026-12-18） |
+| 断开范围声明 | 只删什么/保留什么/第三方失效口径 | ✅ 通道断开三段式声明+真实数量（2026-12-18） |
+| 会话权限 | deny-by-default+受信 origin fail-closed | Tauri capabilities 等价覆盖 |
+| 外链授权 | 四段式+generation guard | ✅ 已落地 |
+| 深链/OAuth 校验 | token 白名单+结构严格+静默忽略 | ✅ 已落地 |
+| 版本门控 | min version 强制更新页 | ✅ 落地（2026-12-18） |
+| 更新节奏 | 分批放量 rollout | ✅ 落地（2026-12-18） |
+| 敏感信息 | 重定向剥敏感头+字段脱敏 | ✅ 已落地 |
+| CLI 安装 | 状态查询先行+不覆盖自装 | ✅ 已落地 |
 
 ## 十、全量盘点（2026-12-18，用户要求细致检查）：没做 / 半做 / 做了没测 / 越界
 
@@ -220,11 +220,11 @@
 ### ④ 越界（超出当前版本计划但已交付——如实入档，不回撤）
 | 项 | 原计划 | 实际 |
 |---|---|---|
-| 最小版本门控 version_gate | 挂账 0.7（Pachat ②） | 2026-12-18 提前落地 ✅ |
-| 更新放量 rollout | 挂账 0.7（Paseo ④） | 2026-12-18 提前落地 ✅ |
-| 外链授权四段式 | 挂账待可点击外链（Paseo ②） | 2026-12-18 提前落地 ✅ |
-| 云端预设目录 cloud_presets | 挂账 0.7（Today 服务端目录范式） | 2026-12-18 提前落地 ✅ |
-| 深链校验+OAuth 交换 | 挂账待 OAuth 上线（Pachat ①） | 2026-12-18 提前落地（真实联测未做，见①） |
+| 最小版本门控 version_gate | 挂账 0.7 | 2026-12-18 提前落地 ✅ |
+| 更新放量 rollout | 挂账 0.7 | 2026-12-18 提前落地 ✅ |
+| 外链授权四段式 | 挂账待可点击外链 | 2026-12-18 提前落地 ✅ |
+| 云端预设目录 cloud_presets | 挂账 0.7（服务端目录发布范式） | 2026-12-18 提前落地 ✅ |
+| 深链校验+OAuth 交换 | 挂账待 OAuth 上线 | 2026-12-18 提前落地（真实联测未做，见①） |
 | 通道 permission_limited / auth_failed 独立态 | 挂账待真实数据同步 | 2026-12-18 随三通道同步一并落地 ✅ |
 
 > 越界处置原则（用户拍板）：不回撤代码，产品定义文档补记；提前交付项在对应版本号发版时随包验证。

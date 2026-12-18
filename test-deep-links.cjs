@@ -1,4 +1,4 @@
-// test-deep-links.cjs —— 深链回调偏执校验防回潮（Pachat 0.1.11 范式前置落地）
+// test-deep-links.cjs —— 深链回调偏执校验防回潮（成熟客户端 0.1.11 范式前置落地）
 // ① token 格式白名单 ②结构严格（无凭证/port、host 恰为 auth、无 path、code/state 各一）
 // ③三分类 auth/website/ignored ④静默忽略只记 reason（零打扰）⑤token 值不出模块
 const fs = require('fs');
@@ -16,8 +16,8 @@ ok(libRs.includes('pub mod deep_links;'), 'deep_links 模块未声明');
 ok(libRs.includes('deep_links::cmd_handle_deep_link'), 'cmd_handle_deep_link 未注册 generate_handler');
 
 // 2. 偏执校验五要素之①——token 格式白名单
-ok(deepRs.includes('pub const MAX_URL_LEN: usize = 2048;'), '总长上限应为 2048（Pachat 口径）');
-ok(deepRs.includes('pub const STATE_MIN: usize = 43;'), 'state 下限应为 43（base64url Pachat 原口径）');
+ok(deepRs.includes('pub const MAX_URL_LEN: usize = 2048;'), '总长上限应为 2048（通用口径）');
+ok(deepRs.includes('pub const STATE_MIN: usize = 43;'), 'state 下限应为 43（base64url 通用口径）');
 ok(deepRs.includes('pub const STATE_MAX: usize = 128;'), 'state 上限应为 128');
 ok(/fn is_strict_state_token/.test(deepRs), 'state 严格白名单函数缺失');
 ok(/fn is_provider_code/.test(deepRs), 'code 保守白名单函数缺失');
@@ -60,7 +60,7 @@ for (const event of ['deep_link_auth_received', 'deep_link_website_seen', 'deep_
 }
 ok(deepRs.includes('write_audit'), '未走 daemon::write_audit');
 
-// 7b. OAuth 授权码交换链路（2026-12-18 接入，Pachat ① 校验层后续）
+// 7b. OAuth 授权码交换链路（2026-12-18 接入，深链校验层后续）
 ok(deepRs.includes('pub const OAUTH_TTL_SECS: i64 = 600;'), 'state TTL 应为 600 秒');
 ok(/fn new_oauth_state/.test(deepRs), 'state 生成函数缺失');
 ok(/generated_oauth_state_passes_strict_whitelist/.test(deepRs), '生成的 state 过严格白名单缺单测');

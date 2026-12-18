@@ -18,7 +18,7 @@ ok(css.includes('user-select:none!important; -webkit-user-select:none!important'
 for (const sel of ['#chat-messages', '#fs-chat-messages', '#legacy-chat-results', '#ontology-evidence', '#task-modal-body', 'input, textarea']) {
   ok(css.includes(sel), `恢复可选场景：${sel}`);
 }
-ok(css.includes('.preset-intro-section'), '连接说明卡内容区可复制（对齐 Today 范式：连接界面说明文字可选）');
+ok(css.includes('.preset-intro-section'), '连接说明卡内容区可复制（对齐 成熟范式：连接界面说明文字可选）');
 
 // ①-b 控制台直达：路径替用户铺好，只差复制 key（哲学⑧）；后端白名单 fail-closed
 const libRs = fs.readFileSync('src-tauri/src/lib.rs', 'utf8');
@@ -70,10 +70,10 @@ for (const k of ['连接', '去连接', '已配置的连接器', '已配置的�
 
 console.log(`\n全部通过：${passed} 项断言`);
 
-// ⑥ Today 式连接状态词汇（2026-12-18 解包 Today CN app.asar 对照）
+// ⑥ 成熟连接状态词汇（2026-12-18 对照主流产品公开行为）
 ok(html.includes("uiText('断开此连接？')") && html.includes("uiText('断开此通道？')"), '断开确认改为范围声明式提问');
 ok(html.includes('只删除此连接配置，不再自动整理该来源'), '连接器断开：说明只删什么、保留什么');
-ok(html.includes('将删除：') && html.includes('将保留：'), '通道断开：三段式范围声明（只删什么/保留什么/第三方口径，Today 范式 2026-12-18 落地）');
+ok(html.includes('将删除：') && html.includes('将保留：'), '通道断开：三段式范围声明（只删什么/保留什么/第三方口径，成熟范式 2026-12-18 落地）');
 ok(html.includes('断开只影响本机；如需让凭证在第三方服务失效'), '通道断开：凭证边界如实（第三方失效去服务设置）');
 ok(html.includes("uiText('已断开')"), '断开后有结果确认');
 ok(html.includes('showChannelTestResult(report, config.name)') && html.includes('showChannelTestResult(report, channelConfig.name)'), '测试结果以连接名播报');

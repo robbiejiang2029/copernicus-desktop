@@ -37,7 +37,7 @@ assert.equal(catalog.normalizeLocale('unknown'), 'zh-CN');
 assert.equal(catalog.get('personal_wechat', 'en').status, 'limited');
 assert.equal(catalog.get('local_ics', 'de').status, 'available');
 
-// 国产生态扩展防回潮（2026-12-18，Today CN 实机截图实证清单）：
+// 国产生态扩展防回潮（2026-12-18，国内主流生态公开目录清单）：
 // ① 七个国产预设全部在目录中，分类归属 china_collaboration；
 // ② 本版无执行路径，全部 planned（如实「正在接入」，不冒充可接——哲学⑪）；
 // ③ 前端只对 available/authentication_ready 渲染「配置」按钮——planned 卡不画假入口，
@@ -55,7 +55,7 @@ for (const id of chinaIds) {
   }
 }
 
-// 全球生态扩展第二批防回潮（2026-12-18，Today 实机截图实证的全球目录清单）：
+// 全球生态扩展第二批防回潮（2026-12-18，全球主流生态的公开目录清单）：
 // ① 四个全球预设（Figma/Todoist/Linear/Dropbox）全部在目录中，分类归属正确；
 // ② 本版无执行路径，全部 planned（如实「正在接入」，不冒充可接——哲学⑪）；
 // ③ 八语言文案齐全（通用 for 循环已覆盖，此处再断言分类归属防漂移）。

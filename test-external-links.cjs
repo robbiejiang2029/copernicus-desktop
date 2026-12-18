@@ -1,4 +1,4 @@
-// test-external-links.cjs —— 外链授权四段式防回潮（Paseo 范式落地）
+// test-external-links.cjs —— 外链授权四段式防回潮（成熟范式落地）
 // ① 分类放行（web 直开/其他协议授权）②协议级持久化清单+默认取消复选框
 // ③提示排队+同 URL 去重 ④generation guard（重置世代号+过期写入丢弃）
 const fs = require('fs');
@@ -22,7 +22,7 @@ for (const cmd of [
 ]) ok(libRs.includes(cmd), '命令未注册 generate_handler：' + cmd);
 
 // 2. Rust：fail-closed 校验（哲学⑥：系统负责边界）
-ok(linksRs.includes('pub const MAX_URL_LEN: usize = 2048;'), 'URL 长度上限应为 2048（Paseo/Pachat 口径）');
+ok(linksRs.includes('pub const MAX_URL_LEN: usize = 2048;'), 'URL 长度上限应为 2048（通用口径）');
 ok(linksRs.includes('is_control()'), '未拒绝控制字符');
 ok(linksRs.includes('c.is_whitespace()'), '未拒绝空格');
 ok(linksRs.includes('DENIED_PROTOCOLS: &[&str] = &["javascript", "data", "vbscript", "file", "blob", "about"]'),

@@ -1,4 +1,4 @@
-// test-cloud-presets.cjs —— 0.7 云端预设目录（Today 范式：服务端发布 + 客户端白名单校验）防回潮
+// test-cloud-presets.cjs —— 0.7 云端预设目录（成熟范式：服务端发布 + 客户端白名单校验）防回潮
 const fs = require('fs');
 const assert = require('assert');
 

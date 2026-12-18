@@ -4,7 +4,7 @@
 //! 已是最新，全部如实返回原因；绝不冒充"已更新"。安装 Windows 包会退出当前
 //! 进程并启动安装器（passive 模式），Mac 替换 .app 后自动重启。
 //!
-//! 放量策略（Paseo ④ 范式，见 update_rollout 模块头）：更新可用时按
+//! 放量策略（成熟范式，见 update_rollout 模块头）：更新可用时按
 //! latest.json 可选 rollout_percent 分批放量；未轮到的机器如实返回
 //! 放量态（rollout_deferred），不冒充"已是最新"。放量只影响「是否主动
 //! 提供」，cmd_install_update 不做放量拦截——门控修复路径不受影响。
@@ -51,7 +51,7 @@ pub async fn cmd_check_update(app: AppHandle) -> Result<UpdateCheckResult, Strin
     };
     match updater.check().await {
         Ok(Some(update)) => {
-            // 放量检查（Paseo ④）：清单不可达/未声明/字段异常一律 fail-open 放行，
+            // 放量检查（成熟客户端 ④）：清单不可达/未声明/字段异常一律 fail-open 放行，
             // 不因网络抖动或服务器配置异常让用户错过更新。
             let mut rollout_deferred = None;
             let mut rollout_bucket = None;

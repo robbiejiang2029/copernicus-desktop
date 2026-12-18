@@ -113,7 +113,7 @@ vm.runInContext(code, context);
   assert.match(revoked.children[1].textContent, /已断开/);
   assert.ok(!revoked.children.some(el => el.children && el.children.length && el.className === 'row'), '撤权卡片不应有动作按钮');
 
-  // 空态：傻瓜化指引 + "自动检测已装 Agent"按钮（Today §4.4）。
+  // 空态：傻瓜化指引 + "自动检测已装 Agent"按钮（）。
   agents.length = 0;
   await context.loadAgents();
   const emptyPanel = target.children[0];

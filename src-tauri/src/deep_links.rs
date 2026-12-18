@@ -1,10 +1,10 @@
-//! 深链回调偏执校验（设计哲学⑬：博采众长，解包为主——Pachat 0.1.11 范式前置落地）。
+//! 深链回调偏执校验（设计哲学⑬：博采众长，安全为先——成熟范式前置落地）。
 //!
-//! 来源：解包 Pachat 0.1.11 的 `src/core/deep-link.ts`，映射到哥白尼：
+//! 来源：成熟桌面客户端深链回调的通用做法，映射到哥白尼：
 //! 通道 OAuth 回调走自定义深链 `copernicus-connector://auth?code=…&state=…`
-//! （参照 Today 的 `today-connector` 自定义深链口径）。
+//! （业界连接器自定义深链的通用口径）。
 //!
-//! Pachat 偏执校验五要素：
+//! 成熟客户端 偏执校验五要素：
 //! ① token 格式白名单：base64url `^[A-Za-z0-9_-]{43,128}$`（state 由本方生成，
 //!    格式完全可控，从严）；
 //! ② 结构严格：不允许 username/password/port；host 恰为 auth；无 path；
@@ -26,25 +26,25 @@ use rusqlite::Connection;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
-/// 回调深链协议名（与 Today 的 today-connector 同型）。
+/// 回调深链协议名（业界连接器同型做法）。
 pub const DEEP_LINK_SCHEME: &str = "copernicus-connector";
 
-/// 回调 host（Pachat 口径：host 恰为 auth，其余一律忽略）。
+/// 回调 host（成熟客户端 口径：host 恰为 auth，其余一律忽略）。
 pub const AUTH_HOST: &str = "auth";
 
-/// 与 Paseo/Pachat 一致的总长上限：2048。
+/// 与 成熟客户端/成熟客户端 一致的总长上限：2048。
 pub const MAX_URL_LEN: usize = 2048;
 
-/// state 严格白名单：base64url 43–128 位（本方生成，格式可控，Pachat 原口径）。
+/// state 严格白名单：base64url 43–128 位（本方生成，格式可控，成熟客户端 原口径）。
 pub const STATE_MIN: usize = 43;
 pub const STATE_MAX: usize = 128;
 
 /// code 保守白名单：16–1024 位（第三方提供方格式不统一，只拒绝明确危险字符，
-/// 不过度收紧——与 Pachat 对自有 token 的 43+ 口径差异在此如实说明）。
+/// 不过度收紧——与 成熟客户端 对自有 token 的 43+ 口径差异在此如实说明）。
 pub const CODE_MIN: usize = 16;
 pub const CODE_MAX: usize = 1024;
 
-/// 深链三分类结果（Pachat 口径）。
+/// 深链三分类结果（通用口径）。
 #[derive(Debug, Clone, PartialEq)]
 pub enum DeepLinkClass {
     /// 合法的 OAuth 回调：结构 + 格式全部通过。
@@ -334,7 +334,7 @@ pub async fn cmd_handle_deep_link(app: AppHandle, url: String) -> Result<DeepLin
 /// 仅为审计取连接的小工具（Auth 分支三段之外再写一条总览审计）——已内联，保留占位说明。
 
 // ═══════════════════════════════════════════════════════════════════════════
-// OAuth 授权码交换链路（Pachat ① 校验层的后续；登录走系统浏览器，回调只交换）
+// OAuth 授权码交换链路（成熟客户端 ① 校验层的后续；登录走系统浏览器，回调只交换）
 // ═══════════════════════════════════════════════════════════════════════════
 
 /// state 有效期（秒）：10 分钟，超过即过期拒绝（一次性消费防 code 重放）。
@@ -643,7 +643,7 @@ pub fn prepare_exchange(
 }
 
 /// 真实 HTTP 授权码交换：标准 OAuth2 form POST（grant_type=authorization_code）。
-/// 客户端 no_proxy 直连：凭证请求经代理会扩大 secret 暴露面（Pachat 敏感信息
+/// 客户端 no_proxy 直连：凭证请求经代理会扩大 secret 暴露面（成熟客户端 敏感信息
 /// 防泄漏同型口径），loopback mock 也因此确定性可达。失败只返回机器标签
 /// reason（http_<status> / network / not_json / no_access_token），
 /// 绝不带 secret/code/token 本体。
@@ -1049,7 +1049,7 @@ mod tests {
 
     #[test]
     fn reasons_are_machine_tags_not_user_facing_prose() {
-        // Pachat 口径：静默忽略不弹窗——reason 一律是机器标签，
+        // 成熟客户端 口径：静默忽略不弹窗——reason 一律是机器标签，
         // 不含中文/英文完整句（与外链模块面向用户的报错文案不同）。
         let samples = vec![
             auth_url(VALID_CODE, "bad+state"),

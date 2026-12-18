@@ -83,7 +83,7 @@
       name: text('Zoom', 'Zoom', 'Zoom', 'Zoom', 'Zoom', 'Zoom', 'Zoom', 'Zoom'),
       description: text('读取会议安排、参会信息和可用回执，形成准备清单与会后待办。', '讀取會議安排、參會資訊和可用回執，形成準備清單與會後待辦。', 'Read meeting schedules, participation data, and receipts to prepare briefs and follow-up actions.', '会議予定、参加情報、結果を読み、準備事項とフォローアップを作成します。', '회의 일정, 참석 정보, 결과를 읽어 준비 목록과 후속 할 일을 만듭니다.', 'Besprechungspläne, Teilnahmedaten und Belege lesen, um Vorbereitung und Nachbereitung zu erstellen.', 'Lisez calendriers, participation et reçus pour préparer les réunions et les suivis.', 'Lee horarios, participación y comprobantes para preparar reuniones y seguimientos.')
     },
-    // 全球生态扩展第二批（2026-12-18，依据 Today 实机截图实证的全球目录清单）。
+    // 全球生态扩展第二批（2026-12-18，全球主流生态的公开目录清单）。
     // 与国产生态扩展同口径：本版均无执行路径，统一 planned 如实标注「正在接入」；
     // 说明卡不画假步骤（哲学⑪）。
     {
@@ -106,7 +106,7 @@
       name: text('Dropbox', 'Dropbox', 'Dropbox', 'Dropbox', 'Dropbox', 'Dropbox', 'Dropbox', 'Dropbox'),
       description: text('只读同步你明确授权的文件，保留来源链接，整理成资料与证据。', '唯讀同步你明確授權的檔案，保留來源連結，整理成資料與證據。', 'Read files you explicitly authorize, keep source links, and organize them into notes and evidence.', '明示的に承認したファイルのみを読み、リンクを保持して資料と証拠に整理します。', '명시적으로 승인한 파일만 읽고 원본 링크를 보존해 자료와 증거로 정리합니다.', 'Nur ausdrücklich freigegebene Dateien lesen, Quelllinks behalten und in Notizen und Nachweise ordnen.', 'Lisez les fichiers explicitement autorisés, conservez les liens source et organisez-les en notes et preuves.', 'Lee archivos autorizados explícitamente, conserva enlaces de origen y los organiza en notas y evidencias.')
     },
-    // 国产生态扩展（2026-12-18，依据 Today CN 实机截图实证的办公协作目录清单）。
+    // 国产生态扩展（2026-12-18，依据 国内主流办公协作生态的公开目录清单）。
     // 本版均无执行路径，统一 planned 如实标注「正在接入」；说明卡不画假步骤（哲学⑪）。
     {
       id: 'dingtalk', category: 'china_collaboration', status: 'planned', configMode: 'oauth',

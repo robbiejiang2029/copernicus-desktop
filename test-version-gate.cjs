@@ -1,4 +1,4 @@
-// test-version-gate.cjs —— 最小版本门控（Pachat ② 范式）防回潮
+// test-version-gate.cjs —— 最小版本门控（成熟范式）防回潮
 const fs = require('fs');
 const assert = require('assert');
 

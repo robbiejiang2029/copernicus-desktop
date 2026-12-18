@@ -47,7 +47,7 @@ for (const command of [
 
 console.log('Channel configuration contract passed');
 
-// ⑨ Pachat 脱敏范式落地（2026-12-18，哲学⑬）：审计与 last_error 密不透风
+// ⑨ 脱敏范式落地（2026-12-18，哲学⑬）：审计与 last_error 密不透风
 const connection = fs.readFileSync(`${__dirname}/src-tauri/src/connection.rs`, 'utf8');
 assert.match(connection, /pub fn redact_for_storage/);
 assert.match(connection, /redact_key_value_pairs/);
@@ -62,7 +62,7 @@ assert.match(backend, /redact_for_storage\(\s*&format!\("id=\{\}; provider=\{\};
 assert.match(backend, /redacted_error,/);
 assert.doesNotMatch(backend, /last_error=\?3[\s\S]{0,200}result\.as_ref\(\)\.err\(\)/);
 
-console.log('Pachat redaction pattern: audit + last_error sanitized');
+console.log('成熟客户端 redaction pattern: audit + last_error sanitized');
 
 // ⑩ 通道「已连接但缺权限」独立态（2026-12-18，范式库挂账项落地）
 // 后端：三通道真实权限探针 + 三态落库 + 状态机映射
@@ -110,7 +110,7 @@ assert.match(langSync, /"条消息": \[/);
 
 console.log('Slack real data sync: command + honest provider gate + i18n');
 
-// ⑪ 通道凭证拒绝独立态（2026-12-18，Today 范式 reauthorization_required 落地，哲学⑬）
+// ⑪ 通道凭证拒绝独立态（2026-12-18，成熟范式 reauthorization_required 落地，哲学⑬）
 // 后端：分类纯函数 + 四态落库（auth_failed/error/permission_limited/ready）+ 审计标记
 assert.match(connection, /pub enum ChannelFailureKind/);
 assert.match(connection, /pub fn channel_failure_kind\(provider: &str, body: &serde_json::Value\)/);
@@ -146,7 +146,7 @@ assert.match(authLanguages, new RegExp(authKey.replace(/[，]/g, '.')));
 
 console.log('Auth-rejected state: classify + four-state persistence + recovery + i18n x7');
 
-// ⑫ Today 范式「断开范围声明」（2026-12-18，第九章对照基准）：断开确认前
+// ⑫ 成熟范式「断开范围声明」（2026-12-18，第九章对照基准）：断开确认前
 // 如实声明只删什么（真实数量）/保留什么/第三方口径；删除审计带 scope 明细可核对。
 assert.match(backend, /pub struct ChannelDisconnectScope/);
 assert.match(backend, /fn channel_disconnect_scope/);
