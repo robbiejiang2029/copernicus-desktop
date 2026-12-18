@@ -1,11 +1,11 @@
 # Copernicus 当前交付
 
-**当前对外版本为 0.6.0**（2026-12-18 更新）。发行事实与仓库事实如实对齐：
+**当前版本为 0.6.1**（2026-12-18 发版）。发行事实与仓库事实如实对齐：
 
-- **已对外分发（0.6.0）**：Windows NSIS + MSI 双包及 `.sig` 更新签名已上 GitHub Release 与 `https://copernicus.traceclaw.cn/updates/`（服务器 latest.json 实测返回 0.6.0 清单）；服务器热更新端点已启用（见文末"服务器直连分发端点上线"节）。
-- **仓库事实**：0.6.0 代码位于 `fix/issue-2-mac-usability` 分支（PR #3，含 64+ 提交），**尚未合入 main**；main 当前为 0.5.0 发版基线。对外已分发与代码未合 main 的错位已由产品负责人确认为已知事实（Issue #6 C3/D4），处置约定：**自此以后先合 main 后发版**；本次错位不再扩大，PR #3 补齐文档后由协作方审查合并。
-- **Intel Mac 0.6.0 DMG**：CI 构建中（run#50288843909，artifact 兜底），尚未对外分发；Mac 就绪后按"先合 main 后发版"流程打 tag 由 CI release job 统一挂包并生成 darwin 平台清单。
-- **诚实边界**：0.6.0 Windows 包未做 Authenticode 代码签名（用户安装可能遇 SmartScreen 提示）；更新签名 minisign 已生效。历史 0.5.0 及更早记录见下方各节，规划能力不代表已交付。
+- **仓库事实**：PR #3 已于 2026-12-18 合入 main（merge c26c8a0，78 提交；cargo 304/304、node 38/38 完整测试全绿）。0.6.1 为合并后首个正式发版，版本号已升至 0.6.1（tauri.conf / package.json / Cargo.toml 同步），先合 main 后打 `v0.6.1` 标签由 CI 双平台构建。
+- **已对外分发（0.6.0，历史）**：Windows 包及更新签名曾上 GitHub Release 与服务器热更新端点；该标签指向合并前代码，不再挪动，已装 0.6.0 用户经热更新升 0.6.1。
+- **Intel Mac 0.6.1 DMG**：随 v0.6.1 标签 CI 构建，更新清单补 darwin-x86_64 条目；原机验收待产品负责人。
+- **诚实边界**：双平台包未做代码签名/公证（Windows 可能遇 SmartScreen、Mac 需右键打开）；更新签名 minisign 已生效。规划能力不代表已交付。
 
 历史版本基线：0.5.0（2026-12-17 正式发布，GitHub Release `v0.5.0`）。
 
