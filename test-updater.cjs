@@ -64,4 +64,33 @@ ok(multiRs.includes('sources TEXT NOT NULL DEFAULT \'[]\''), '消息表缺 sourc
 ok(multiRs.includes('&s.sources'), '发言写回未带 sources');
 ok(html.includes('uiText(\'所用资料：\')'), '前端未渲染所用资料');
 
+// 8. 更新放量策略（Paseo ④ app-update-pacing/rollout 范式，第九章范式库）
+const rolloutRs = fs.readFileSync('src-tauri/src/update_rollout.rs', 'utf8');
+ok(rolloutRs.includes('pub fn fnv1a64') && rolloutRs.includes('pub fn rollout_bucket'),
+   '放量分桶纯函数缺失（须稳定哈希而非默认哈希）');
+ok(rolloutRs.includes('pub fn extract_rollout_percent'), '清单放量字段提取缺失');
+ok(rolloutRs.includes('pub fn get_or_create_install_id'), '稳定安装 ID 读写缺失');
+ok(rolloutRs.includes('(0..=100).contains(p)'), '放量比例须限定 0–100，越界视为未声明');
+ok(rolloutRs.includes('pub fn rollout_allows(bucket: u32, percent: u32) -> bool {\n    bucket < percent\n}') ||
+   /pub fn rollout_allows\(bucket: u32, percent: u32\) -> bool \{\s*bucket < percent\s*\}/.test(rolloutRs),
+   '放量判定语义必须是 bucket < percent');
+// updater.rs 接入：放量拦截不冒充"已是最新"，安装路径不被放量拦截（修复路径纪律）
+ok(updaterRs.includes('rollout_deferred'), '检查结果缺放量态字段');
+ok(updaterRs.includes('update_rollout_deferred'), '放量拦截未写审计');
+ok(updaterRs.includes('crate::update_rollout::rollout_allows'), '检查命令未接放量判定');
+ok(!updaterRs.split('pub async fn cmd_install_update')[1].includes('rollout_allows'),
+   'cmd_install_update 不得做放量拦截（门控修复路径不受放量影响）');
+ok(updaterRs.includes('fail-open'), '放量口径未注明 fail-open');
+// 前端：放量态独立展示，不落入"已是最新"分支（不画假结论）
+const rolloutBranch = html.match(/if \(r\.rollout_deferred != null\) \{[\s\S]*?\n    \}/);
+ok(rolloutBranch, '前端缺放量态分支');
+ok(rolloutBranch && !rolloutBranch[0].includes('已是最新'), '放量态不得冒充"已是最新"');
+ok(html.includes('，分批放量中（本机批次 '), '前端放量文案缺失');
+// 语言键 ×7
+for (const key of ['，分批放量中（本机批次 ', '/100，放量 ', '%，尚未轮到本机，稍后可再次检查）']) {
+  const m = langs.match(new RegExp('  "' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '": \\[(.*?)\\],'));
+  ok(m, '放量语言键缺失：' + key);
+  ok(m[1].split('","').length === 7, '放量语言键不足 7 语言：' + key);
+}
+
 console.log(`test-updater: ${passed}/${passed} 全过`);

@@ -3393,6 +3393,15 @@ async function checkForUpdate() {
   try {
     const r = await invoke('cmd_check_update');
     if (r.error) { el.textContent = uiText('检查更新失败：') + r.error; return; }
+    if (r.rollout_deferred != null) {
+      // 放量态（Paseo ④）：更新已发布但本机桶位尚未轮到——如实展示放量进度，独立于无更新分支
+      pendingUpdateVersion = null;
+      el.textContent = uiText('发现新版本 v') + r.version +
+        uiText('，分批放量中（本机批次 ') + r.rollout_bucket +
+        uiText('/100，放量 ') + r.rollout_deferred +
+        uiText('%，尚未轮到本机，稍后可再次检查）');
+      return;
+    }
     if (!r.available) {
       pendingUpdateVersion = null;
       el.textContent = uiText('已是最新版本（当前 v') + r.current_version + '）';

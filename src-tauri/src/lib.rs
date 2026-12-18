@@ -13,6 +13,7 @@ pub mod privacy;
 pub mod router;
 pub mod semantic;
 pub mod store;
+pub mod update_rollout;
 pub mod updater;
 pub mod version_gate;
 pub mod video_verify;
