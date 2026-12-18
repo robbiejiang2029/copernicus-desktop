@@ -452,6 +452,8 @@ const translations = {
   "同步通讯录": ["同步通訊錄","Sync contacts","連絡先を同期","연락처 동기화","Kontakte synchronisieren","Synchroniser les contacts","Sincronizar contactos"],
   "同步页面": ["同步頁面","Sync pages","ページを同期","페이지 동기화","Seiten synchronisieren","Synchroniser les pages","Sincronizar páginas"],
   "已同步": ["已同步","Synced","同期済み","동기화됨","Synchronisiert","Synchronisé","Sincronizado"],
+  "认证通过": ["認證通過","Authenticated","認証通過","인증 통과","Authentifiziert","Authentifié","Autenticado"],
+  "首次自动同步失败：": ["首次自動同步失敗：","First auto-sync failed: ","初回自動同期に失敗：","첫 자동 동기화 실패: ","Erste automatische Synchronisierung fehlgeschlagen: ","Échec de la première synchronisation automatique : ","La primera sincronización automática falló: "],
   "个成员": ["個成員","members","人のメンバー","명의 구성원","Mitglieder","membres","miembros"],
   "个页面": ["個頁面","pages","ページ","개 페이지","Seiten","pages","páginas"],
   "条消息": ["條訊息","messages","件のメッセージ","개 메시지","Nachrichten","messages","mensajes"],
