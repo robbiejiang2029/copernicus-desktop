@@ -102,20 +102,45 @@ pub const DETAIL_GRANTED: &str = "detail_permission_granted";
 pub const DETAIL_SKIPPED: &str = "detail_permission_skipped";
 pub const DETAIL_REVOKED: &str = "detail_permission_revoked";
 pub const DETAIL_FOLDER_MISSING: &str = "detail_permission_folder_missing";
+pub const DETAIL_FOLDER_DENIED: &str = "detail_permission_folder_denied";
 pub const DETAIL_NOT_GRANTABLE: &str = "detail_permission_not_grantable";
+
+/// 文件夹能力的真实信号：授权后真实读盘得出，不做纯存在性推断。
+/// `Readable` = read_dir 真实成功；`Denied` = 系统拒绝访问（macOS TCC 等）；
+/// `Missing` = 路径不存在或未选择。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderSignal {
+    Missing,
+    Denied,
+    Readable,
+}
+
+impl FolderSignal {
+    /// 兼容旧存在性判断入口：真实读盘失败但路径存在时视为 Denied 而非 Missing。
+    pub fn probe(path: &std::path::Path) -> FolderSignal {
+        match std::fs::read_dir(path) {
+            Ok(_) => FolderSignal::Readable,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                FolderSignal::Denied
+            }
+            Err(_) => FolderSignal::Missing,
+        }
+    }
+}
 
 /// 从授权位与真实信号推导统一状态。
 ///
 /// - 屏幕捕获等不可授权能力：`unsupported_platform`（无恢复动作，只说明原因）；
 /// - 未决定：`connectable`（默认不授权）；
-/// - 已授权但文件夹不可用（默认文件夹缺失，或"其他本地文件夹"未选择/路径已失效）：
-///   `connectable` + 缺失说明——只有点授权位不算已授权，真实路径才算；
-/// - 已授权：`connected`；
+/// - 已授权但文件夹缺失/未选择：`connectable` + 缺失说明——只有点授权位不算已授权；
+/// - 已授权但系统拒绝读取（macOS TCC 拒绝等）：`temporarily_failed` + 拒绝说明，
+///   前端提供「打开系统设置」入口——不冒充已连接；
+/// - 已授权且真实可读：`connected`；
 /// - 跳过/撤销：`disconnected`。
 pub fn derive_capability_state(
     capability: &PermissionCapability,
     grant: Option<&GrantRecord>,
-    folder_ok: bool,
+    folder_signal: FolderSignal,
 ) -> (ConnectionState, Option<&'static str>) {
     if !capability.grantable {
         return (
@@ -126,8 +151,17 @@ pub fn derive_capability_state(
     match grant.map(|record| record.decision.as_str()) {
         None | Some("") => (ConnectionState::Connectable, None),
         Some("granted") => {
-            if capability.kind == "folder" && !folder_ok {
-                (ConnectionState::Connectable, Some(DETAIL_FOLDER_MISSING))
+            if capability.kind == "folder" {
+                match folder_signal {
+                    FolderSignal::Missing => {
+                        (ConnectionState::Connectable, Some(DETAIL_FOLDER_MISSING))
+                    }
+                    FolderSignal::Denied => (
+                        ConnectionState::TemporarilyFailed,
+                        Some(DETAIL_FOLDER_DENIED),
+                    ),
+                    FolderSignal::Readable => (ConnectionState::Connected, Some(DETAIL_GRANTED)),
+                }
             } else {
                 (ConnectionState::Connected, Some(DETAIL_GRANTED))
             }
@@ -164,7 +198,8 @@ mod tests {
     #[test]
     fn ungrantable_capability_is_unsupported_without_action() {
         let screen = find_capability("capture.screen").unwrap();
-        let (state, detail) = derive_capability_state(screen, Some(&grant("granted")), true);
+        let (state, detail) =
+            derive_capability_state(screen, Some(&grant("granted")), FolderSignal::Readable);
         assert_eq!(state, ConnectionState::UnsupportedPlatform);
         assert_eq!(detail, Some(DETAIL_NOT_GRANTABLE));
         assert!(state.recovery_action().is_none());
@@ -173,7 +208,7 @@ mod tests {
     #[test]
     fn undecided_capability_defaults_to_connectable() {
         let desktop = find_capability("local.desktop").unwrap();
-        let (state, detail) = derive_capability_state(desktop, None, true);
+        let (state, detail) = derive_capability_state(desktop, None, FolderSignal::Readable);
         assert_eq!(state, ConnectionState::Connectable);
         assert_eq!(detail, None);
         assert_eq!(
@@ -185,7 +220,8 @@ mod tests {
     #[test]
     fn granted_capability_is_connected_when_folder_exists() {
         let desktop = find_capability("local.desktop").unwrap();
-        let (state, detail) = derive_capability_state(desktop, Some(&grant("granted")), true);
+        let (state, detail) =
+            derive_capability_state(desktop, Some(&grant("granted")), FolderSignal::Readable);
         assert_eq!(state, ConnectionState::Connected);
         assert_eq!(detail, Some(DETAIL_GRANTED));
     }
@@ -193,7 +229,8 @@ mod tests {
     #[test]
     fn granted_folder_with_missing_path_stays_connectable() {
         let desktop = find_capability("local.desktop").unwrap();
-        let (state, detail) = derive_capability_state(desktop, Some(&grant("granted")), false);
+        let (state, detail) =
+            derive_capability_state(desktop, Some(&grant("granted")), FolderSignal::Missing);
         assert_eq!(state, ConnectionState::Connectable);
         assert_eq!(detail, Some(DETAIL_FOLDER_MISSING));
     }
@@ -202,11 +239,11 @@ mod tests {
     fn skip_and_revoke_disconnect_with_distinct_reasons() {
         let downloads = find_capability("local.downloads").unwrap();
         let (skipped_state, skipped_detail) =
-            derive_capability_state(downloads, Some(&grant("skipped")), true);
+            derive_capability_state(downloads, Some(&grant("skipped")), FolderSignal::Readable);
         assert_eq!(skipped_state, ConnectionState::Disconnected);
         assert_eq!(skipped_detail, Some(DETAIL_SKIPPED));
         let (revoked_state, revoked_detail) =
-            derive_capability_state(downloads, Some(&grant("revoked")), true);
+            derive_capability_state(downloads, Some(&grant("revoked")), FolderSignal::Readable);
         assert_eq!(revoked_state, ConnectionState::Disconnected);
         assert_eq!(revoked_detail, Some(DETAIL_REVOKED));
     }
@@ -214,7 +251,8 @@ mod tests {
     #[test]
     fn command_line_grant_does_not_depend_on_folder_signal() {
         let cli = find_capability("automation.command_line").unwrap();
-        let (state, _) = derive_capability_state(cli, Some(&grant("granted")), false);
+        let (state, _) =
+            derive_capability_state(cli, Some(&grant("granted")), FolderSignal::Missing);
         assert_eq!(state, ConnectionState::Connected);
     }
 
@@ -231,7 +269,8 @@ mod tests {
     fn custom_folder_grant_without_chosen_path_is_not_connected() {
         // 只点授权位、没选真实路径：不算已授权，保持可连接并给缺失说明。
         let custom = find_capability("local.custom_folder").unwrap();
-        let (state, detail) = derive_capability_state(custom, Some(&grant("granted")), false);
+        let (state, detail) =
+            derive_capability_state(custom, Some(&grant("granted")), FolderSignal::Missing);
         assert_eq!(state, ConnectionState::Connectable);
         assert_eq!(detail, Some(DETAIL_FOLDER_MISSING));
     }
@@ -239,7 +278,8 @@ mod tests {
     #[test]
     fn custom_folder_grant_with_real_path_is_connected() {
         let custom = find_capability("local.custom_folder").unwrap();
-        let (state, detail) = derive_capability_state(custom, Some(&grant("granted")), true);
+        let (state, detail) =
+            derive_capability_state(custom, Some(&grant("granted")), FolderSignal::Readable);
         assert_eq!(state, ConnectionState::Connected);
         assert_eq!(detail, Some(DETAIL_GRANTED));
     }
@@ -248,8 +288,31 @@ mod tests {
     fn custom_folder_with_vanished_path_stays_connectable() {
         // 路径后来被删除：如实回到可连接 + 缺失说明，不冒充已连接。
         let custom = find_capability("local.custom_folder").unwrap();
-        let (state, detail) = derive_capability_state(custom, Some(&grant("granted")), false);
+        let (state, detail) =
+            derive_capability_state(custom, Some(&grant("granted")), FolderSignal::Missing);
         assert_eq!(state, ConnectionState::Connectable);
         assert_eq!(detail, Some(DETAIL_FOLDER_MISSING));
+    }
+
+    #[test]
+    fn granted_folder_denied_by_system_is_not_connected() {
+        // 系统拒绝读取（macOS TCC 拒绝等）：如实 temporarily_failed + 拒绝说明，
+        // 前端据此提供「打开系统设置」入口；不冒充已连接。
+        let desktop = find_capability("local.desktop").unwrap();
+        let (state, detail) =
+            derive_capability_state(desktop, Some(&grant("granted")), FolderSignal::Denied);
+        assert_eq!(state, ConnectionState::TemporarilyFailed);
+        assert_eq!(detail, Some(DETAIL_FOLDER_DENIED));
+    }
+
+    #[test]
+    fn probe_classifies_missing_denied_readable() {
+        let tmp = std::env::temp_dir().join(format!("cop_perm_probe_{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        assert_eq!(FolderSignal::probe(&tmp), FolderSignal::Readable);
+        let missing = tmp.join("不存在目录_xyz");
+        assert_eq!(FolderSignal::probe(&missing), FolderSignal::Missing);
+        std::fs::remove_dir_all(&tmp).unwrap();
+        assert_eq!(FolderSignal::probe(&tmp), FolderSignal::Missing);
     }
 }

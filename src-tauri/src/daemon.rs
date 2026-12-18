@@ -191,6 +191,13 @@ pub struct AuditEntry {
 
 // ── Daemon state ──────────────────────────────────────────────────────────────
 
+/// 通道事实确认入参：来源条目 remote_id + 用户认可的 fact 文本。
+#[derive(serde::Deserialize)]
+pub struct ChannelFactInput {
+    pub remote_id: String,
+    pub fact: String,
+}
+
 pub struct Daemon {
     pub db: Mutex<Connection>,
     pub db_path: std::path::PathBuf,
@@ -261,7 +268,7 @@ impl Daemon {
     }
 }
 
-fn init_schema(conn: &Connection) {
+pub(crate) fn init_schema(conn: &Connection) {
     migrate_schema(conn).expect("init schema");
 }
 
@@ -447,6 +454,57 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             success INTEGER NOT NULL,
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS smart_agents (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            role_key TEXT NOT NULL,
+            responsibility TEXT NOT NULL,
+            provider TEXT NOT NULL DEFAULT '',
+            model TEXT NOT NULL DEFAULT '',
+            space TEXT NOT NULL DEFAULT 'work',
+            permission_tier TEXT NOT NULL DEFAULT 'read_only'
+                CHECK(permission_tier IN ('read_only','workspace','full_access')),
+            budget_calls INTEGER,
+            budget_used INTEGER NOT NULL DEFAULT 0,
+            disabled INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS group_chats (
+            id TEXT PRIMARY KEY,
+            goal TEXT NOT NULL,
+            space TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','ended')),
+            round INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            ended_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS group_chat_members (
+            chat_id TEXT NOT NULL,
+            agent_id TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK(status IN ('active','paused','removed')),
+            PRIMARY KEY(chat_id, agent_id)
+        );
+        CREATE TABLE IF NOT EXISTS group_chat_messages (
+            id TEXT PRIMARY KEY,
+            chat_id TEXT NOT NULL,
+            round INTEGER NOT NULL,
+            sender TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('statement','decision','failed')),
+            content TEXT NOT NULL,
+            provider TEXT NOT NULL DEFAULT '',
+            model TEXT NOT NULL DEFAULT '',
+            sources TEXT NOT NULL DEFAULT '[]',
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS group_chat_deliveries (
+            chat_id TEXT PRIMARY KEY,
+            conclusion TEXT NOT NULL,
+            rationale TEXT NOT NULL,
+            unresolved TEXT NOT NULL,
+            artifacts TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS cli_adapters (
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
@@ -488,6 +546,17 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             last_error TEXT,
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS channel_oauth_pending (
+            state TEXT PRIMARY KEY,
+            channel_id TEXT NOT NULL,
+            token_url TEXT NOT NULL,
+            client_id TEXT NOT NULL,
+            redirect_uri TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'waiting' CHECK(status IN ('waiting','exchanged','failed','cancelled')),
+            error_reason TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS permission_grants (
             capability_id TEXT PRIMARY KEY,
             decision TEXT NOT NULL CHECK(decision IN ('granted','skipped','revoked')),
@@ -504,6 +573,20 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             removed INTEGER NOT NULL DEFAULT 0,
             last_seen_at TEXT NOT NULL,
             created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS channel_fact_conflicts (
+            id TEXT PRIMARY KEY,
+            fact_label TEXT NOT NULL,
+            space TEXT NOT NULL,
+            existing_node_id TEXT NOT NULL,
+            existing_source TEXT NOT NULL,
+            channel_id TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'open',
+            created_at TEXT NOT NULL,
+            resolved_at TEXT,
+            resolution TEXT,
+            UNIQUE(fact_label,space,channel_id)
         );
         CREATE TABLE IF NOT EXISTS source_items (
             id TEXT PRIMARY KEY,
@@ -608,6 +691,8 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
         "ALTER TABLE index_scan_results ADD COLUMN added INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE index_scan_results ADD COLUMN changed INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE index_scan_results ADD COLUMN unchanged INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE group_chats ADD COLUMN last_merge TEXT",
+        "ALTER TABLE group_chat_messages ADD COLUMN sources TEXT NOT NULL DEFAULT '[]'",
         "ALTER TABLE index_scan_results ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0",
     ] {
         let _ = conn.execute(migration, []);
@@ -1111,6 +1196,8 @@ pub async fn cmd_test_connector_config(
         connector_extension(&config.kind)?,
     )?;
     let status = if count > 0 { "ready" } else { "empty" };
+    // 状态机跳转校验的生产接线（Issue #4-5）：测试落库前先过统一状态机。
+    ensure_status_transition(&config.status, &status)?;
     db.execute(
         "UPDATE connector_configs SET status=?1,item_count=?2,last_tested_at=?3 WHERE id=?4",
         rusqlite::params![status, count, chrono::Utc::now().to_rfc3339(), config.id],
@@ -1126,11 +1213,84 @@ pub async fn cmd_test_connector_config(
 pub async fn cmd_mark_connector_synced(app: AppHandle, id: String) -> Result<(), String> {
     let daemon = app.state::<Daemon>();
     let db = daemon.db.lock().unwrap();
+    let old: Option<String> = db
+        .query_row(
+            "SELECT status FROM connector_configs WHERE id=?1 AND enabled=1",
+            [&id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    // 状态机跳转校验的生产接线（Issue #4-5）：同步落库前先过统一状态机。
+    if let Some(old) = old.as_deref() {
+        ensure_status_transition(old, "synced")?;
+    }
     db.execute(
         "UPDATE connector_configs SET status='synced',last_synced_at=?1 WHERE id=?2 AND enabled=1",
         rusqlite::params![chrono::Utc::now().to_rfc3339(), id],
     )
     .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// DB 状态字符串 → 统一连接状态；未知历史值返回 None（跳过校验，不阻塞真实修复路径）。
+fn db_status_to_connection_state(value: &str) -> Option<crate::connection::ConnectionState> {
+    use crate::connection::ConnectionState;
+    match value {
+        "ready" | "empty" | "synced" => Some(ConnectionState::Connected),
+        "not_tested" => Some(ConnectionState::Authorized),
+        "permission_limited" => Some(ConnectionState::PermissionLimited),
+        "auth_failed" => Some(ConnectionState::AuthorizationExpired),
+        "error" => Some(ConnectionState::TemporarilyFailed),
+        "disconnected" => Some(ConnectionState::Disconnected),
+        _ => None,
+    }
+}
+
+/// 状态机跳转校验的生产接线（Issue #4-5）：连接器/通道状态落库前先过统一状态机。
+/// 两侧都已知且发生实际变化时才校验；重测/重复同步（状态未变）不算跳转。
+fn ensure_status_transition(old: &str, new: &str) -> Result<(), String> {
+    let (Some(from), Some(to)) = (
+        db_status_to_connection_state(old),
+        db_status_to_connection_state(new),
+    ) else {
+        return Ok(());
+    };
+    if from == to {
+        return Ok(());
+    }
+    from.transition(to).map(|_| ())
+}
+
+/// Agent 预算上限设置入口（Issue #4-5）：budget_calls 不再是只展示不可调整的摆设。
+#[tauri::command]
+pub async fn cmd_set_agent_budget(
+    app: AppHandle,
+    id: String,
+    budget_calls: Option<i64>,
+) -> Result<(), String> {
+    if let Some(limit) = budget_calls {
+        if limit < 0 {
+            return Err("预算上限不能为负数".into());
+        }
+    }
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    let changed = db
+        .execute(
+            "UPDATE cli_adapters SET budget_calls=?1 WHERE id=?2",
+            rusqlite::params![budget_calls, id],
+        )
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err("未找到 CLI 适配器".into());
+    }
+    write_audit(
+        &db,
+        "agent_budget_updated",
+        &format!("adapter_id={id}; budget_calls={budget_calls:?}"),
+        &RiskLevel::L1,
+    );
     Ok(())
 }
 
@@ -1216,6 +1376,692 @@ fn upsert_source_items(
     ).map_err(|error| error.to_string())?;
     tx.commit().map_err(|error| error.to_string())?;
     Ok(items.len())
+}
+
+/// Slack 真实数据同步（第一段）：conversations.list 全量分页 + 每个频道最近
+/// 50 条 conversations.history 入 source_items；游标记录最新消息 ts。
+/// 哲学⑪：只做真实能力；history scope 未开通时如实报错不编数据。
+/// 边界：最多同步 20 个频道，防止首次同步卡死或打爆限流。
+const SLACK_SYNC_CHANNEL_LIMIT: usize = 20;
+const SLACK_SYNC_HISTORY_LIMIT: u32 = 50;
+
+async fn sync_slack_messages(
+    client: &reqwest::Client,
+    token: &str,
+) -> Result<(Vec<SourceItemInput>, Option<String>), String> {
+    let mut channel_cursor: Option<String> = None;
+    let mut channels: Vec<(String, String)> = Vec::new();
+    loop {
+        let mut request = client
+            .post("https://slack.com/api/conversations.list")
+            .bearer_auth(token)
+            .json(&serde_json::json!({"limit": 200, "types": "public_channel,private_channel"}));
+        if let Some(cursor) = &channel_cursor {
+            request = request.query(&[("cursor", cursor)]);
+        }
+        let body: serde_json::Value = request
+            .send()
+            .await
+            .map_err(|error| format!("无法连接 Slack：{error}"))?
+            .json()
+            .await
+            .map_err(|error| format!("Slack 返回无法解析：{error}"))?;
+        if body.get("ok").and_then(|value| value.as_bool()) != Some(true) {
+            return Err(format!(
+                "频道列表拉取失败：{}",
+                body.get("error")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("未知错误")
+            ));
+        }
+        if let Some(items) = body["channels"].as_array() {
+            for channel in items {
+                let id = channel
+                    .get("id")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let name = channel
+                    .get("name")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                if !id.is_empty() {
+                    channels.push((id.to_string(), name.to_string()));
+                }
+            }
+        }
+        channel_cursor = body["response_metadata"]["next_cursor"]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .map(|value| value.to_string());
+        if channel_cursor.is_none() || channels.len() >= SLACK_SYNC_CHANNEL_LIMIT {
+            break;
+        }
+    }
+    channels.truncate(SLACK_SYNC_CHANNEL_LIMIT);
+    let mut all_items: Vec<SourceItemInput> = Vec::new();
+    let mut newest_ts: Option<String> = None;
+    for (slack_channel_id, channel_name) in &channels {
+        let history = client
+            .post("https://slack.com/api/conversations.history")
+            .bearer_auth(token)
+            .json(&serde_json::json!({"channel": slack_channel_id, "limit": SLACK_SYNC_HISTORY_LIMIT}))
+            .send()
+            .await
+            .map_err(|error| format!("无法连接 Slack：{error}"))?
+            .json::<serde_json::Value>()
+            .await
+            .map_err(|error| format!("Slack 返回无法解析：{error}"))?;
+        if history.get("ok").and_then(|value| value.as_bool()) != Some(true) {
+            return Err(format!(
+                "频道「{channel_name}」消息拉取失败：{}",
+                history
+                    .get("error")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("未知错误")
+            ));
+        }
+        let mut items: Vec<SourceItemInput> = Vec::new();
+        if let Some(messages) = history["messages"].as_array() {
+            for message in messages {
+                let ts = message
+                    .get("ts")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let text = message
+                    .get("text")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                if ts.is_empty() || text.trim().is_empty() {
+                    continue;
+                }
+                // ts 是 unix 秒.毫秒；转 RFC3339 作为 updated_at，游标用字符串比较即可增量。
+                let updated_at = ts
+                    .split('.')
+                    .next()
+                    .and_then(|seconds| seconds.parse::<i64>().ok())
+                    .map(|seconds| {
+                        chrono::DateTime::from_timestamp(seconds, 0)
+                            .map(|time| time.to_rfc3339())
+                            .unwrap_or_default()
+                    })
+                    .unwrap_or_default();
+                items.push(SourceItemInput {
+                    remote_id: format!("{slack_channel_id}:{ts}"),
+                    item_type: "message".into(),
+                    title: format!("#{channel_name}"),
+                    content: text.to_string(),
+                    source_uri: format!(
+                        "https://slack.com/archives/{slack_channel_id}/p{}",
+                        ts.replace('.', "")
+                    ),
+                    version: ts.to_string(),
+                    updated_at,
+                    deleted: false,
+                    metadata: serde_json::json!({"channel_id": slack_channel_id, "ts": ts}),
+                });
+                if newest_ts.as_deref().map_or(true, |best| ts > best) {
+                    newest_ts = Some(ts.to_string());
+                }
+            }
+        }
+        all_items.extend(items);
+    }
+    Ok((all_items, newest_ts))
+}
+
+/// 把拉取结果落库（在锁内执行，无 await）：upsert 条目 + 最终游标一次写入
+/// （upsert_source_items 每批覆盖 cursor，这里再落最终值）。Slack/飞书共用。
+fn persist_channel_source_items(
+    db: &Connection,
+    channel_id: &str,
+    items: &[SourceItemInput],
+    newest_ts: Option<&str>,
+) -> Result<u32, String> {
+    let mut total: u32 = 0;
+    if !items.is_empty() {
+        total += upsert_source_items(db, channel_id, items, None)? as u32;
+    }
+    let now = chrono::Utc::now().to_rfc3339();
+    db.execute(
+        "INSERT INTO source_sync_state(source_id,cursor,status,last_success_at,last_error,updated_at) VALUES(?1,?2,'synced',?3,NULL,?3)
+         ON CONFLICT(source_id) DO UPDATE SET cursor=excluded.cursor,status='synced',last_success_at=excluded.last_success_at,last_error=NULL,updated_at=excluded.updated_at",
+        rusqlite::params![channel_id, newest_ts, now],
+    ).map_err(|error| error.to_string())?;
+    Ok(total)
+}
+
+/// 飞书真实数据同步（第二段）：tenant_access_token → im/v1/chats 分页（上限
+/// 20 群）+ 每群最近 50 条 im/v1/messages 入 source_items；游标记录最新消息
+/// create_time。哲学⑪：im:message scope 未开通时如实报错不编数据。
+const FEISHU_SYNC_CHANNEL_LIMIT: usize = 20;
+const FEISHU_SYNC_MESSAGE_LIMIT: u32 = 50;
+
+async fn sync_feishu_messages(
+    client: &reqwest::Client,
+    app_id: &str,
+    app_secret: &str,
+) -> Result<(Vec<SourceItemInput>, Option<String>), String> {
+    let token: String = client
+        .post("https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal")
+        .json(&serde_json::json!({"app_id": app_id, "app_secret": app_secret}))
+        .send()
+        .await
+        .map_err(|error| format!("无法连接飞书：{error}"))?
+        .json::<serde_json::Value>()
+        .await
+        .map_err(|error| format!("飞书返回无法解析：{error}"))?
+        .get("tenant_access_token")
+        .and_then(|value| value.as_str())
+        .map(str::to_string)
+        .ok_or_else(|| "飞书未返回租户凭证，请核对应用标识与密钥".to_string())?;
+    let mut page_token: Option<String> = None;
+    let mut chats: Vec<(String, String)> = Vec::new();
+    loop {
+        let mut request = client
+            .get("https://open.feishu.cn/open-apis/im/v1/chats")
+            .query(&[("page_size", "100")])
+            .bearer_auth(&token);
+        if let Some(token_value) = &page_token {
+            request = request.query(&[("page_token", token_value)]);
+        }
+        let body: serde_json::Value = request
+            .send()
+            .await
+            .map_err(|error| format!("无法连接飞书：{error}"))?
+            .json()
+            .await
+            .map_err(|error| format!("飞书返回无法解析：{error}"))?;
+        if body.get("code").and_then(|value| value.as_i64()) != Some(0) {
+            return Err(format!(
+                "群列表拉取失败：{}",
+                body.get("msg")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("未知错误")
+            ));
+        }
+        if let Some(items) = body["data"]["items"].as_array() {
+            for chat in items {
+                let id = chat
+                    .get("chat_id")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let name = chat
+                    .get("name")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                if !id.is_empty() {
+                    chats.push((id.to_string(), name.to_string()));
+                }
+            }
+        }
+        page_token = if body["data"]["has_more"].as_bool() == Some(true) {
+            body["data"]["page_token"]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        } else {
+            None
+        };
+        if page_token.is_none() || chats.len() >= FEISHU_SYNC_CHANNEL_LIMIT {
+            break;
+        }
+    }
+    chats.truncate(FEISHU_SYNC_CHANNEL_LIMIT);
+    let mut all_items: Vec<SourceItemInput> = Vec::new();
+    let mut newest_time: Option<String> = None;
+    for (chat_id, chat_name) in &chats {
+        let body: serde_json::Value = client
+            .get("https://open.feishu.cn/open-apis/im/v1/messages")
+            .query(&[
+                ("container_id_type", "chat"),
+                ("container_id", chat_id.as_str()),
+                ("page_size", FEISHU_SYNC_MESSAGE_LIMIT.to_string().as_str()),
+                ("sort_type", "ByCreateTimeDesc"),
+            ])
+            .bearer_auth(&token)
+            .send()
+            .await
+            .map_err(|error| format!("无法连接飞书：{error}"))?
+            .json()
+            .await
+            .map_err(|error| format!("飞书返回无法解析：{error}"))?;
+        if body.get("code").and_then(|value| value.as_i64()) != Some(0) {
+            return Err(format!(
+                "群「{chat_name}」消息拉取失败：{}",
+                body.get("msg")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("未知错误")
+            ));
+        }
+        let mut items: Vec<SourceItemInput> = Vec::new();
+        if let Some(messages) = body["data"]["items"].as_array() {
+            for message in messages {
+                let Some(message_id) = message.get("message_id").and_then(|value| value.as_str())
+                else {
+                    continue;
+                };
+                let msg_type = message
+                    .get("msg_type")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("unknown");
+                let create_time = message
+                    .get("create_time")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("0");
+                let content = message
+                    .get("body")
+                    .and_then(|body| body.get("content"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let updated_at = chrono::DateTime::from_timestamp_millis(
+                    create_time.parse::<i64>().unwrap_or(0),
+                )
+                .map(|time| time.to_rfc3339())
+                .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+                items.push(SourceItemInput {
+                    remote_id: format!("{chat_id}:{message_id}"),
+                    item_type: format!("feishu_{msg_type}"),
+                    title: chat_name.clone(),
+                    content: content.to_string(),
+                    // 飞书消息无稳定公开永久链接，如实留空不编造（哲学⑪）。
+                    source_uri: String::new(),
+                    version: create_time.to_string(),
+                    updated_at,
+                    deleted: false,
+                    metadata: serde_json::json!({
+                        "chat_id": chat_id,
+                        "chat_name": chat_name,
+                        "msg_type": msg_type,
+                    }),
+                });
+                if newest_time
+                    .as_deref()
+                    .map_or(true, |best| create_time > best)
+                {
+                    newest_time = Some(create_time.to_string());
+                }
+            }
+        }
+        if !items.is_empty() {
+            all_items.extend(items);
+        }
+    }
+    Ok((all_items, newest_time))
+}
+
+/// 企微真实数据同步（第三段）：通讯录真实可同步面=部门+成员（gettoken →
+/// department/simplelist → 每部门 user/simplelist 入 source_items，游标=最大
+/// 部门 id）。群消息会话存档是企业付费接口，如实不做不冒充（哲学⑪）。
+/// 哲学⑪：通讯录 scope 未开通时 errcode 如实报错不编数据。
+const WECOM_SYNC_DEPARTMENT_LIMIT: usize = 20;
+
+async fn sync_wecom_contacts(
+    client: &reqwest::Client,
+    corpid: &str,
+    corpsecret: &str,
+) -> Result<(Vec<SourceItemInput>, Option<String>), String> {
+    let token: String = client
+        .get("https://qyapi.weixin.qq.com/cgi-bin/gettoken")
+        .query(&[("corpid", corpid), ("corpsecret", corpsecret)])
+        .send()
+        .await
+        .map_err(|error| format!("无法连接企业微信：{error}"))?
+        .json::<serde_json::Value>()
+        .await
+        .map_err(|error| format!("企业微信返回无法解析：{error}"))?
+        .get("access_token")
+        .and_then(|value| value.as_str())
+        .map(str::to_string)
+        .ok_or_else(|| "企业微信未返回凭证，请核对 corpid 与 corpsecret".to_string())?;
+    let departments: serde_json::Value = client
+        .get("https://qyapi.weixin.qq.com/cgi-bin/department/simplelist")
+        .query(&[("access_token", token.as_str())])
+        .send()
+        .await
+        .map_err(|error| format!("无法连接企业微信：{error}"))?
+        .json()
+        .await
+        .map_err(|error| format!("企业微信返回无法解析：{error}"))?;
+    if departments.get("errcode").and_then(|value| value.as_i64()) != Some(0) {
+        return Err(format!(
+            "部门列表拉取失败：{}",
+            departments
+                .get("errmsg")
+                .and_then(|value| value.as_str())
+                .unwrap_or("未知错误（常见原因：应用的通讯录权限未开通）")
+        ));
+    }
+    let mut dept_list: Vec<(String, String)> = Vec::new();
+    if let Some(items) = departments["department"].as_array() {
+        for department in items {
+            let id = department
+                .get("id")
+                .and_then(|value| value.as_i64())
+                .map(|value| value.to_string())
+                .unwrap_or_default();
+            let name = department
+                .get("name")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            if !id.is_empty() {
+                dept_list.push((id, name.to_string()));
+            }
+        }
+    }
+    dept_list.truncate(WECOM_SYNC_DEPARTMENT_LIMIT);
+    let mut all_items: Vec<SourceItemInput> = Vec::new();
+    let mut newest_dept_id: Option<String> = None;
+    for (dept_id, dept_name) in &dept_list {
+        let body: serde_json::Value = client
+            .get("https://qyapi.weixin.qq.com/cgi-bin/user/simplelist")
+            .query(&[
+                ("access_token", token.as_str()),
+                ("department_id", dept_id.as_str()),
+                ("fetch_child", "0"),
+            ])
+            .send()
+            .await
+            .map_err(|error| format!("无法连接企业微信：{error}"))?
+            .json()
+            .await
+            .map_err(|error| format!("企业微信返回无法解析：{error}"))?;
+        if body.get("errcode").and_then(|value| value.as_i64()) != Some(0) {
+            return Err(format!(
+                "部门「{dept_name}」成员拉取失败：{}",
+                body.get("errmsg")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("未知错误")
+            ));
+        }
+        let mut items: Vec<SourceItemInput> = Vec::new();
+        if let Some(members) = body["userlist"].as_array() {
+            for member in members {
+                let Some(user_id) = member.get("userid").and_then(|value| value.as_str()) else {
+                    continue;
+                };
+                let name = member
+                    .get("name")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let position = member
+                    .get("position")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let status = member
+                    .get("status")
+                    .and_then(|value| value.as_i64())
+                    .unwrap_or(0);
+                items.push(SourceItemInput {
+                    remote_id: format!("wecom_user:{user_id}"),
+                    item_type: "wecom_contact".to_string(),
+                    title: if name.is_empty() {
+                        user_id.to_string()
+                    } else {
+                        name.to_string()
+                    },
+                    // 成员档案的可读面：部门/职位/在职状态。不编造不在响应里的字段。
+                    content: format!("部门：{dept_name}；职位：{position}；状态：{status}"),
+                    source_uri: String::new(),
+                    version: user_id.to_string(),
+                    updated_at: chrono::Utc::now().to_rfc3339(),
+                    deleted: status != 1,
+                    metadata: serde_json::json!({
+                        "userid": user_id,
+                        "name": name,
+                        "department_id": dept_id,
+                        "department_name": dept_name,
+                        "position": position,
+                        "status": status,
+                    }),
+                });
+            }
+        }
+        if newest_dept_id
+            .as_deref()
+            .map_or(true, |best| dept_id.as_str() > best)
+        {
+            newest_dept_id = Some(dept_id.clone());
+        }
+        if !items.is_empty() {
+            all_items.extend(items);
+        }
+    }
+    Ok((all_items, newest_dept_id))
+}
+
+/// Notion 真实数据同步（第四段）：官方 Search API 只读拉取用户明确共享给该
+/// 集成的页面与数据库入 source_items（remote_id=notion_{type}:{id}，
+/// source_uri=官方 url，游标=最新 last_edited_time）。哲学⑪：集成未共享任何
+/// 页面时如实返回空集（Notion 对无权限返回空结果不报错，不冒充同步了数据）；
+/// 已归档/回收站条目如实跳过；凭证无效时官方 401 如实报错。
+const NOTION_SYNC_ITEM_LIMIT: usize = 100;
+const NOTION_API_VERSION: &str = "2022-06-11";
+
+/// 把 Notion Search 返回的单个 result（page 或 database）转成来源项；
+/// 无法提取标题、已归档/回收站的条目返回 None（调用方跳过）。纯函数可测。
+fn notion_result_to_item(result: &serde_json::Value) -> Option<SourceItemInput> {
+    // 回收站或已归档：真实状态如实跳过，不冒充仍在使用。
+    if result.get("archived").and_then(|value| value.as_bool()) == Some(true)
+        || result.get("in_trash").and_then(|value| value.as_bool()) == Some(true)
+    {
+        return None;
+    }
+    let object_type = result.get("object").and_then(|value| value.as_str())?;
+    // 数据库：顶层 title 数组；页面：properties 中 type=="title" 的属性。
+    let title = if object_type == "database" {
+        result["title"]
+            .as_array()
+            .map(|parts| {
+                parts
+                    .iter()
+                    .filter_map(|part| part.get("plain_text").and_then(|value| value.as_str()))
+                    .collect::<Vec<_>>()
+                    .join("")
+            })
+            .unwrap_or_default()
+    } else if object_type == "page" {
+        result["properties"]
+            .as_object()
+            .map(|properties| {
+                properties
+                    .values()
+                    .find(|property| {
+                        property.get("type").and_then(|value| value.as_str()) == Some("title")
+                    })
+                    .and_then(|property| property["title"].as_array())
+                    .map(|parts| {
+                        parts
+                            .iter()
+                            .filter_map(|part| {
+                                part.get("plain_text").and_then(|value| value.as_str())
+                            })
+                            .collect::<Vec<_>>()
+                            .join("")
+                    })
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default()
+    } else {
+        return None;
+    };
+    let title = title.trim().to_string();
+    if title.is_empty() {
+        return None;
+    }
+    let id = result.get("id").and_then(|value| value.as_str())?;
+    if id.is_empty() {
+        return None;
+    }
+    let updated_at = result
+        .get("last_edited_time")
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .to_string();
+    Some(SourceItemInput {
+        remote_id: format!("notion_{object_type}:{id}"),
+        item_type: object_type.to_string(),
+        title,
+        content: String::new(),
+        // Notion 官方返回 url 字段（https://www.notion.so/...），稳定可回跳。
+        source_uri: result
+            .get("url")
+            .and_then(|value| value.as_str())
+            .unwrap_or("")
+            .to_string(),
+        version: updated_at.clone(),
+        updated_at,
+        deleted: false,
+        metadata: serde_json::json!({"object": object_type, "id": id}),
+    })
+}
+
+async fn sync_notion_pages(
+    client: &reqwest::Client,
+    token: &str,
+) -> Result<(Vec<SourceItemInput>, Option<String>), String> {
+    let mut cursor: Option<String> = None;
+    let mut items: Vec<SourceItemInput> = Vec::new();
+    let mut newest_edit: Option<String> = None;
+    loop {
+        let mut request = client
+            .post("https://api.notion.com/v1/search")
+            .header("Notion-Version", NOTION_API_VERSION)
+            .bearer_auth(token)
+            .json(&serde_json::json!({"page_size": 100}));
+        if let Some(start_cursor) = &cursor {
+            request =
+                request.json(&serde_json::json!({"page_size": 100, "start_cursor": start_cursor}));
+        }
+        let body: serde_json::Value = request
+            .send()
+            .await
+            .map_err(|error| format!("无法连接 Notion：{error}"))?
+            .json()
+            .await
+            .map_err(|error| format!("Notion 返回无法解析：{error}"))?;
+        if body.get("object").and_then(|value| value.as_str()) == Some("error") {
+            return Err(format!(
+                "Notion 页面搜索失败：{}",
+                body.get("message")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("请核对集成密钥与页面共享设置")
+            ));
+        }
+        if let Some(results) = body["results"].as_array() {
+            for result in results {
+                if items.len() >= NOTION_SYNC_ITEM_LIMIT {
+                    break;
+                }
+                if let Some(item) = notion_result_to_item(result) {
+                    let edit = item.updated_at.clone();
+                    if !edit.is_empty()
+                        && newest_edit
+                            .as_deref()
+                            .map_or(true, |best| edit.as_str() > best)
+                    {
+                        newest_edit = Some(edit);
+                    }
+                    items.push(item);
+                }
+            }
+        }
+        let has_more = body.get("has_more").and_then(|value| value.as_bool()) == Some(true);
+        cursor = body["next_cursor"]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .map(|value| value.to_string());
+        if !has_more || cursor.is_none() || items.len() >= NOTION_SYNC_ITEM_LIMIT {
+            break;
+        }
+    }
+    Ok((items, newest_edit))
+}
+
+/// 通道真实数据同步入口。Slack/飞书/企微通讯录/Notion 页面已接线；企微群消息会话存档是
+/// 企业付费接口，如实不做。动作写审计 channel_synced（错误文本过脱敏）。
+#[tauri::command]
+pub async fn cmd_sync_channel_data(app: AppHandle, id: String) -> Result<u32, String> {
+    let (provider, account_id, credential_ref, enabled) = {
+        let daemon = app.state::<Daemon>();
+        let db = daemon.db.lock().unwrap();
+        db.query_row(
+            "SELECT provider,account_id,credential_ref,enabled FROM channel_configs WHERE id=?1",
+            [&id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)? != 0,
+                ))
+            },
+        )
+        .map_err(|_| "通道不存在".to_string())?
+    };
+    if provider != "slack" && provider != "feishu" && provider != "wecom" && provider != "notion" {
+        return Err("此通道暂无可用同步路径；认证与权限检测仍有效".into());
+    }
+    if !enabled {
+        return Err("通道已停用，先启用再同步".into());
+    }
+    let secret = load_provider_key(&credential_ref)
+        .ok_or_else(|| "系统凭证库中没有此通道密钥".to_string())?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|error| error.to_string())?;
+    // 标记同步进行中（断开范围声明依赖 source_sync_state，别留脏进度）。
+    {
+        let daemon = app.state::<Daemon>();
+        let db = daemon.db.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        db.execute(
+            "INSERT INTO source_sync_state(source_id,cursor,status,last_success_at,last_error,updated_at) VALUES(?1,NULL,'syncing',NULL,NULL,?2)
+             ON CONFLICT(source_id) DO UPDATE SET status='syncing',last_error=NULL,updated_at=excluded.updated_at",
+            rusqlite::params![id, now],
+        ).map_err(|error| error.to_string())?;
+    }
+    let daemon = app.state::<Daemon>();
+    // 先拉取（锁外，无 await 持锁）再落库（锁内）。
+    let fetched = match provider.as_str() {
+        "slack" => sync_slack_messages(&client, &secret).await,
+        "feishu" => sync_feishu_messages(&client, &account_id, &secret).await,
+        "wecom" => sync_wecom_contacts(&client, &account_id, &secret).await,
+        "notion" => sync_notion_pages(&client, &secret).await,
+        _ => unreachable!("入口已过滤 provider"),
+    };
+    let outcome = match fetched {
+        Ok((items, newest_ts)) => {
+            let db = daemon.db.lock().unwrap();
+            persist_channel_source_items(&db, &id, &items, newest_ts.as_deref())
+        }
+        Err(error) => Err(error),
+    };
+    // 审计 + 失败时落 last_error（过脱敏）。
+    {
+        let db = daemon.db.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        match &outcome {
+            Ok(count) => {
+                db.execute(
+                    "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'channel_synced',?2,'L1',?3)",
+                    rusqlite::params![Uuid::new_v4().to_string(), format!("id={id}; provider={provider}; items={count}"), now],
+                ).map_err(|error| error.to_string())?;
+            }
+            Err(error) => {
+                let redacted = crate::connection::redact_for_storage(error, &[&secret]);
+                db.execute(
+                    "UPDATE source_sync_state SET status='failed',last_error=?1,updated_at=?2 WHERE source_id=?3",
+                    rusqlite::params![redacted, now, id],
+                ).map_err(|update_error| update_error.to_string())?;
+                db.execute(
+                    "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'channel_synced',?2,'L1',?3)",
+                    rusqlite::params![Uuid::new_v4().to_string(), format!("id={id}; provider={provider}; ok=false; error={redacted}"), now],
+                ).map_err(|error| error.to_string())?;
+            }
+        }
+    }
+    outcome
 }
 
 #[derive(Serialize)]
@@ -1305,7 +2151,10 @@ pub async fn cmd_save_channel_config(
     if input.name.is_empty() || input.account_id.is_empty() {
         return Err("请填写通道名称和应用标识".into());
     }
-    if !matches!(input.provider.as_str(), "feishu" | "wecom" | "slack") {
+    if !matches!(
+        input.provider.as_str(),
+        "feishu" | "wecom" | "slack" | "notion"
+    ) {
         return Err("暂不支持此通道".into());
     }
     if !matches!(input.space.as_str(), "work" | "life") {
@@ -1326,17 +2175,46 @@ pub async fn cmd_save_channel_config(
     db.execute("INSERT INTO channel_configs(id,name,provider,account_id,credential_ref,space,enabled,status,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,'not_tested',?8)
         ON CONFLICT(id) DO UPDATE SET name=excluded.name,provider=excluded.provider,account_id=excluded.account_id,space=excluded.space,enabled=excluded.enabled,status='not_tested',last_error=NULL",
         rusqlite::params![input.id,input.name,input.provider,input.account_id,credential_ref,input.space,input.enabled as i64,chrono::Utc::now().to_rfc3339()]).map_err(|error| error.to_string())?;
+    // 审计（哲学⑫）：通道保存入库；detail 只含标识不含密钥，键值形式统一脱敏兜底。
+    db.execute(
+        "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'channel_saved',?2,'L1',?3)",
+        rusqlite::params![
+            Uuid::new_v4().to_string(),
+            crate::connection::redact_for_storage(
+                &format!("id={}; provider={}; account_id={}; enabled={}", input.id, input.provider, input.account_id, input.enabled),
+                &[&input.secret],
+            ),
+            chrono::Utc::now().to_rfc3339(),
+        ],
+    )
+    .map_err(|error| error.to_string())?;
     list_channel_configs(&db)?
         .into_iter()
         .find(|item| item.id == input.id)
         .ok_or_else(|| "通道保存失败".into())
 }
 
-async fn test_channel(provider: &str, account_id: &str, secret: &str) -> Result<(), String> {
+/// 通道测试失败：分类（凭证被拒/暂时失败）+ 已脱敏前的原始错误文本。
+/// 凭证被拒时「重试」永远不会成功，恢复路径是重新填写凭证（成熟范式
+/// reauthorization_required）；只有暂时失败才引导重试。
+#[derive(Debug, Clone)]
+pub struct ChannelTestError {
+    pub kind: crate::connection::ChannelFailureKind,
+    pub message: String,
+}
+
+async fn test_channel(
+    provider: &str,
+    account_id: &str,
+    secret: &str,
+) -> Result<ChannelTestReport, ChannelTestError> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
         .build()
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| ChannelTestError {
+            kind: crate::connection::ChannelFailureKind::Transient,
+            message: format!("无法连接通道服务：{error}"),
+        })?;
     let response = match provider {
         "feishu" => {
             client
@@ -1359,47 +2237,225 @@ async fn test_channel(provider: &str, account_id: &str, secret: &str) -> Result<
                 .send()
                 .await
         }
-        _ => return Err("暂不支持此通道".into()),
+        "notion" => {
+            // 官方 token 自检端点：凭证有效返回 object=user，无效返回 object=error。
+            client
+                .get("https://api.notion.com/v1/users/me")
+                .header("Notion-Version", NOTION_API_VERSION)
+                .bearer_auth(secret)
+                .send()
+                .await
+        }
+        _ => {
+            return Err(ChannelTestError {
+                kind: crate::connection::ChannelFailureKind::AuthRejected,
+                message: "暂不支持此通道".into(),
+            })
+        }
     }
-    .map_err(|error| format!("无法连接通道服务：{error}"))?;
+    .map_err(|error| ChannelTestError {
+        kind: crate::connection::ChannelFailureKind::Transient,
+        message: format!("无法连接通道服务：{error}"),
+    })?;
     let status = response.status();
-    let body: serde_json::Value = response
-        .json()
-        .await
-        .map_err(|error| format!("通道返回无法解析：{error}"))?;
+    let body: serde_json::Value = response.json().await.map_err(|error| ChannelTestError {
+        kind: crate::connection::ChannelFailureKind::Transient,
+        message: format!("通道返回无法解析：{error}"),
+    })?;
     let success = match provider {
         "feishu" => body.get("code").and_then(|value| value.as_i64()) == Some(0),
         "wecom" => body.get("errcode").and_then(|value| value.as_i64()) == Some(0),
         "slack" => body.get("ok").and_then(|value| value.as_bool()) == Some(true),
+        // Notion：成功返回 object=user；失败返回 object=error（401/403 等）。
+        "notion" => body.get("object").and_then(|value| value.as_str()) == Some("user"),
         _ => false,
     };
-    if success {
-        Ok(())
-    } else {
-        Err(format!(
+    if !success {
+        // 分类纯函数（connection.rs）：限流/系统繁忙=暂时失败，其余拒绝=凭证问题。
+        let kind = crate::connection::channel_failure_kind(provider, &body);
+        let message = format!(
             "通道认证失败（HTTP {status}）：{}",
             body.get("msg")
                 .or_else(|| body.get("errmsg"))
                 .or_else(|| body.get("error"))
+                // Notion 错误体用 message 字段；error 字段是机器码（如 unauthorized）。
+                .or_else(|| body.get("message"))
                 .and_then(|value| value.as_str())
                 .unwrap_or("请核对应用标识、密钥和权限")
-        ))
+        );
+        return Err(ChannelTestError { kind, message });
     }
+    // 认证通过后的真实权限探针（范式库「已连接但缺权限」独立态）：凭证有效但业务
+    // scope 未开通时返回 permission_note，连接成立但如实标受限，不冒充全通（哲学⑪）。
+    let report = match provider {
+        // 飞书：机器人所在会话列表（需要 im:chat 只读权限），顺带给出真实会话数。
+        "feishu" => {
+            let Some(token) = body
+                .get("tenant_access_token")
+                .and_then(|value| value.as_str())
+            else {
+                return Ok(ChannelTestReport {
+                    session_count: None,
+                    permission_note: None,
+                });
+            };
+            match client
+                .get("https://open.feishu.cn/open-apis/im/v1/chats")
+                .query(&[("page_size", "100")])
+                .bearer_auth(token)
+                .send()
+                .await
+            {
+                Ok(chats) => match chats.json::<serde_json::Value>().await {
+                    Ok(chat_body) => {
+                        let api_code = chat_body.get("code").and_then(|value| value.as_i64());
+                        if api_code == Some(0) {
+                            ChannelTestReport {
+                                session_count: chat_body["data"]["items"]
+                                    .as_array()
+                                    .map(|items| items.len() as u32),
+                                permission_note: None,
+                            }
+                        } else {
+                            let api_msg = chat_body
+                                .get("msg")
+                                .and_then(|value| value.as_str())
+                                .unwrap_or("机器人所在会话不可读");
+                            ChannelTestReport {
+                                session_count: None,
+                                permission_note: Some(format!(
+                                    "飞书接口 code={api_code:?}：{api_msg}"
+                                )),
+                            }
+                        }
+                    }
+                    Err(_) => ChannelTestReport {
+                        session_count: None,
+                        permission_note: None,
+                    },
+                },
+                // 探针网络失败不影响连接成立，如实返回未知。
+                Err(_) => ChannelTestReport {
+                    session_count: None,
+                    permission_note: None,
+                },
+            }
+        }
+        // 企业微信：通讯录部门列表探针（需要通讯录读权限），未开通则标受限。
+        "wecom" => {
+            let Some(token) = body.get("access_token").and_then(|value| value.as_str()) else {
+                return Ok(ChannelTestReport {
+                    session_count: None,
+                    permission_note: None,
+                });
+            };
+            match client
+                .get("https://qyapi.weixin.qq.com/cgi-bin/department/simplelist")
+                .query(&[("access_token", token)])
+                .send()
+                .await
+            {
+                Ok(depts) => match depts.json::<serde_json::Value>().await {
+                    Ok(dept_body) => {
+                        let err_code = dept_body.get("errcode").and_then(|value| value.as_i64());
+                        if err_code == Some(0) {
+                            ChannelTestReport {
+                                session_count: None,
+                                permission_note: None,
+                            }
+                        } else {
+                            let err_msg = dept_body
+                                .get("errmsg")
+                                .and_then(|value| value.as_str())
+                                .unwrap_or("通讯录不可读");
+                            ChannelTestReport {
+                                session_count: None,
+                                permission_note: Some(format!(
+                                    "企业微信接口 errcode={err_code:?}：{err_msg}"
+                                )),
+                            }
+                        }
+                    }
+                    Err(_) => ChannelTestReport {
+                        session_count: None,
+                        permission_note: None,
+                    },
+                },
+                Err(_) => ChannelTestReport {
+                    session_count: None,
+                    permission_note: None,
+                },
+            }
+        }
+        // Slack：conversations.list 探针（channels:read scope），顺带给真实频道数。
+        "slack" => match client
+            .post("https://slack.com/api/conversations.list")
+            .bearer_auth(secret)
+            .json(&serde_json::json!({"limit": 200, "types": "public_channel,private_channel"}))
+            .send()
+            .await
+        {
+            Ok(chats) => match chats.json::<serde_json::Value>().await {
+                Ok(chat_body) => {
+                    if chat_body.get("ok").and_then(|value| value.as_bool()) == Some(true) {
+                        ChannelTestReport {
+                            session_count: chat_body["channels"].as_array().map(|c| c.len() as u32),
+                            permission_note: None,
+                        }
+                    } else {
+                        let err_msg = chat_body
+                            .get("error")
+                            .and_then(|value| value.as_str())
+                            .unwrap_or("频道列表不可读");
+                        ChannelTestReport {
+                            session_count: None,
+                            permission_note: Some(format!("Slack 接口：{err_msg}")),
+                        }
+                    }
+                }
+                Err(_) => ChannelTestReport {
+                    session_count: None,
+                    permission_note: None,
+                },
+            },
+            Err(_) => ChannelTestReport {
+                session_count: None,
+                permission_note: None,
+            },
+        },
+        _ => ChannelTestReport {
+            session_count: None,
+            permission_note: None,
+        },
+    };
+    Ok(report)
+}
+
+/// 通道测试报告：认证结果 + 权限探针结论。session_count 是探针顺带拿到的真实
+/// 可见会话/频道数；permission_note 非空表示凭证有效但业务 scope 未开通。
+#[derive(Serialize, Debug, Clone)]
+pub struct ChannelTestReport {
+    pub session_count: Option<u32>,
+    pub permission_note: Option<String>,
 }
 
 #[tauri::command]
-pub async fn cmd_test_channel_config(app: AppHandle, id: String) -> Result<(), String> {
-    let (provider, account_id, credential_ref) = {
+pub async fn cmd_test_channel_config(
+    app: AppHandle,
+    id: String,
+) -> Result<ChannelTestReport, String> {
+    let (provider, account_id, credential_ref, old_status) = {
         let daemon = app.state::<Daemon>();
         let db = daemon.db.lock().unwrap();
         db.query_row(
-            "SELECT provider,account_id,credential_ref FROM channel_configs WHERE id=?1",
+            "SELECT provider,account_id,credential_ref,status FROM channel_configs WHERE id=?1",
             [&id],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
                 ))
             },
         )
@@ -1408,49 +2464,180 @@ pub async fn cmd_test_channel_config(app: AppHandle, id: String) -> Result<(), S
     let secret = load_provider_key(&credential_ref)
         .ok_or_else(|| "系统凭证库中没有此通道密钥".to_string())?;
     let result = test_channel(&provider, &account_id, &secret).await;
+    // 成熟客户端 范式（哲学⑬）：错误文本持久化前脱敏——已知密钥值替换 + 敏感键值对遮蔽，
+    // 供应商回显密钥时也不入 last_error 与审计。
+    let redacted_error = result
+        .as_ref()
+        .err()
+        .map(|error| crate::connection::redact_for_storage(&error.message, &[&secret]));
+    let redacted_note = result
+        .as_ref()
+        .ok()
+        .and_then(|report| report.permission_note.as_ref())
+        .map(|note| crate::connection::redact_for_storage(note, &[&secret]));
+    // 四态落库（成熟连接器账号状态机 reauthorization_required）：凭证被第三方
+    // 拒绝=auth_failed（恢复路径=重新填写凭证，重试无效）；网络/限流类暂时失败=
+    // error；认证通过但业务 scope 未开通=permission_limited；全通=ready。说明文本
+    // 同样过脱敏。
+    let (new_status, is_auth_rejected) = match result.as_ref().err() {
+        Some(error) => match error.kind {
+            crate::connection::ChannelFailureKind::AuthRejected => ("auth_failed", true),
+            crate::connection::ChannelFailureKind::Transient => ("error", false),
+        },
+        None => match redacted_note {
+            Some(_) => ("permission_limited", false),
+            None => ("ready", false),
+        },
+    };
     let daemon = app.state::<Daemon>();
     let db = daemon.db.lock().unwrap();
+    // 状态机跳转校验的生产接线（Issue #4-5）：认证结果落库前先过统一状态机。
+    ensure_status_transition(&old_status, new_status)?;
     db.execute(
         "UPDATE channel_configs SET status=?1,last_tested_at=?2,last_error=?3 WHERE id=?4",
         rusqlite::params![
-            if result.is_ok() { "ready" } else { "error" },
+            new_status,
             chrono::Utc::now().to_rfc3339(),
-            result.as_ref().err(),
+            match (&redacted_error, &redacted_note) {
+                (Some(error), _) => Some(error.clone()),
+                (None, Some(note)) => Some(note.clone()),
+                (None, None) => None,
+            },
             id
         ],
     )
     .map_err(|error| error.to_string())?;
-    result
+    db.execute(
+        "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'channel_tested',?2,'L1',?3)",
+        rusqlite::params![
+            Uuid::new_v4().to_string(),
+            match redacted_error {
+                Some(error) => if is_auth_rejected {
+                    format!("id={id}; ok=false; auth_rejected=true; error={error}")
+                } else {
+                    format!("id={id}; ok=false; error={error}")
+                },
+                None => match redacted_note {
+                    Some(note) => format!("id={id}; ok=true; permission_limited=true; note={note}"),
+                    None => format!("id={id}; ok=true"),
+                },
+            },
+            chrono::Utc::now().to_rfc3339(),
+        ],
+    )
+    .map_err(|error| error.to_string())?;
+    // 前端拿到的是原始（未脱敏——仅内存返回不落盘）错误文本；凭证被拒时如实告知
+    // 重试无效，恢复路径是重新填写凭证。
+    result.map_err(|error| {
+        if error.kind == crate::connection::ChannelFailureKind::AuthRejected {
+            format!(
+                "凭证被第三方拒绝，重试无效，请核对应用标识与密钥后重新保存。{}",
+                error.message
+            )
+        } else {
+            error.message
+        }
+    })
+}
+
+/// 成熟范式「断开范围声明」（2026-12-18 落地，哲学⑬ 第九章对照基准）：
+/// 断开确认前如实返回将被删除的本机数据规模与凭证状态，前端确认框据此声明
+/// 只删什么（真实数量）/保留什么/第三方口径；断开动作本身仍走
+/// cmd_delete_channel_config 并写 channel_revoked 审计（审计带 scope 明细）。
+#[derive(Serialize, Debug)]
+pub struct ChannelDisconnectScope {
+    pub id: String,
+    pub name: String,
+    pub provider: String,
+    /// 该通道凭证在系统凭证库的真实键名（保存时写入 credential_ref，断开按此键
+    /// 清除——修复 B11：此前误清 provider 名键，真实密钥残留在钥匙串）
+    pub credential_ref: String,
+    /// 该通道同步进 source_items 的索引条目数（断开时全部删除）
+    pub source_item_count: i64,
+    /// source_sync_state 同步进度记录数（断开时删除）
+    pub sync_state_count: i64,
+    /// 系统凭证库中是否存有该通道凭证（断开时清除；keyring 不可用时如实为 false）
+    pub has_credential: bool,
+}
+
+fn channel_disconnect_scope(db: &Connection, id: &str) -> Result<ChannelDisconnectScope, String> {
+    let (name, provider, credential_ref): (String, String, String) = db
+        .query_row(
+            "SELECT name,provider,credential_ref FROM channel_configs WHERE id=?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "channel_not_found".to_string())?;
+    let source_item_count: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM source_items WHERE source_id=?1",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    let sync_state_count: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM source_sync_state WHERE source_id=?1",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(ChannelDisconnectScope {
+        id: id.to_string(),
+        name,
+        provider,
+        has_credential: load_provider_key(&credential_ref).is_some(),
+        credential_ref,
+        source_item_count,
+        sync_state_count,
+    })
+}
+
+#[tauri::command]
+pub async fn cmd_get_channel_disconnect_scope(
+    app: AppHandle,
+    id: String,
+) -> Result<ChannelDisconnectScope, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    channel_disconnect_scope(&db, &id)
+}
+
+/// 断开通道的库内实现（可测）：删除索引条目/同步进度/通道配置并写审计，
+/// 返回删除规模用于审计 scope 明细（与确认框声明同源，可核对）。
+fn delete_channel_config_db(db: &Connection, id: &str) -> Result<ChannelDisconnectScope, String> {
+    let scope = channel_disconnect_scope(db, id)?;
+    let tx = db
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    tx.execute("DELETE FROM source_items WHERE source_id=?1", [id])
+        .map_err(|error| error.to_string())?;
+    tx.execute("DELETE FROM source_sync_state WHERE source_id=?1", [id])
+        .map_err(|error| error.to_string())?;
+    tx.execute("DELETE FROM channel_configs WHERE id=?1", [id])
+        .map_err(|error| error.to_string())?;
+    tx.execute(
+        "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'channel_revoked',?2,'L1',?3)",
+        rusqlite::params![Uuid::new_v4().to_string(),format!("source_id={id}; status=revoked; scope_source_items={}; scope_sync_state={}; scope_credential={}",scope.source_item_count,scope.sync_state_count,scope.has_credential),chrono::Utc::now().to_rfc3339()],
+    ).map_err(|error| error.to_string())?;
+    tx.commit().map_err(|error| error.to_string())?;
+    Ok(scope)
 }
 
 #[tauri::command]
 pub async fn cmd_delete_channel_config(app: AppHandle, id: String) -> Result<(), String> {
     let daemon = app.state::<Daemon>();
     let db = daemon.db.lock().unwrap();
-    let credential: Option<String> = db
-        .query_row(
-            "SELECT credential_ref FROM channel_configs WHERE id=?1",
-            [&id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|error| error.to_string())?;
-    let tx = db
-        .unchecked_transaction()
-        .map_err(|error| error.to_string())?;
-    tx.execute("DELETE FROM source_items WHERE source_id=?1", [&id])
-        .map_err(|error| error.to_string())?;
-    tx.execute("DELETE FROM source_sync_state WHERE source_id=?1", [&id])
-        .map_err(|error| error.to_string())?;
-    tx.execute("DELETE FROM channel_configs WHERE id=?1", [&id])
-        .map_err(|error| error.to_string())?;
-    tx.execute(
-        "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'channel_revoked',?2,'L1',?3)",
-        rusqlite::params![Uuid::new_v4().to_string(),format!("source_id={id}; status=revoked"),chrono::Utc::now().to_rfc3339()],
-    ).map_err(|error| error.to_string())?;
-    tx.commit().map_err(|error| error.to_string())?;
-    if let Some(credential) = credential {
-        store_provider_key(&credential, "")?;
+    let scope = delete_channel_config_db(&db, &id)?;
+    // 凭证清除放在事务外：即便 keyring 拒绝，库内断开已成立并留有审计，
+    // 前端 toast 如实展示错误，用户可到系统凭证库手动清理。
+    // B11 修复：凭证保存时写入 credential_ref（provider:channel:{id} 键名），
+    // 断开必须按同一键清除；此前误清 provider 名键（如 provider:feishu，通道
+    // 从不使用），真实密钥残留在钥匙串，与断开范围声明不符。
+    if scope.has_credential {
+        store_provider_key(&scope.credential_ref, "")?;
     }
     Ok(())
 }
@@ -1502,7 +2689,9 @@ fn connector_signals(
 }
 
 /// 在线通道信号：系统凭证库存在密钥视为已授权；缺失密钥表示等待用户完成授权，
-/// 此时测试状态不参与推导。
+/// 此时测试状态不参与推导。凭证被第三方拒绝（auth_failed）映射授权过期信号——
+/// 恢复动作是重新填写凭证而非重试（成熟范式 reauthorization_required）；
+/// permission_limited 保留「已连接但缺权限」独立态，不降级成仅认证通过。
 fn channel_signals(
     enabled: bool,
     status: &str,
@@ -1513,6 +2702,8 @@ fn channel_signals(
         enabled,
         authorized: has_secret,
         awaiting_authorization: !has_secret,
+        authorization_expired: has_secret && status == "auth_failed",
+        permission_limited: has_secret && status == "permission_limited",
         tested_ok: if has_secret {
             match status {
                 "ready" => Some(true),
@@ -1569,6 +2760,13 @@ fn connection_object_from_channel(config: ChannelConfig) -> ConnectionObject {
         &config.status,
         config.has_secret,
     ));
+    // 诚实状态（Issue #4-4）：在线通道本版只有认证测试，没有数据同步。
+    // 认证通过不冒充"已连接"，如实降级为"仅认证通过"。
+    let state = if state == crate::connection::ConnectionState::Connected {
+        crate::connection::ConnectionState::AuthenticatedOnly
+    } else {
+        state
+    };
     ConnectionObject {
         id: config.id,
         kind: "application".into(),
@@ -1638,15 +2836,30 @@ fn load_grant(
     }))
 }
 
-fn folder_exists_for(
+/// 授权动作的真实回赠：对目标文件夹真实 read_dir 计数顶层条目。
+/// 这个真实读取在 macOS 上会触发 TCC 弹窗；被拒绝时返回 Denied 信号，不冒充成功。
+fn grant_folder_feedback(
     capability: &crate::permissions::PermissionCapability,
+    recorded_folder: Option<&str>,
     home: Option<&std::path::Path>,
-) -> bool {
-    match capability.default_relative_path {
-        None => true,
-        Some(relative) => home
-            .map(|home| home.join(relative).is_dir())
-            .unwrap_or(false),
+) -> (Option<u64>, bool) {
+    if capability.kind != "folder" {
+        return (None, false);
+    }
+    let target: std::path::PathBuf = match recorded_folder {
+        Some(path) => std::path::PathBuf::from(path),
+        None => match capability.default_relative_path.zip(home) {
+            Some((relative, home)) => home.join(relative),
+            None => return (None, false),
+        },
+    };
+    match std::fs::read_dir(&target) {
+        Ok(entries) => {
+            let count = entries.filter_map(Result::ok).count() as u64;
+            (Some(count), false)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => (None, true),
+        Err(_) => (None, false),
     }
 }
 
@@ -1665,20 +2878,22 @@ fn capability_views_with_home(
     let mut views = Vec::new();
     for capability in crate::permissions::CAPABILITIES {
         let grant = load_grant(db, capability.capability_id)?;
-        // 文件夹真实信号："其他本地文件夹"按用户选择的路径判断存在性，
-        // 未选路径即信号缺失（不算已授权）；默认文件夹能力按主目录下默认路径判断；
-        // 路径失效如实降级，不冒充已连接。
+        // 文件夹真实信号：真实 read_dir 读盘分类（可读/被拒/缺失），
+        // 不做纯存在性推断——"其他本地文件夹"未选路径即信号缺失（不算已授权）；
+        // 路径失效或系统拒绝读取都如实降级，不冒充已连接。
         let recorded_folder = grant.as_ref().and_then(|record| record.folder.as_deref());
-        let folder_ok =
+        let folder_signal =
             if capability.capability_id == "local.custom_folder" || recorded_folder.is_some() {
                 recorded_folder
-                    .map(|path| std::path::Path::new(path).is_dir())
-                    .unwrap_or(false)
+                    .map(|path| crate::permissions::FolderSignal::probe(std::path::Path::new(path)))
+                    .unwrap_or(crate::permissions::FolderSignal::Missing)
             } else {
-                folder_exists_for(capability, home)
+                home.and_then(|home| folder_default_path(capability, home))
+                    .map(|path| crate::permissions::FolderSignal::probe(&path))
+                    .unwrap_or(crate::permissions::FolderSignal::Missing)
             };
         let (state, detail_key) =
-            crate::permissions::derive_capability_state(capability, grant.as_ref(), folder_ok);
+            crate::permissions::derive_capability_state(capability, grant.as_ref(), folder_signal);
         views.push(PermissionCapabilityView {
             capability_id: capability.capability_id.to_string(),
             kind: capability.kind.to_string(),
@@ -1694,6 +2909,16 @@ fn capability_views_with_home(
         });
     }
     Ok(views)
+}
+
+/// 文件夹类能力在主目录下的默认路径（供授权回赠与信号探测共用）。
+fn folder_default_path(
+    capability: &crate::permissions::PermissionCapability,
+    home: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    capability
+        .default_relative_path
+        .map(|relative| home.join(relative))
 }
 
 #[tauri::command]
@@ -1739,13 +2964,26 @@ fn resolve_grant_folder(
     }
 }
 
+/// 授权动作的真实回赠结果：授权成功时携带真实读盘证据；
+/// 系统拒绝读取时给稳定键，前端渲染「打开系统设置」入口。
+#[derive(Debug, Serialize)]
+pub struct PermissionGrantOutcome {
+    pub capability_id: String,
+    pub decision: String,
+    pub folder: Option<String>,
+    /// 真实 read_dir 读到的顶层条目数（授权即真实读取，非占位值）。
+    pub entries_seen: Option<u64>,
+    /// 系统拒绝读取时为 detail_permission_folder_denied，前端提供打开系统设置入口。
+    pub detail_key: Option<String>,
+}
+
 #[tauri::command]
 pub async fn cmd_set_permission_grant(
     app: AppHandle,
     capability_id: String,
     decision: String,
     folder: Option<String>,
-) -> Result<(), String> {
+) -> Result<PermissionGrantOutcome, String> {
     if !crate::permissions::valid_decision(&decision) {
         return Err("授权决定只能是 granted、skipped 或 revoked".into());
     }
@@ -1763,8 +3001,315 @@ pub async fn cmd_set_permission_grant(
         rusqlite::params![capability.capability_id, decision, folder_path],
     )
     .map_err(|error| error.to_string())?;
-    Ok(())
+    // 授权即真实读盘回赠：计数顶层条目（macOS 上此读取触发 TCC 弹窗）；
+    // 被系统拒绝时如实返回拒绝说明键，不冒充授权成功。
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .ok()
+        .map(std::path::PathBuf::from);
+    let (entries_seen, denied) = if decision == "granted" {
+        grant_folder_feedback(capability, folder_path.as_deref(), home.as_deref())
+    } else {
+        (None, false)
+    };
+    Ok(PermissionGrantOutcome {
+        capability_id: capability.capability_id.to_string(),
+        decision,
+        folder: folder_path,
+        entries_seen,
+        detail_key: if denied {
+            Some(crate::permissions::DETAIL_FOLDER_DENIED.to_string())
+        } else {
+            None
+        },
+    })
 }
+
+/// 打开系统的隐私权限设置面板（macOS 打开 TCC 隐私页；Windows 打开系统设置）。
+/// 供文件夹授权被系统拒绝（macOS TCC）后的真实恢复路径使用。
+#[tauri::command]
+pub async fn cmd_open_system_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+    #[cfg(all(not(target_os = "macos"), target_os = "windows"))]
+    {
+        // Windows 没有 TCC 文件夹授权；打开系统设置的隐私页作为通用入口。
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", "ms-settings:privacy"])
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        Err("当前平台没有已接线的系统设置入口".into())
+    }
+}
+
+/// 打开 Ollama 官方下载页（白名单单 URL）。哲学⑪：真实指引而非代劳——
+/// 未安装本机 AI 时给用户一条真实可走的安装路径，系统不代装、不下载二进制。
+#[tauri::command]
+pub async fn cmd_open_ollama_download() -> Result<(), String> {
+    const OLLAMA_DOWNLOAD_URL: &str = "https://ollama.com/download";
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(OLLAMA_DOWNLOAD_URL)
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+    #[cfg(all(not(target_os = "macos"), target_os = "windows"))]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", OLLAMA_DOWNLOAD_URL])
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        Err(format!("请手动访问 {OLLAMA_DOWNLOAD_URL}"))
+    }
+}
+
+/// 连接器/通道凭证控制台白名单（代码内常量，不接外部输入）。
+/// 成熟 fail-closed：不在清单一律拒绝打开。
+fn connector_console_url(platform: &str) -> Option<&'static str> {
+    match platform {
+        "feishu" => Some("https://open.feishu.cn/app"),
+        "wecom" => Some("https://work.weixin.qq.com/wework_admin/frame#apps"),
+        "slack" => Some("https://api.slack.com/apps"),
+        "notion" => Some("https://www.notion.so/my-integrations"),
+        _ => None,
+    }
+}
+
+/// 打开连接器/通道的凭证控制台页（系统浏览器）。哲学⑧：把路径替用户铺好，
+/// 用户只需到控制台复制 key；URL 全部来自代码内白名单，未知平台直接拒绝。
+#[tauri::command]
+pub async fn cmd_open_connector_console(platform: String) -> Result<(), String> {
+    let url = connector_console_url(&platform)
+        .ok_or_else(|| format!("未知的连接平台，已拒绝打开：{platform}"))?;
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(url)
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+    #[cfg(all(not(target_os = "macos"), target_os = "windows"))]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        Err(format!("请手动访问 {url}"))
+    }
+}
+
+#[cfg(test)]
+mod connector_console_tests {
+    use super::connector_console_url;
+
+    #[test]
+    fn whitelist_returns_known_consoles() {
+        assert_eq!(
+            connector_console_url("feishu"),
+            Some("https://open.feishu.cn/app")
+        );
+        assert_eq!(
+            connector_console_url("wecom"),
+            Some("https://work.weixin.qq.com/wework_admin/frame#apps")
+        );
+        assert_eq!(
+            connector_console_url("slack"),
+            Some("https://api.slack.com/apps")
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_platforms_fail_closed() {
+        assert_eq!(connector_console_url("local_folder"), None);
+        assert_eq!(connector_console_url(""), None);
+        assert_eq!(connector_console_url("https://evil.example.com"), None);
+        assert_eq!(connector_console_url("FEISHU"), None);
+    }
+}
+
+/// 已授权目录路径清单（静默重扫用）。读失败返回空清单：重扫是增益动作，
+/// 没有目录就什么都不做，不编造也不报错打扰。
+pub(crate) fn list_indexed_root_paths(db: &Connection) -> Vec<String> {
+    let Ok(mut stmt) = db.prepare("SELECT path FROM indexed_roots ORDER BY path") else {
+        return Vec::new();
+    };
+    stmt.query_map([], |row| row.get::<_, String>(0))
+        .map(|rows| rows.filter_map(|row| row.ok()).collect())
+        .unwrap_or_default()
+}
+
+/// 启动后对已授权目录做静默增量重扫。automatic 闸门照常生效：
+/// 只重扫"原授权、无暂停进度、单一空间"的普通文件夹，资格性拒绝如实跳过；
+/// 已有扫描在跑则本轮直接放弃，不排队不叠加。进度事件照常发出，前端未在扫描
+/// 视图时自然静默（activeScanPath 未置位则不渲染）。
+/// 夜间/启动静默增量重扫。`yield_when_active=true`（夜间整理用）时，每个来源
+/// 重扫结束前先探测用户是否已回来（系统空闲低于 3 分钟）——回来即停止剩余来源
+/// 并写审计「nightly_rescan_yielded」，把资源让给用户前台工作（V3.0 §五 让出资源态）；
+/// 用户手动暂停（pause_requested）优先级更高，由 cmd_index_directory 既有闸门处理。
+/// 离线来源（移动盘拔出/网络中断）由 cmd_index_directory 如实报「目录不存在」，
+/// 不冒充成功；夜间报告另有离线源汇总（run_maintenance 探针）。
+pub fn spawn_scheduled_rescan(app: AppHandle, initial_delay_secs: u64, yield_when_active: bool) {
+    tauri::async_runtime::spawn(async move {
+        if initial_delay_secs > 0 {
+            tokio::time::sleep(std::time::Duration::from_secs(initial_delay_secs)).await;
+        }
+        let roots: Vec<String> = {
+            let daemon = app.state::<Daemon>();
+            let db = daemon.db.lock().unwrap();
+            list_indexed_root_paths(&db)
+        };
+        for path in roots {
+            let daemon = app.state::<Daemon>();
+            if daemon.index_scan_running.load(Ordering::Acquire) {
+                return;
+            }
+            // 让出资源：用户回来了就停，剩余来源下次夜间窗口或启动时继续（断点已在扫描层持久化）。
+            if yield_when_active {
+                if let Some(idle) = crate::nightly::system_idle_minutes() {
+                    if idle < 3 {
+                        let daemon = app.state::<Daemon>();
+                        let db = daemon.db.lock().unwrap();
+                        write_audit(
+                            &db,
+                            "nightly_rescan_yielded",
+                            &format!("user_active_again; idle_minutes={idle}"),
+                            &RiskLevel::L1,
+                        );
+                        return;
+                    }
+                }
+            }
+            // 资格性拒绝（未确认空间、暂停进度等）诚实跳过，不打扰用户；
+            // 新增/变更文件照常入库，扫描完成后自动进入增量语义索引。
+            let _ = cmd_index_directory(app.clone(), path, None, Some(true)).await;
+        }
+    });
+}
+
+/// 把数据库里的授权路径转成可用于 FS watch 与事件匹配的规范路径：
+/// 剥离 Windows canonicalize 遗留的 `\\?\` 前缀（事件路径不带该前缀）。
+fn normalize_watch_root(path: &str) -> std::path::PathBuf {
+    std::path::PathBuf::from(path.trim_start_matches(r"\\?\"))
+}
+
+/// 文件变更监控：监听已授权目录，文件新增/修改后触发该目录的增量重扫
+/// （走 cmd_index_directory 的 automatic 闸门，与启动重扫同一条链路）。
+/// 设计边界：
+/// - 已有扫描在跑则本轮诚实跳过，不排队不叠加（下一条事件自然重试）；
+/// - 每 10 分钟自愈一次：把新授权的目录加进监听、失效的目录移出；
+/// - 监听器建立失败（权限/平台限制）如实跳过该目录，不影响其他目录；
+/// - 事件静默窗口 15 秒后才触发重扫，避免编辑器保存风暴造成重复扫描。
+pub fn spawn_fs_watcher(app: AppHandle, initial_delay_secs: u64) {
+    tauri::async_runtime::spawn_blocking(move || {
+        if initial_delay_secs > 0 {
+            std::thread::sleep(std::time::Duration::from_secs(initial_delay_secs));
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        use notify::Watcher as _;
+        let mut watcher = match notify::recommended_watcher(tx) {
+            Ok(w) => w,
+            Err(_) => return, // 平台不支持 FS 监听：退回定时静默重扫，不冒充成功
+        };
+        let mut watched: Vec<String> = Vec::new();
+        loop {
+            // 自愈：对照数据库当前授权目录增删监听。
+            let roots: Vec<String> = {
+                let daemon = app.state::<Daemon>();
+                let db = daemon.db.lock().unwrap();
+                list_indexed_root_paths(&db)
+            };
+            for root in &roots {
+                if !watched.iter().any(|w| w == root) {
+                    if watcher
+                        .watch(
+                            normalize_watch_root(root).as_path(),
+                            notify::RecursiveMode::Recursive,
+                        )
+                        .is_ok()
+                    {
+                        watched.push(root.clone());
+                    }
+                }
+            }
+            watched.retain(|w| roots.iter().any(|r| r == w) && normalize_watch_root(w).is_dir());
+            match rx.recv_timeout(std::time::Duration::from_secs(600)) {
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue, // 纯自愈周期
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                Ok(Err(_)) => continue, // 单个事件错误不终止监控
+                Ok(Ok(event)) => {
+                    // 找出事件命中的授权根目录，再静默 15 秒收拢编辑风暴。
+                    let mut affected: Vec<String> = event
+                        .paths
+                        .iter()
+                        .filter_map(|p| {
+                            roots
+                                .iter()
+                                .find(|r| p.starts_with(normalize_watch_root(r)))
+                                .cloned()
+                        })
+                        .collect();
+                    affected.sort();
+                    affected.dedup();
+                    if affected.is_empty() {
+                        continue;
+                    }
+                    while let Ok(Ok(later)) = rx.recv_timeout(std::time::Duration::from_secs(15)) {
+                        for p in &later.paths {
+                            if let Some(r) = roots
+                                .iter()
+                                .find(|r| p.starts_with(normalize_watch_root(r)))
+                                .cloned()
+                            {
+                                if !affected.contains(&r) {
+                                    affected.push(r);
+                                }
+                            }
+                        }
+                    }
+                    if app
+                        .state::<Daemon>()
+                        .index_scan_running
+                        .load(Ordering::Acquire)
+                    {
+                        continue; // 扫描进行中：诚实跳过本轮，不打断在跑的扫描
+                    }
+                    for root in affected {
+                        let _ = tauri::async_runtime::block_on(cmd_index_directory(
+                            app.clone(),
+                            root,
+                            None,
+                            Some(true),
+                        ));
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// 事件路径与授权根目录的前缀匹配由 `Path::starts_with`（组件级）完成，
+/// 不会误匹配同名前缀字符串。
 
 // ── 设备对象（0.5.0 阶段 3）─────────────────────────────────────────────────
 
@@ -2484,6 +4029,26 @@ mod connection_object_tests {
     }
 
     #[test]
+    fn channel_object_maps_connected_to_authenticated_only() {
+        // Issue #4-4 诚实状态：通道认证通过不冒充"已连接"，如实标注仅认证通过。
+        let config = ChannelConfig {
+            id: "ch1".into(),
+            name: "团队飞书".into(),
+            provider: "feishu".into(),
+            account_id: "app".into(),
+            space: "work".into(),
+            enabled: true,
+            status: "ready".into(),
+            has_secret: true,
+            last_tested_at: None,
+            last_error: None,
+        };
+        let object = connection_object_from_channel(config);
+        assert_eq!(object.state, "authenticated_only");
+        assert_eq!(object.recovery_action, None);
+    }
+
+    #[test]
     fn connection_objects_reads_both_tables() {
         let db = Connection::open_in_memory().unwrap();
         init_schema(&db);
@@ -2517,8 +4082,9 @@ mod connection_object_tests {
 #[cfg(test)]
 mod secretary_tests {
     use super::{
-        connector_extension, connector_insights, count_connector_items, init_schema,
-        review_secretary_draft, upsert_source_items, SourceItemInput,
+        channel_disconnect_scope, connector_extension, connector_insights, count_connector_items,
+        delete_channel_config_db, init_schema, review_secretary_draft, upsert_source_items,
+        SourceItemInput,
     };
     use rusqlite::{params, Connection};
 
@@ -2649,6 +4215,106 @@ mod secretary_tests {
             .unwrap();
         assert_eq!(cursor, "cursor-2");
     }
+
+    // ── 成熟范式「断开范围声明」（2026-12-18，第九章对照基准）──
+    #[test]
+    fn disconnect_scope_declares_real_counts_then_delete_matches() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        db.execute(
+            "INSERT INTO channel_configs(id,name,provider,account_id,credential_ref,space,enabled,status,created_at) VALUES('ch-scope','飞书群','feishu','t1','keychain:scope','work',1,'ready','now')",
+            [],
+        )
+        .unwrap();
+        // 尚未同步任何条目：范围声明如实为 0，不画假数字。
+        let empty = channel_disconnect_scope(&db, "ch-scope").unwrap();
+        assert_eq!(empty.source_item_count, 0);
+        assert_eq!(empty.sync_state_count, 0);
+        assert_eq!(empty.provider, "feishu");
+        assert_eq!(empty.id, "ch-scope");
+        // B11：范围声明携带凭证真实键名（与保存写入的 credential_ref 同源），
+        // 不是 provider 名——provider:feishu 从未存过通道密钥。
+        assert_eq!(empty.credential_ref, "keychain:scope");
+        // 同步 1 条 + 1 条进度后：声明给出真实数量。
+        let item = SourceItemInput {
+            remote_id: "m1".into(),
+            item_type: "message".into(),
+            title: "标题".into(),
+            content: "内容".into(),
+            source_uri: "https://example.test/m1".into(),
+            version: "v1".into(),
+            updated_at: "2026-12-15T10:00:00Z".into(),
+            deleted: false,
+            metadata: serde_json::json!({}),
+        };
+        assert_eq!(
+            upsert_source_items(&db, "ch-scope", &[item], Some("cursor-1")).unwrap(),
+            1
+        );
+        let scope = channel_disconnect_scope(&db, "ch-scope").unwrap();
+        assert_eq!(scope.source_item_count, 1);
+        assert_eq!(scope.sync_state_count, 1);
+        // 不存在的通道如实报错（机器标签），不返回假范围。
+        assert_eq!(
+            channel_disconnect_scope(&db, "nope").unwrap_err(),
+            "channel_not_found"
+        );
+        // 断开执行：删除规模与声明同源可核对，审计带 scope 明细。
+        let deleted = delete_channel_config_db(&db, "ch-scope").unwrap();
+        assert_eq!(deleted.source_item_count, scope.source_item_count);
+        assert_eq!(deleted.sync_state_count, scope.sync_state_count);
+        let audit: String = db
+            .query_row(
+                "SELECT detail FROM audit_logs WHERE event='channel_revoked'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            audit.contains("scope_source_items=1"),
+            "审计记录删除规模：{audit}"
+        );
+        assert!(audit.contains("scope_sync_state=1"));
+        // 库内数据按声明清除：索引条目、同步进度、通道配置归零。
+        let remaining: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM source_items WHERE source_id='ch-scope'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining, 0);
+        let configs: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM channel_configs WHERE id='ch-scope'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(configs, 0);
+    }
+
+    // B11 回归：断开清除的钥匙串键必须与保存写入的 credential_ref 同源
+    // （provider:channel:{id}），绝不是 provider 名——否则真实密钥残留。
+    #[test]
+    fn disconnect_scope_credential_key_matches_save_path_not_provider_name() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        db.execute(
+            "INSERT INTO channel_configs(id,name,provider,account_id,credential_ref,space,enabled,status,created_at) VALUES('ch-abc','Slack 群','slack','T1','channel:ch-abc','work',1,'ready','now')",
+            [],
+        )
+        .unwrap();
+        let scope = channel_disconnect_scope(&db, "ch-abc").unwrap();
+        assert_eq!(
+            scope.credential_ref, "channel:ch-abc",
+            "断开清除键=保存键（cmd_save_channel_config 写入的 credential_ref）"
+        );
+        assert_ne!(
+            scope.credential_ref, scope.provider,
+            "provider 名键从未存过通道凭证，清它=假清除"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -2716,7 +4382,7 @@ pub fn db_delete(conn: &Connection, key: &str) {
     let _ = conn.execute("DELETE FROM settings WHERE key=?1", rusqlite::params![key]);
 }
 
-fn write_audit(conn: &Connection, event: &str, detail: &str, risk: &RiskLevel) {
+pub(crate) fn write_audit(conn: &Connection, event: &str, detail: &str, risk: &RiskLevel) {
     let _ = conn.execute(
         "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,?2,?3,?4,?5)",
         rusqlite::params![
@@ -2859,7 +4525,7 @@ fn should_defer_update(mode: &str, input: &str, status: &str) -> bool {
     true
 }
 
-fn current_action_context(db: &Connection) -> (String, String) {
+pub fn current_action_context(db: &Connection) -> (String, String) {
     let assistant_mode = db_get(db, "workMode")
         .filter(|mode| matches!(mode.as_str(), "life" | "work" | "coding" | "video"))
         .unwrap_or_else(|| "work".into());
@@ -3635,7 +5301,7 @@ mod writing_draft_tests {
 }
 
 #[tauri::command]
-pub fn cmd_export_writing_draft(
+pub async fn cmd_export_writing_draft(
     app: AppHandle,
     title: String,
     content: String,
@@ -3652,15 +5318,20 @@ pub fn cmd_export_writing_draft(
     } else {
         title.trim().chars().take(120).collect()
     };
-    let Some(path) = app
-        .dialog()
-        .file()
-        .set_title("保存可编辑文稿")
-        .set_file_name(writing_draft_file_name(&title))
-        .add_filter("Markdown 文稿", &["md"])
-        .blocking_save_file()
-        .and_then(|path| path.into_path().ok())
-    else {
+    // 对话框在专用阻塞线程打开，避免占死 macOS 主线程
+    let dialog_title = title.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("保存可编辑文稿")
+            .set_file_name(writing_draft_file_name(&dialog_title))
+            .add_filter("Markdown 文稿", &["md"])
+            .blocking_save_file()
+            .and_then(|path| path.into_path().ok())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(path) = picked else {
         return Ok(None);
     };
     write_new_writing_draft(&path, &title, &content)?;
@@ -4655,7 +6326,11 @@ mod business_flow_tests {
             .find(|c| c.capability_id == "capture.screen")
             .unwrap();
         let grant_row = load_grant(&db, "capture.screen").unwrap();
-        let (state, _) = derive_capability_state(screen, grant_row.as_ref(), true);
+        let (state, _) = derive_capability_state(
+            screen,
+            grant_row.as_ref(),
+            crate::permissions::FolderSignal::Readable,
+        );
         assert_eq!(
             state.as_str(),
             "unsupported_platform",
@@ -5513,6 +7188,7 @@ pub async fn cmd_resolve_approval(
             &payload.adapter_id,
             payload.args,
             payload.goal.as_deref(),
+            true,
         )
         .await?;
         app.emit(
@@ -5779,14 +7455,20 @@ fn inspect_code_project(path: &str, git: &std::path::Path) -> Result<CodeProject
 }
 
 #[tauri::command]
-pub fn cmd_pick_code_project(app: AppHandle) -> Option<String> {
+pub async fn cmd_pick_code_project(app: AppHandle) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
-    app.dialog()
-        .file()
-        .set_title("选择代码项目")
-        .blocking_pick_folder()
-        .and_then(|path| path.into_path().ok())
-        .map(|path| path.to_string_lossy().into_owned())
+    // 对话框在专用阻塞线程打开，避免占死 macOS 主线程
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("选择代码项目")
+            .blocking_pick_folder()
+            .and_then(|path| path.into_path().ok())
+            .map(|path| path.to_string_lossy().into_owned())
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[tauri::command]
@@ -5963,6 +7645,32 @@ mod agent_tier_tests {
             a.join("claude.exe").to_string_lossy()
         );
         std::fs::remove_dir_all(a).unwrap();
+    }
+
+    #[test]
+    fn client_detection_hits_known_layouts_only() {
+        // 客户端检测：命中已知安装布局；目录角色不匹配不冒充命中；空目录如实返回空。
+        let local = temp_dir("client-local");
+        std::fs::create_dir_all(local.join("AnthropicClaude")).unwrap();
+        std::fs::write(local.join("AnthropicClaude").join("claude.exe"), b"stub").unwrap();
+        let bases = vec![("localappdata", local.clone())];
+        let detected = super::detect_client_agents_in_bases(&bases);
+        assert_eq!(detected.len(), 1);
+        assert_eq!(detected[0].name, "Claude Desktop");
+        assert_eq!(
+            detected[0].path,
+            local
+                .join("AnthropicClaude")
+                .join("claude.exe")
+                .to_string_lossy()
+        );
+        // 目录角色不存在：如实空，不编造。
+        let empty = super::detect_client_agents_in_bases(&[]);
+        assert!(empty.is_empty());
+        // 角色不匹配（路径存在但角色标错）：不命中。
+        let mismatched = vec![("programfiles", local.clone())];
+        assert!(super::detect_client_agents_in_bases(&mismatched).is_empty());
+        std::fs::remove_dir_all(local).unwrap();
     }
     use std::path::Path;
 
@@ -6444,10 +8152,10 @@ pub async fn cmd_execute_cli_adapter(
     id: String,
     args: Vec<String>,
 ) -> Result<CliExecutionReport, String> {
-    run_cli_adapter(&app, &id, args, None).await
+    run_cli_adapter(&app, &id, args, None, false).await
 }
 
-/// Pachat 式一句话派活：用户给出目标，执行入口自动登记带 goal 的任务，
+/// 成熟客户端 式一句话派活：用户给出目标，执行入口自动登记带 goal 的任务，
 /// 全部既有闸门（授权位、档位、白名单、目录、预算、审批）不变。
 /// goal 在这里校验并清洗；审批分支把 goal 随 payload 带回，审批通过重放不丢失。
 #[tauri::command]
@@ -6458,7 +8166,7 @@ pub async fn cmd_run_agent_task(
     args: Vec<String>,
 ) -> Result<CliExecutionReport, String> {
     let goal = validate_task_goal(&goal)?;
-    run_cli_adapter(&app, &id, args, Some(&goal)).await
+    run_cli_adapter(&app, &id, args, Some(&goal), false).await
 }
 
 /// 命令行与自动化的授权位闸门：只有用户在基础能力中明确授权后才允许执行。
@@ -6910,14 +8618,17 @@ fn detect_installed_agents_in_dirs(dirs: &[std::path::PathBuf]) -> Vec<DetectedA
     detected
 }
 
-/// 自动检测结果：发现的 Agent 与系统推荐的默认授权目录（傻瓜化：不给用户抛路径问题）。
+/// 自动检测结果：发现的 CLI Agent、AI 客户端与系统推荐的默认授权目录
+/// （傻瓜化：不给用户抛路径问题）。
 #[derive(serde::Serialize, Debug, Clone)]
 pub struct AgentDetectionReport {
     pub agents: Vec<DetectedAgent>,
+    pub clients: Vec<DetectedClient>,
     pub default_workspace: String,
 }
 
-/// 自动检测本机已安装的常见 CLI Agent（Today §4.4：自动检测已安装应用、Agent、CLI），
+/// 自动检测本机已安装的常见 CLI Agent 与 AI 客户端
+/// （自动检测已安装应用、Agent、CLI），
 /// 供界面一键以只读档接入。默认授权目录取用户主目录，只读档不执行任何任务，
 /// 升级档位时会要求重新确认目录。
 #[tauri::command]
@@ -6928,16 +8639,267 @@ pub async fn cmd_detect_installed_agents() -> Result<AgentDetectionReport, Strin
         .or_else(|_| std::env::var("HOME"))
         .unwrap_or_default();
     Ok(AgentDetectionReport {
+        clients: detect_client_agents_in_bases(&client_base_dirs()),
         agents: detect_installed_agents_in_dirs(&dirs),
         default_workspace: home,
     })
 }
 
+/// 本机已安装 AI 客户端（桌面 GUI 应用）的检测结果。客户端没有程序化执行路径，
+/// 不能像 CLI Agent 一样派活——接入方式只有"检测→展示→打开"，不冒充可执行。
+#[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct DetectedClient {
+    pub name: String,
+    pub path: String,
+}
+
+/// 客户端候选：展示名与各角色目录下的相对路径。目录角色：
+/// localappdata / programfiles（Windows）、applications（macOS /Applications）。
+/// 检测不到不等于未安装，只说明常见位置没有按名称命中。
+const CLIENT_CANDIDATES: &[(&str, &[(&str, &str)])] = &[
+    (
+        "Claude Desktop",
+        &[
+            ("localappdata", "AnthropicClaude/claude.exe"),
+            ("applications", "Claude.app"),
+        ],
+    ),
+    (
+        "ChatGPT",
+        &[
+            ("localappdata", "Programs/ChatGPT/ChatGPT.exe"),
+            ("applications", "ChatGPT.app"),
+        ],
+    ),
+    (
+        "Cherry Studio",
+        &[
+            ("localappdata", "Programs/CherryStudio/Cherry Studio.exe"),
+            ("applications", "CherryStudio.app"),
+        ],
+    ),
+    (
+        "ChatBox",
+        &[
+            ("localappdata", "Programs/ChatBox/ChatBox.exe"),
+            ("applications", "ChatBox.app"),
+        ],
+    ),
+    (
+        "Antigravity",
+        &[("localappdata", "Programs/antigravity/Antigravity.exe")],
+    ),
+    (
+        "Cursor",
+        &[
+            ("localappdata", "Programs/cursor/Cursor.exe"),
+            ("applications", "Cursor.app"),
+        ],
+    ),
+    (
+        "Windsurf",
+        &[
+            ("localappdata", "Programs/windsurf/Windsurf.exe"),
+            ("applications", "Windsurf.app"),
+        ],
+    ),
+];
+
+/// 各目录角色的真实基础路径（只读探测，不创建任何目录）。
+fn client_base_dirs() -> Vec<(&'static str, std::path::PathBuf)> {
+    let mut bases = Vec::new();
+    if let Ok(value) = std::env::var("LOCALAPPDATA") {
+        bases.push(("localappdata", std::path::PathBuf::from(value)));
+    }
+    if let Ok(value) = std::env::var("ProgramFiles") {
+        bases.push(("programfiles", std::path::PathBuf::from(value)));
+    }
+    if cfg!(target_os = "macos") {
+        bases.push(("applications", std::path::PathBuf::from("/Applications")));
+    }
+    bases
+}
+
+/// 从角色目录集合里探测客户端候选。独立成纯函数便于测试（传自定义目录）。
+fn detect_client_agents_in_bases(
+    bases: &[(&'static str, std::path::PathBuf)],
+) -> Vec<DetectedClient> {
+    let mut detected = Vec::new();
+    for (name, candidates) in CLIENT_CANDIDATES {
+        for (role, relative) in *candidates {
+            let hit = bases.iter().find_map(|(base_role, base)| {
+                let path = base.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
+                (base_role == role && path.exists()).then_some(path)
+            });
+            if let Some(path) = hit {
+                detected.push(DetectedClient {
+                    name: (*name).to_string(),
+                    path: path.to_string_lossy().into_owned(),
+                });
+                break;
+            }
+        }
+    }
+    detected
+}
+
+/// "打开客户端"白名单：路径必须来自本次真实检测结果，防止任意路径被启动。
+fn is_registered_client_path(path: &str) -> bool {
+    detect_client_agents_in_bases(&client_base_dirs())
+        .iter()
+        .any(|client| client.path == path)
+}
+
+/// 打开已检测到的 AI 客户端（Windows: cmd start；macOS: open）。
+/// 只允许打开检测白名单里的路径；失败如实报错，不假装已打开。
+#[tauri::command]
+pub async fn cmd_open_agent_client(path: String) -> Result<(), String> {
+    if !is_registered_client_path(&path) {
+        return Err("只能打开检测到的客户端应用".into());
+    }
+    let mut command = tokio::process::Command::new(if cfg!(target_os = "windows") {
+        "cmd"
+    } else {
+        "open"
+    });
+    if cfg!(target_os = "windows") {
+        command.args(["/C", "start", "", &path]);
+    } else {
+        command.arg(&path);
+    }
+    command
+        .spawn()
+        .map_err(|error| format!("打开客户端失败：{error}"))?;
+    Ok(())
+}
+
+/// CLI 执行决策结果：L2/L3 且未经用户批准 → 需要建审批；否则放行执行。
+#[derive(Debug)]
+enum CliExecutionDecision {
+    NeedsApproval {
+        action: String,
+        detail: String,
+        risk: RiskLevel,
+        payload: String,
+    },
+    Approved {
+        action: String,
+        risk: RiskLevel,
+    },
+}
+
+/// CLI 执行决策（纯逻辑 + db，可脱离 AppHandle 做集成测试）。
+/// 白名单、路径有效性、档位、预算、目录约束等全部闸门无论是否审批重放都照常执行；
+/// L2/L3 且非审批重放 → NeedsApproval；审批重放（via_approval=true）→ 直接放行。
+/// 此前重放会重新命中 needs_pre_approval 再建审批，形成"批准→又建审批"死循环，
+/// CLI 进程永远执行不到、任务行永不创建（Issue #4-1）。
+#[allow(clippy::too_many_arguments)]
+fn prepare_cli_execution(
+    db: &Connection,
+    id: &str,
+    name: &str,
+    executable: &str,
+    workspace: &str,
+    args: &[String],
+    allowed: &[String],
+    tier: &str,
+    work_dir: Option<&str>,
+    disabled: bool,
+    enabled: bool,
+    budget_used: i64,
+    budget_calls: Option<i64>,
+    goal: Option<&str>,
+    via_approval: bool,
+) -> Result<CliExecutionDecision, String> {
+    validate_cli_args(args, allowed)?;
+    let executable = canonical_existing_path(executable)?;
+    let workspace = canonical_existing_path(workspace)?;
+    if !executable.is_file() || !workspace.is_dir() {
+        return Err("适配器程序或工作区已失效，请重新登记".into());
+    }
+    // 三档权限闸门（哲学⑥：档位/撤权/预算在执行入口统一拦截，不依赖模型自觉）。
+    ensure_agent_execution_allowed(tier, disabled, enabled)?;
+    ensure_budget_available(budget_used, budget_calls)?;
+    ensure_targets_within_workspace(tier, work_dir, args)?;
+    let mut action = format!("执行本机 CLI：{name}");
+    let detail = format!(
+        "程序={} 参数={:?} 工作区={}",
+        executable.display(),
+        args,
+        workspace.display()
+    );
+    let mut risk = cli_execution_risk(&action, &detail);
+    if tier == "full_access" {
+        // 完全访问档位：不限制路径，但每次执行强制升到 L3（强化确认）并写专门审计。
+        risk = agent_execution_risk(tier, risk);
+        action = format!("完全访问执行本机 CLI：{name}");
+        write_audit(
+            db,
+            "agent_full_access",
+            &format!("adapter_id={id}; {detail}"),
+            &risk,
+        );
+    }
+    if risk.needs_pre_approval() && !via_approval {
+        let payload = serde_json::to_string(&CliExecutionPayload {
+            adapter_id: id.to_string(),
+            args: args.to_vec(),
+            goal: goal.map(str::to_string),
+        })
+        .map_err(|e| e.to_string())?;
+        return Ok(CliExecutionDecision::NeedsApproval {
+            action,
+            detail,
+            risk,
+            payload,
+        });
+    }
+    Ok(CliExecutionDecision::Approved { action, risk })
+}
+
+/// 把待审批的 CLI 执行写入 approvals（payload 含 adapter_id/args/goal，批准后随重放带回）并写审计。
+fn store_pending_cli_approval(
+    db: &Connection,
+    action: &str,
+    detail: &str,
+    risk: &RiskLevel,
+    payload: &str,
+) -> Result<String, String> {
+    let approval_id = Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let (space, assistant_mode) = current_action_context(db);
+    record_action_approval(
+        db,
+        &approval_id,
+        &space,
+        &assistant_mode,
+        "agent_hub",
+        action,
+        detail,
+        risk.as_str(),
+        Some(payload),
+        &now,
+    )
+    .map_err(|e| e.to_string())?;
+    write_audit(
+        db,
+        "cli_execution_approval_requested",
+        &format!("approval_id={approval_id}; {detail}"),
+        risk,
+    );
+    Ok(approval_id)
+}
+
+/// `via_approval` 是唯一的审批放行通道：只有 cmd_resolve_approval 在用户批准后重放时
+/// 传 true，跳过"再建审批"分支；普通执行入口一律传 false，风险闸门照常生效。
+/// 此前重放会重新计算风险并再次命中 needs_pre_approval，形成"批准→又建审批"的死循环，
+/// CLI 进程永远执行不到，任务行永不创建。
 async fn run_cli_adapter(
     app: &AppHandle,
     id: &str,
     args: Vec<String>,
     goal: Option<&str>,
+    via_approval: bool,
 ) -> Result<CliExecutionReport, String> {
     use tokio::process::Command;
     use tokio::time::{timeout, Duration};
@@ -6997,77 +8959,51 @@ async fn run_cli_adapter(
         return Err("CLI 适配器已停用".into());
     }
     let allowed: Vec<String> = serde_json::from_str(&allowed_json).map_err(|e| e.to_string())?;
-    validate_cli_args(&args, &allowed)?;
-    let executable = canonical_existing_path(&executable)?;
-    let workspace = canonical_existing_path(&workspace)?;
-    if !executable.is_file() || !workspace.is_dir() {
-        return Err("适配器程序或工作区已失效，请重新登记".into());
-    }
-    // 三档权限闸门（哲学⑥：档位/撤权/预算在执行入口统一拦截，不依赖模型自觉）。
-    ensure_agent_execution_allowed(&tier, disabled, enabled)?;
-    ensure_budget_available(budget_used, budget_calls)?;
-    ensure_targets_within_workspace(&tier, work_dir.as_deref(), &args)?;
-    let mut action = format!("执行本机 CLI：{name}");
-    let detail = format!(
-        "程序={} 参数={:?} 工作区={}",
-        executable.display(),
-        args,
-        workspace.display()
-    );
-    let mut risk = cli_execution_risk(&action, &detail);
-    if tier == "full_access" {
-        // 完全访问档位：不限制路径，但每次执行强制升到 L3（强化确认）并写专门审计。
-        risk = agent_execution_risk(&tier, risk);
-        action = format!("完全访问执行本机 CLI：{name}");
+    // 决策与审批登记（纯逻辑，可脱离 AppHandle 做集成测试）
+    let decision = {
         let daemon = app.state::<Daemon>();
         let db = daemon.db.lock().unwrap();
-        write_audit(
+        prepare_cli_execution(
             &db,
-            "agent_full_access",
-            &format!("adapter_id={id}; {detail}"),
-            &risk,
-        );
-    }
-    if risk.needs_pre_approval() {
-        let approval_id = Uuid::new_v4().to_string();
-        let now = chrono::Utc::now().to_rfc3339();
-        let payload = serde_json::to_string(&CliExecutionPayload {
-            adapter_id: id.to_string(),
-            args: args.clone(),
-            goal: goal.map(str::to_string),
-        })
-        .map_err(|e| e.to_string())?;
-        let daemon = app.state::<Daemon>();
-        let db = daemon.db.lock().unwrap();
-        let (space, assistant_mode) = current_action_context(&db);
-        record_action_approval(
-            &db,
-            &approval_id,
-            &space,
-            &assistant_mode,
-            "agent_hub",
-            &action,
-            &detail,
-            risk.as_str(),
-            Some(&payload),
-            &now,
-        )
-        .map_err(|e| e.to_string())?;
-        write_audit(
-            &db,
-            "cli_execution_approval_requested",
-            &format!("approval_id={approval_id}; {detail}"),
-            &risk,
-        );
-        app.emit("approval-needed", serde_json::json!({"id":approval_id,"risk":risk.as_str(),"action":action,"needs_double_confirm":risk.needs_double_confirm()})).ok();
-        return Err(format!("此操作需要审批，审批编号：{approval_id}"));
-    }
+            id,
+            &name,
+            &executable,
+            &workspace,
+            &args,
+            &allowed,
+            &tier,
+            work_dir.as_deref(),
+            disabled,
+            enabled,
+            budget_used,
+            budget_calls,
+            goal,
+            via_approval,
+        )?
+    };
+    let (action, risk) = match decision {
+        CliExecutionDecision::NeedsApproval {
+            action,
+            detail,
+            risk,
+            payload,
+        } => {
+            let approval_id = {
+                let daemon = app.state::<Daemon>();
+                let db = daemon.db.lock().unwrap();
+                store_pending_cli_approval(&db, &action, &detail, &risk, &payload)?
+            };
+            app.emit("approval-needed", serde_json::json!({"id":approval_id,"risk":risk.as_str(),"action":action,"needs_double_confirm":risk.needs_double_confirm()})).ok();
+            return Err(format!("此操作需要审批，审批编号：{approval_id}"));
+        }
+        CliExecutionDecision::Approved { action, risk } => (action, risk),
+    };
     // 任务生命周期：执行前登记 running 任务，结束时写回结果，预算按真实执行累加。
-    let task_id = {
+    let (task_id, task_space) = {
         let daemon = app.state::<Daemon>();
         let db = daemon.db.lock().unwrap();
         let (space, assistant_mode) = current_action_context(&db);
-        start_agent_task(
+        let task_id = start_agent_task(
             &db,
             id,
             &action,
@@ -7075,7 +9011,8 @@ async fn run_cli_adapter(
             &assistant_mode,
             goal,
             &chrono::Utc::now().to_rfc3339(),
-        )?
+        )?;
+        (task_id, space)
     };
     let output = timeout(
         Duration::from_secs(30),
@@ -7099,6 +9036,12 @@ async fn run_cli_adapter(
             let daemon = app.state::<Daemon>();
             let db = daemon.db.lock().unwrap();
             finish_agent_task(&db, &task_id, "cancelled", &format!("启动 CLI 失败：{e}"));
+            // 闭环：启动失败也要通知前端刷新任务列表，不留死数据。
+            app.emit(
+                "task-updated",
+                serde_json::json!({"id": task_id, "status": "cancelled", "space": task_space, "deferred": false}),
+            )
+            .ok();
             return Err(format!("启动 CLI 失败：{e}"));
         }
         Err(_) => (
@@ -7128,12 +9071,26 @@ async fn run_cli_adapter(
         )
     };
     finish_agent_task(&db, &task_id, task_status, &task_result);
+    // 真实验证记录：进程退出码是可核对的证据，不是自报字符串（哲学⑪）。
+    let _ = record_task_verification_in_space(
+        &db,
+        &task_id,
+        "进程退出码",
+        &format!("exit_code={exit_code:?}; timed_out={timed_out}"),
+        &task_space,
+    );
     write_audit(
         &db,
         "cli_execution_finished",
         &format!("adapter_id={id}; exit_code={exit_code:?}; timed_out={timed_out}"),
         &risk,
     );
+    // 闭环：任务终态必须通知前端刷新任务列表；结果经 task-updated → cmd_get_task_result 回挂到对话。
+    app.emit(
+        "task-updated",
+        serde_json::json!({"id": task_id, "status": task_status, "space": task_space, "deferred": false}),
+    )
+    .ok();
     Ok(CliExecutionReport {
         adapter_id: id.to_string(),
         exit_code,
@@ -7383,6 +9340,84 @@ pub async fn cmd_get_morning_report(app: AppHandle) -> Result<MorningReport, Str
         recent_tasks: recent,
         summary,
     })
+}
+
+/// 跨天续做（V3.0 路线图承诺）：今天开始前仍未完成的任务。
+/// 口径：active（pending/running/wait_approval）且（暂停中，或今天零点前创建）。
+/// 时间戳用 parse_from_rfc3339 解析后比较，兼容 Z 与 +00:00 两种写法；
+/// 解析失败的记录不丢弃（宁可多提醒，不丢工作）。
+#[tauri::command]
+pub async fn cmd_get_day_carryover(app: AppHandle) -> Result<Vec<TaskItem>, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    let space = crate::brain::selected_ontology_space(&db);
+    let mut stmt = db
+        .prepare(
+            "SELECT id,title,employee,status,created_at,goal,paused,artifact_path,artifact_kind,COALESCE(updated_at,created_at) \
+             FROM tasks WHERE space=?1 AND status IN ('pending','running','wait_approval') \
+             ORDER BY COALESCE(updated_at,created_at) DESC LIMIT 50",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<(TaskItem, String)> = stmt
+        .query_map([&space], |r| {
+            Ok((
+                TaskItem {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    employee: r.get(2)?,
+                    status: r
+                        .get::<_, String>(3)?
+                        .parse()
+                        .unwrap_or(TaskStatus::Pending),
+                    created_at: r.get(4)?,
+                    goal: r.get(5)?,
+                    paused: r.get::<_, i64>(6)? != 0,
+                    artifact_path: r.get(7)?,
+                    artifact_kind: r.get(8)?,
+                },
+                r.get(9)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .collect();
+    drop(stmt);
+    drop(db);
+
+    let today_start = chrono::Local::now()
+        .date_naive()
+        .and_hms_opt(0, 0, 0)
+        .unwrap();
+    let cutoff = today_start.and_local_timezone(chrono::Local).single();
+    let cutoff_utc = cutoff.map(|t| t.with_timezone(&chrono::Utc));
+    let parse_ts = |s: &str| {
+        chrono::DateTime::parse_from_rfc3339(s)
+            .ok()
+            .map(|t| t.with_timezone(&chrono::Utc))
+    };
+
+    let mut carryover: Vec<(TaskItem, chrono::DateTime<chrono::Utc>)> = Vec::new();
+    for (item, stamp) in rows {
+        // 解析失败的记录：无法证明属于今天，按跨天处理（不丢工作）。
+        let ts = parse_ts(&stamp);
+        let from_before_today = match (cutoff_utc, ts) {
+            (Some(cut), Some(t)) => t < cut,
+            _ => true,
+        };
+        let created_before_today = match (cutoff_utc, parse_ts(&item.created_at)) {
+            (Some(cut), Some(t)) => t < cut,
+            _ => true,
+        };
+        if item.paused || from_before_today || created_before_today {
+            carryover.push((item, ts.unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC)));
+        }
+    }
+    carryover.sort_by(|a, b| b.1.cmp(&a.1));
+    Ok(carryover
+        .into_iter()
+        .map(|(item, _)| item)
+        .take(5)
+        .collect())
 }
 
 fn collect_index_entries(
@@ -8851,7 +10886,7 @@ pub async fn cmd_index_directory(
     )
     .ok();
     let worker_app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let report = tauri::async_runtime::spawn_blocking(move || {
         let _scan_guard = IndexScanFlagGuard(scan_running);
         let result = (|| {
             let db = Connection::open(db_path).map_err(|e| format!("无法打开本机资料库：{e}"))?;
@@ -8894,7 +10929,10 @@ pub async fn cmd_index_directory(
         result
     })
     .await
-    .map_err(|error| format!("资料整理任务意外中断：{error}"))?
+    .map_err(|error| format!("资料整理任务意外中断：{error}"))?;
+    // 扫描结束后自动进入增量语义索引（无待索引文档时静默退出）。
+    crate::semantic::spawn_semantic_autobuild(app, 0);
+    report
 }
 
 struct IndexScanFlagGuard(Arc<AtomicBool>);
@@ -9443,39 +11481,57 @@ pub struct BackupReport {
 }
 
 #[tauri::command]
-pub fn cmd_pick_index_directory(app: AppHandle) -> Option<String> {
+pub async fn cmd_pick_index_directory(app: AppHandle) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
-    app.dialog()
-        .file()
-        .set_title("选择要建立本地知识库的文件夹")
-        .blocking_pick_folder()
-        .and_then(|path| path.into_path().ok())
-        .map(|path| path.to_string_lossy().into_owned())
+    // 对话框在专用阻塞线程打开，避免占死 macOS 主线程
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("选择要建立本地知识库的文件夹")
+            .blocking_pick_folder()
+            .and_then(|path| path.into_path().ok())
+            .map(|path| path.to_string_lossy().into_owned())
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[tauri::command]
-pub fn cmd_pick_database_backup_destination(app: AppHandle) -> Option<String> {
+pub async fn cmd_pick_database_backup_destination(app: AppHandle) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
-    app.dialog()
-        .file()
-        .set_title("保存 Copernicus 完整备份")
-        .set_file_name("Copernicus-Backup.db")
-        .add_filter("SQLite 数据库", &["db"])
-        .blocking_save_file()
-        .and_then(|path| path.into_path().ok())
-        .map(|path| path.to_string_lossy().into_owned())
+    // 对话框在专用阻塞线程打开，避免占死 macOS 主线程
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("保存 Copernicus 完整备份")
+            .set_file_name("Copernicus-Backup.db")
+            .add_filter("SQLite 数据库", &["db"])
+            .blocking_save_file()
+            .and_then(|path| path.into_path().ok())
+            .map(|path| path.to_string_lossy().into_owned())
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[tauri::command]
-pub fn cmd_pick_database_restore_source(app: AppHandle) -> Option<String> {
+pub async fn cmd_pick_database_restore_source(app: AppHandle) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
-    app.dialog()
-        .file()
-        .set_title("选择 Copernicus 完整备份")
-        .add_filter("SQLite 数据库", &["db"])
-        .blocking_pick_file()
-        .and_then(|path| path.into_path().ok())
-        .map(|path| path.to_string_lossy().into_owned())
+    // 对话框在专用阻塞线程打开，避免占死 macOS 主线程
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("选择 Copernicus 完整备份")
+            .add_filter("SQLite 数据库", &["db"])
+            .blocking_pick_file()
+            .and_then(|path| path.into_path().ok())
+            .map(|path| path.to_string_lossy().into_owned())
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 fn sqlite_integrity(conn: &Connection) -> Result<(), String> {
@@ -9898,6 +11954,9 @@ pub struct StorageStatus {
     pub stale_bytes: u64,
     pub model_directory: String,
     pub model_bytes: u64,
+    /// Volume hosting the Copernicus data directory. 0 when detection fails (fail-open, frontend hides the line).
+    pub volume_free_bytes: u64,
+    pub volume_total_bytes: u64,
 }
 
 #[tauri::command]
@@ -9919,6 +11978,7 @@ pub async fn cmd_get_storage_status(app: AppHandle) -> Result<StorageStatus, Str
             std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
                 .join(".ollama/models")
         });
+    let (volume_free_bytes, volume_total_bytes) = volume_free_space(&data_dir).unwrap_or((0, 0));
     Ok(StorageStatus {
         database_path: database.display().to_string(),
         database_bytes,
@@ -9929,6 +11989,8 @@ pub async fn cmd_get_storage_status(app: AppHandle) -> Result<StorageStatus, Str
         stale_bytes,
         model_directory: model_dir.display().to_string(),
         model_bytes: directory_size(&model_dir),
+        volume_free_bytes,
+        volume_total_bytes,
     })
 }
 
@@ -9970,6 +12032,45 @@ fn directory_size(path: &std::path::Path) -> u64 {
         .sum()
 }
 
+/// Real free/total space on the volume hosting `path` (OS API, no estimates).
+/// Fails honestly instead of guessing — the caller treats failure as "not shown".
+fn volume_free_space(path: &std::path::Path) -> Result<(u64, u64), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let (mut free_to_caller, mut total, mut free_total): (u64, u64, u64) = (0, 0, 0);
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(
+                wide.as_ptr(),
+                &mut free_to_caller,
+                &mut total,
+                &mut free_total,
+            )
+        };
+        if ok == 0 {
+            return Err("GetDiskFreeSpaceExW failed".to_string());
+        }
+        Ok((free_to_caller, total))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        use std::ffi::CString;
+        let c_path = CString::new(path.to_str().unwrap_or_default())
+            .map_err(|_| "volume path contains NUL".to_string())?;
+        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        let rc = unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) };
+        if rc != 0 {
+            return Err("statvfs failed".to_string());
+        }
+        Ok((
+            stat.f_bavail as u64 * stat.f_bsize as u64,
+            stat.f_blocks as u64 * stat.f_bsize as u64,
+        ))
+    }
+}
+
 #[cfg(test)]
 mod storage_manager_tests {
     use rusqlite::Connection;
@@ -9994,6 +12095,31 @@ mod storage_manager_tests {
             .unwrap();
         assert_eq!(vectors, 1);
         assert_eq!(completed, 1);
+    }
+
+    #[test]
+    fn volume_free_space_reports_real_capacity_for_existing_path() {
+        let (free, total) = super::volume_free_space(&std::env::temp_dir())
+            .expect("temp dir volume should be detectable");
+        assert!(free > 0, "free space should be positive, got {free}");
+        assert!(total >= free, "total {total} must be >= free {free}");
+        // Subdirectory of the same volume reports the same capacity.
+        let nested = std::env::temp_dir().join("copernicus-volume-probe");
+        std::fs::create_dir_all(&nested).unwrap();
+        let (free_nested, total_nested) =
+            super::volume_free_space(&nested).expect("nested path same volume");
+        let _ = std::fs::remove_dir(&nested);
+        assert_eq!(free_nested, free);
+        assert_eq!(total_nested, total);
+    }
+
+    #[test]
+    fn volume_free_space_fails_honestly_for_nonexistent_path() {
+        let bogus = std::env::temp_dir().join("copernicus-no-such-volume-dir");
+        assert!(
+            super::volume_free_space(&bogus).is_err(),
+            "nonexistent volume path must fail, not fabricate numbers"
+        );
     }
 }
 
@@ -10039,5 +12165,386 @@ fn task_label_cn(s: &TaskStatus) -> &'static str {
         TaskStatus::Done => "完成",
         TaskStatus::Failed => "失败",
         TaskStatus::Cancelled => "已停止",
+    }
+}
+
+#[cfg(test)]
+mod cli_approval_deadlock_tests {
+    /// Issue #4-1 回归：一句话派活的审批重放必须直接执行，不得再建审批形成死循环。
+    use super::{
+        init_schema, prepare_cli_execution, store_pending_cli_approval, CliExecutionDecision,
+        CliExecutionPayload,
+    };
+    use rusqlite::Connection;
+    use std::fs;
+
+    fn fixture() -> (Connection, String, String) {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        let root = std::env::temp_dir().join(format!(
+            "cop-cli-approval-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let workspace = root.join("ws");
+        fs::create_dir_all(&workspace).unwrap();
+        let exe = root.join("tool.stub");
+        fs::write(&exe, b"stub").unwrap();
+        (
+            db,
+            exe.to_string_lossy().into_owned(),
+            workspace.to_string_lossy().into_owned(),
+        )
+    }
+
+    #[test]
+    fn approved_replay_executes_instead_of_re_requesting_approval() {
+        let (db, exe, ws) = fixture();
+        let allowed = vec!["--run".to_string()];
+        let args = vec!["--run".to_string()];
+        // 第一次派活：L2 基线风险 → 必须请求审批，goal 随 payload 带回
+        let decision = prepare_cli_execution(
+            &db,
+            "adapter-1",
+            "demo",
+            &exe,
+            &ws,
+            &args,
+            &allowed,
+            "workspace",
+            Some(&ws),
+            false,
+            true,
+            0,
+            None,
+            Some("整理演示文件夹"),
+            false,
+        )
+        .unwrap();
+        let CliExecutionDecision::NeedsApproval {
+            action,
+            detail,
+            risk,
+            payload,
+        } = decision
+        else {
+            panic!("L2 执行必须请求审批");
+        };
+        assert_eq!(risk.as_str(), "L2");
+        assert!(action.contains("demo"));
+        let approval_id =
+            store_pending_cli_approval(&db, &action, &detail, &risk, &payload).unwrap();
+        let (resolved, payload_in_db): (i64, String) = db
+            .query_row(
+                "SELECT resolved,payload FROM approvals WHERE id=?1",
+                [&approval_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(resolved, 0);
+        let parsed: CliExecutionPayload = serde_json::from_str(&payload_in_db).unwrap();
+        assert_eq!(parsed.adapter_id, "adapter-1");
+        assert_eq!(parsed.goal.as_deref(), Some("整理演示文件夹"));
+        assert_eq!(parsed.args, args);
+        // 审批通过后的重放：直接放行，不再新建审批（修复前这里会再建审批并报错）
+        let replay = prepare_cli_execution(
+            &db,
+            "adapter-1",
+            "demo",
+            &exe,
+            &ws,
+            &args,
+            &allowed,
+            "workspace",
+            Some(&ws),
+            false,
+            true,
+            0,
+            None,
+            Some("整理演示文件夹"),
+            true,
+        )
+        .unwrap();
+        assert!(matches!(replay, CliExecutionDecision::Approved { .. }));
+        let count: i64 = db
+            .query_row("SELECT COUNT(*) FROM approvals", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 1, "审批重放不得再建新审批");
+    }
+
+    #[test]
+    fn replay_still_enforces_all_gates() {
+        let (db, exe, ws) = fixture();
+        let allowed = vec!["--run".to_string()];
+        // 白名单闸门在重放路径同样生效
+        let bad = vec!["--evil".to_string()];
+        assert!(prepare_cli_execution(
+            &db,
+            "a",
+            "demo",
+            &exe,
+            &ws,
+            &bad,
+            &allowed,
+            "workspace",
+            Some(&ws),
+            false,
+            true,
+            0,
+            None,
+            None,
+            true
+        )
+        .is_err());
+        // 预算闸门在重放路径同样生效
+        let budget_error = prepare_cli_execution(
+            &db,
+            "a",
+            "demo",
+            &exe,
+            &ws,
+            &["--run".to_string()],
+            &allowed,
+            "workspace",
+            Some(&ws),
+            false,
+            true,
+            3,
+            Some(3),
+            None,
+            true,
+        )
+        .unwrap_err();
+        assert!(budget_error.contains("预算已用尽"));
+        // 撤权闸门在重放路径同样生效
+        let revoke_error = prepare_cli_execution(
+            &db,
+            "a",
+            "demo",
+            &exe,
+            &ws,
+            &["--run".to_string()],
+            &allowed,
+            "workspace",
+            Some(&ws),
+            true,
+            true,
+            0,
+            None,
+            None,
+            true,
+        )
+        .unwrap_err();
+        assert!(revoke_error.contains("撤权"));
+    }
+}
+
+// ── 早报交互闭环（第十章半做：推迟/纠错；关闭同类在 nightly.rs）──────────────
+// 推迟=当天折叠（数据在库，展开入口常在）；纠错=反馈落库可查，不承诺改变生成。
+
+fn ensure_morning_tables(db: &Connection) -> Result<(), String> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS morning_report_snooze (
+            date TEXT PRIMARY KEY,
+            snoozed_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS morning_report_corrections (
+            id TEXT PRIMARY KEY,
+            date TEXT NOT NULL,
+            text TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );",
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// 推迟当天早报（自动展示折叠为一条，展开入口保留）。
+#[tauri::command]
+pub async fn cmd_snooze_morning_report(app: AppHandle) -> Result<String, String> {
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    ensure_morning_tables(&db)?;
+    db.execute(
+        "INSERT INTO morning_report_snooze(date,snoozed_at) VALUES(?1,?2)
+         ON CONFLICT(date) DO UPDATE SET snoozed_at=?2",
+        rusqlite::params![today, now],
+    )
+    .map_err(|e| e.to_string())?;
+    db.execute(
+        "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'morning_report_snoozed',?2,'L0',?3)",
+        rusqlite::params![uuid::Uuid::new_v4().to_string(), format!("date={today}"), now],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(format!("今日早报已推迟（{today}）"))
+}
+
+/// 当天早报是否已被推迟。
+#[tauri::command]
+pub async fn cmd_is_morning_report_snoozed(app: AppHandle) -> Result<bool, String> {
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    ensure_morning_tables(&db)?;
+    let n: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM morning_report_snooze WHERE date=?1",
+            [&today],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(n > 0)
+}
+
+/// 用户对当天早报的纠错反馈（落库可查；不承诺改变生成逻辑——诚实口径）。
+#[tauri::command]
+pub async fn cmd_submit_morning_correction(
+    app: AppHandle,
+    date: String,
+    text: String,
+) -> Result<String, String> {
+    let text = text.trim().to_string();
+    if text.is_empty() || text.chars().count() > 300 {
+        return Err("纠错内容为空或超长（≤300 字）".into());
+    }
+    let now = chrono::Utc::now().to_rfc3339();
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    ensure_morning_tables(&db)?;
+    db.execute(
+        "INSERT INTO morning_report_corrections(id,date,text,created_at) VALUES(?1,?2,?3,?4)",
+        rusqlite::params![uuid::Uuid::new_v4().to_string(), date, text, now],
+    )
+    .map_err(|e| e.to_string())?;
+    db.execute(
+        "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'morning_report_corrected',?2,'L0',?3)",
+        rusqlite::params![uuid::Uuid::new_v4().to_string(), format!("date={date}; chars={}", text.chars().count()), now],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok("纠错已记录（可在设置页查看，不自动改动生成逻辑）".into())
+}
+
+/// 纠错反馈清单（设置页查看）。
+#[tauri::command]
+pub async fn cmd_list_morning_corrections(
+    app: AppHandle,
+    date: Option<String>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    ensure_morning_tables(&db)?;
+    let mut stmt = db
+        .prepare(
+            "SELECT date,text,created_at FROM morning_report_corrections
+             WHERE (?1 IS NULL OR date=?1) ORDER BY created_at DESC LIMIT 100",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(rusqlite::params![date], |r| {
+            Ok(serde_json::json!({
+                "date": r.get::<_, String>(0)?,
+                "text": r.get::<_, String>(1)?,
+                "created_at": r.get::<_, String>(2)?,
+            }))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+
+/// 数据库压缩（VACUUM）：独立连接在 spawn_blocking 里执行，不动运行中的主连接。
+/// 返回前后主库文件字节数；WAL 模式下额外空间在 checkpoint 时回收。
+#[tauri::command]
+pub async fn cmd_vacuum_database(app: AppHandle) -> Result<serde_json::Value, String> {
+    let db_path = app.state::<Daemon>().db_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let before = std::fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
+        let conn = rusqlite::Connection::open(&db_path).map_err(|e| e.to_string())?;
+        conn.execute_batch("VACUUM").map_err(|e| e.to_string())?;
+        let after = std::fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
+        Ok(serde_json::json!({ "before": before, "after": after }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod notion_sync_tests {
+    use super::{notion_result_to_item, SourceItemInput};
+    use serde_json::json;
+
+    #[test]
+    fn notion_database_result_parses_title_url_and_type() {
+        let result = json!({
+            "object": "database",
+            "id": "abc-123",
+            "title": [{"plain_text": "项目台账", "type": "text"}],
+            "url": "https://www.notion.so/abc123",
+            "last_edited_time": "2026-12-18T10:00:00.000Z"
+        });
+        let item: SourceItemInput = notion_result_to_item(&result).expect("database 应解析");
+        assert_eq!(item.remote_id, "notion_database:abc-123");
+        assert_eq!(item.item_type, "database");
+        assert_eq!(item.title, "项目台账");
+        assert_eq!(item.source_uri, "https://www.notion.so/abc123");
+        assert_eq!(item.updated_at, "2026-12-18T10:00:00.000Z");
+        assert!(!item.deleted);
+    }
+
+    #[test]
+    fn notion_page_result_finds_title_property_among_others() {
+        let result = json!({
+            "object": "page",
+            "id": "p-1",
+            "properties": {
+                "Tags": {"type": "multi_select", "multi_select": []},
+                "Name": {"type": "title", "title": [{"plain_text": "周报 "}, {"plain_text": "12-18"}]},
+                "Done": {"type": "checkbox", "checkbox": false}
+            },
+            "url": "https://www.notion.so/p1",
+            "last_edited_time": "2026-12-18T09:00:00.000Z"
+        });
+        let item = notion_result_to_item(&result).expect("page 应解析");
+        assert_eq!(item.remote_id, "notion_page:p-1");
+        assert_eq!(item.title, "周报 12-18");
+    }
+
+    #[test]
+    fn notion_archived_and_trashed_entries_are_skipped_honestly() {
+        let archived = json!({"object": "page", "id": "a", "archived": true,
+            "properties": {"Name": {"type": "title", "title": [{"plain_text": "旧页"}]}}, "url": "", "last_edited_time": ""});
+        let trashed = json!({"object": "database", "id": "b", "in_trash": true,
+            "title": [{"plain_text": "废库"}], "url": "", "last_edited_time": ""});
+        assert!(notion_result_to_item(&archived).is_none(), "已归档如实跳过");
+        assert!(notion_result_to_item(&trashed).is_none(), "回收站如实跳过");
+    }
+
+    #[test]
+    fn notion_missing_or_empty_title_returns_none_without_guessing() {
+        let no_title = json!({"object": "page", "id": "c",
+            "properties": {"Done": {"type": "checkbox", "checkbox": true}}, "url": "u", "last_edited_time": ""});
+        let blank_title = json!({"object": "database", "id": "d", "title": [{"plain_text": "  "}], "url": "u", "last_edited_time": ""});
+        let unknown_object = json!({"object": "block", "id": "e"});
+        assert!(notion_result_to_item(&no_title).is_none(), "无标题不猜");
+        assert!(
+            notion_result_to_item(&blank_title).is_none(),
+            "空白标题不猜"
+        );
+        assert!(
+            notion_result_to_item(&unknown_object).is_none(),
+            "未知对象类型不猜"
+        );
+    }
+
+    #[test]
+    fn notion_missing_id_returns_none() {
+        let no_id = json!({"object": "database", "title": [{"plain_text": "x"}], "url": "u", "last_edited_time": ""});
+        assert!(notion_result_to_item(&no_id).is_none());
     }
 }

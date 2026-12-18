@@ -1024,7 +1024,138 @@ pub async fn cmd_correct_ontology_node(
     )
 }
 
-fn merge_ontology_node(
+/// 事实级属性纠错保留键：这些键由系统治理（置信度、审核状态、更正历史等），
+/// 不允许通过事实纠错通道改写——削弱来源与审计边界的修改属于治理回归。
+const RESERVED_PROP_KEYS: [&str; 10] = [
+    "id",
+    "kind",
+    "space",
+    "ts",
+    "source",
+    "confidence",
+    "review_status",
+    "reviewed_at",
+    "original_label",
+    "original_props",
+];
+
+fn correct_ontology_prop_in_space(
+    db: &mut Connection,
+    node_id: &str,
+    key: &str,
+    value: &str,
+    undo: bool,
+    space: &str,
+) -> Result<(), String> {
+    let key = key.trim();
+    if key.is_empty() || key.len() > 80 {
+        return Err("属性名需为 1 到 80 个字符".into());
+    }
+    if RESERVED_PROP_KEYS.contains(&key) {
+        return Err("该属性由系统治理，不接受事实纠错".into());
+    }
+    let value = value.trim();
+    if !undo && (value.is_empty() || value.chars().count() > 200) {
+        return Err("属性值需为 1 到 200 个字符".into());
+    }
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    let (kind, label, props, node_space): (String, String, String, String) = tx
+        .query_row(
+            "SELECT kind,label,props,space FROM ontology_nodes WHERE id=?1",
+            [node_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    if node_space != space || matches!(kind.as_str(), "document" | "directory") {
+        return Err("只能修改当前空间的非文件对象".into());
+    }
+    let mut props: serde_json::Value = serde_json::from_str(&props).map_err(|e| e.to_string())?;
+    let object = props.as_object_mut().ok_or("对象属性无效")?;
+    // 把更正历史移出成独立映射，避免与对象属性的可变借用冲突。
+    let mut originals: serde_json::Map<String, serde_json::Value> = object
+        .remove("original_props")
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let old_display: String;
+    let next_status: &str;
+    if undo {
+        let original = originals.remove(key).ok_or("没有可撤销的更正")?;
+        old_display = original
+            .as_str()
+            .map(|s| format!("{value} -> {s}"))
+            .unwrap_or_else(|| format!("{value} -> (无)"));
+        next_status = if originals.is_empty() && !object.contains_key("original_label") {
+            "unreviewed"
+        } else {
+            "corrected"
+        };
+        match original {
+            serde_json::Value::Null => {
+                object.remove(key);
+            }
+            v => {
+                object.insert(key.to_string(), v);
+            }
+        }
+    } else {
+        let previous = object.get(key).cloned().unwrap_or(serde_json::Value::Null);
+        old_display = previous
+            .as_str()
+            .map(|s| format!("{s} -> {value}"))
+            .unwrap_or_else(|| format!("(无) -> {value}"));
+        originals.entry(key.to_string()).or_insert(previous);
+        object.insert(key.to_string(), serde_json::json!(value));
+        next_status = "corrected";
+    }
+    if !originals.is_empty() {
+        object.insert(
+            "original_props".into(),
+            serde_json::Value::Object(originals),
+        );
+    }
+    object.insert("review_status".into(), serde_json::json!(next_status));
+    object.insert("confidence".into(), serde_json::json!(1.0));
+    object.insert(
+        "reviewed_at".into(),
+        serde_json::json!(chrono::Utc::now().to_rfc3339()),
+    );
+    tx.execute(
+        "UPDATE ontology_nodes SET props=?1,ts=?2 WHERE id=?3",
+        rusqlite::params![props.to_string(), chrono::Utc::now().to_rfc3339(), node_id],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,?2,?3,'L1',?4)",
+        rusqlite::params![
+            uuid::Uuid::new_v4().to_string(),
+            if undo {
+                "ontology_prop_correction_undone"
+            } else {
+                "ontology_prop_corrected"
+            },
+            format!("id={node_id}; {kind}:{label}; {key}: {old_display}"),
+            chrono::Utc::now().to_rfc3339()
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn cmd_correct_ontology_prop(
+    app: AppHandle,
+    node_id: String,
+    key: String,
+    value: String,
+    undo: bool,
+) -> Result<(), String> {
+    let daemon = app.state::<crate::daemon::Daemon>();
+    let mut db = daemon.db.lock().unwrap();
+    let space = selected_ontology_space(&db);
+    correct_ontology_prop_in_space(&mut db, &node_id, &key, &value, undo, &space)
+}
+
+pub(crate) fn merge_ontology_node(
     db: &mut Connection,
     source_id: &str,
     target_label: &str,
@@ -1184,7 +1315,7 @@ pub async fn cmd_undo_ontology_merge(app: AppHandle, target_id: String) -> Resul
 
 // ── Tauri commands ───────────────────────────────────────────────────────────
 
-fn reject_ontology_node_in_space(
+pub(crate) fn reject_ontology_node_in_space(
     db: &mut Connection,
     node_id: &str,
     current_space: &str,
@@ -1961,9 +2092,10 @@ fn expand_home(path: &str) -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{
-        import_ontology_value, merge_ontology_node, ontology_evidence, reject_ontology_node,
-        reject_ontology_node_in_space, search_ontology_nodes, undo_ontology_merge,
-        undo_ontology_rejection, undo_ontology_rejection_in_space, Brain,
+        correct_ontology_prop_in_space, import_ontology_value, merge_ontology_node,
+        ontology_evidence, reject_ontology_node, reject_ontology_node_in_space,
+        search_ontology_nodes, undo_ontology_merge, undo_ontology_rejection,
+        undo_ontology_rejection_in_space, Brain,
     };
 
     #[test]
@@ -2374,6 +2506,142 @@ mod tests {
         db.execute("DELETE FROM messages WHERE id='m1'", [])
             .unwrap();
         assert!(ontology_evidence(&db, &person).unwrap().is_empty());
+    }
+
+    #[test]
+    fn fact_prop_correction_is_audited_and_undoable() {
+        let mut db = database();
+        let node = Brain::upsert_node(
+            &db,
+            "person",
+            "张总",
+            serde_json::json!({"source":"conversation","company":"A 公司"}),
+        )
+        .unwrap();
+        correct_ontology_prop_in_space(&mut db, &node, "company", "B 公司", false, "work").unwrap();
+        let props: serde_json::Value = serde_json::from_str(
+            &db.query_row(
+                "SELECT props FROM ontology_nodes WHERE id=?1",
+                [&node],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(props["company"], "B 公司");
+        assert_eq!(props["original_props"]["company"], "A 公司");
+        assert_eq!(props["review_status"], "corrected");
+        let audits: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM audit_logs WHERE event='ontology_prop_corrected'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(audits, 1);
+        correct_ontology_prop_in_space(&mut db, &node, "company", "", true, "work").unwrap();
+        let props: serde_json::Value = serde_json::from_str(
+            &db.query_row(
+                "SELECT props FROM ontology_nodes WHERE id=?1",
+                [&node],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(props["company"], "A 公司");
+        assert!(props.get("original_props").is_none());
+        assert_eq!(props["review_status"], "unreviewed");
+    }
+
+    #[test]
+    fn fact_prop_correction_rejects_governed_keys_and_other_spaces() {
+        let mut db = database();
+        let node = Brain::upsert_node(
+            &db,
+            "person",
+            "生活联系人",
+            serde_json::json!({"source":"conversation","space":"life"}),
+        )
+        .unwrap();
+        assert!(
+            correct_ontology_prop_in_space(&mut db, &node, "company", "X", false, "work").is_err()
+        );
+        assert!(
+            correct_ontology_prop_in_space(&mut db, &node, "confidence", "1.0", false, "life")
+                .is_err()
+        );
+        assert!(correct_ontology_prop_in_space(
+            &mut db,
+            &node,
+            "review_status",
+            "confirmed",
+            false,
+            "life"
+        )
+        .is_err());
+        assert!(
+            correct_ontology_prop_in_space(&mut db, &node, "company", "  ", false, "life").is_err()
+        );
+        let untouched: String = db
+            .query_row(
+                "SELECT props FROM ontology_nodes WHERE id=?1",
+                [&node],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(untouched.contains("life"));
+    }
+
+    #[test]
+    fn fact_prop_correction_can_add_and_remove_absent_props() {
+        let mut db = database();
+        let node = Brain::upsert_node(
+            &db,
+            "person",
+            "新对象",
+            serde_json::json!({"source":"manual"}),
+        )
+        .unwrap();
+        correct_ontology_prop_in_space(&mut db, &node, "company", "C 公司", false, "work").unwrap();
+        let props: serde_json::Value = serde_json::from_str(
+            &db.query_row(
+                "SELECT props FROM ontology_nodes WHERE id=?1",
+                [&node],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(props["company"], "C 公司");
+        assert_eq!(props["original_props"]["company"], serde_json::Value::Null);
+        correct_ontology_prop_in_space(&mut db, &node, "company", "", true, "work").unwrap();
+        let props: serde_json::Value = serde_json::from_str(
+            &db.query_row(
+                "SELECT props FROM ontology_nodes WHERE id=?1",
+                [&node],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(props.get("company").is_none());
+        assert!(props.get("original_props").is_none());
+    }
+
+    #[test]
+    fn fact_prop_correction_rejects_document_and_directory_nodes() {
+        let mut db = database();
+        let node = Brain::upsert_node(
+            &db,
+            "document",
+            "报告.md",
+            serde_json::json!({"source":"scan"}),
+        )
+        .unwrap();
+        assert!(
+            correct_ontology_prop_in_space(&mut db, &node, "company", "X", false, "work").is_err()
+        );
     }
 
     fn database() -> rusqlite::Connection {

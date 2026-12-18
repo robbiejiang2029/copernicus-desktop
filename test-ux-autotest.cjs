@@ -1,4 +1,4 @@
-// 傻瓜化体验回归（Today §4.2/§4.4）：保存即自动测试、空态一键检测已装 Agent 并以只读档接入。
+// 傻瓜化体验回归（/§4.4）：保存即自动测试、空态一键检测已装 Agent 并以只读档接入。
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -94,7 +94,7 @@ const elements = {};
       async invoke(command, args) {
         calls.push([command, args]);
         if (command === 'cmd_save_channel_config') return { id: 'k1' };
-        if (command === 'cmd_test_channel_config') return null;
+        if (command === 'cmd_test_channel_config') return { permission_note: null, session_count: null };
         throw new Error(command);
       },
       loadChannelConfigs: () => refreshed.push('channels'),

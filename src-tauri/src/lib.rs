@@ -1,13 +1,24 @@
 pub mod brain;
+pub mod channel_ontology;
+pub mod cloud_presets;
 pub mod connection;
 pub mod daemon;
+pub mod deep_links;
 pub mod document_parser;
 pub mod employees;
+pub mod external_links;
+pub mod multi_agent;
+pub mod nightly;
+pub mod ollama_install;
 pub mod permissions;
 pub mod privacy;
 pub mod router;
 pub mod semantic;
 pub mod store;
+pub mod update_rollout;
+pub mod updater;
+pub mod version_gate;
+pub mod video_verify;
 
 use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconEvent},
@@ -22,6 +33,7 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         // tauri-plugin-store removed: settings stored in SQLite
         .setup(|app| {
@@ -30,6 +42,16 @@ pub fn run() {
             // Init daemon state
             let d = daemon::Daemon::new(&handle);
             app.manage(d);
+
+            // 启动后自动补跑增量语义索引（延迟 45s 给本机 AI 自动唤醒留时间；
+            // 无待索引文档时静默退出，Embedding 不可用时如实发事件）。
+            semantic::spawn_semantic_autobuild(handle.clone(), 45);
+            // 启动后对已授权目录静默增量重扫（延迟 60s；automatic 闸门照常生效）。
+            daemon::spawn_scheduled_rescan(handle.clone(), 60, false);
+            // 文件变更监控：监听已授权目录，变更后走同一条增量重扫链路。
+            daemon::spawn_fs_watcher(handle.clone(), 90);
+            // 夜间整理监控：安静时段 + 系统空闲时自动优化本体（建议制），休眠唤醒后补跑。
+            nightly::spawn_nightly_monitor(handle.clone());
 
             // Both pages invoke daemon commands as soon as they load.
             for window in &handle.config().app.windows {
@@ -131,20 +153,28 @@ pub fn run() {
             daemon::cmd_test_connector_config,
             daemon::cmd_mark_connector_synced,
             daemon::cmd_delete_connector_config,
+            daemon::cmd_set_agent_budget,
             daemon::cmd_list_channel_configs,
             daemon::cmd_save_channel_config,
             daemon::cmd_test_channel_config,
             daemon::cmd_delete_channel_config,
+            daemon::cmd_get_channel_disconnect_scope,
             daemon::cmd_list_connection_objects,
             daemon::cmd_list_devices,
             daemon::cmd_remove_device,
             daemon::cmd_list_agent_objects,
             daemon::cmd_detect_installed_agents,
+            daemon::cmd_open_agent_client,
             daemon::cmd_set_cli_adapter_tier,
             daemon::cmd_revoke_cli_adapter,
             daemon::cmd_list_permission_capabilities,
             daemon::cmd_set_permission_grant,
+            daemon::cmd_open_system_settings,
+            daemon::cmd_open_ollama_download,
+            daemon::cmd_open_connector_console,
+            ollama_install::cmd_install_ollama_cli,
             daemon::cmd_get_channel_sync_summary,
+            daemon::cmd_sync_channel_data,
             daemon::cmd_get_morning_report,
             daemon::cmd_chat,
             daemon::cmd_stop_current_chat,
@@ -170,20 +200,69 @@ pub fn run() {
             daemon::cmd_pick_database_backup_destination,
             daemon::cmd_pick_database_restore_source,
             router::cmd_test_local_model,
+            router::cmd_wake_local_model,
             router::cmd_test_local_model_chat,
             router::cmd_set_local_model_config,
             router::cmd_get_local_model_config,
             router::cmd_list_providers,
+            router::cmd_list_remote_models,
+            multi_agent::cmd_save_smart_agent,
+            multi_agent::cmd_delete_smart_agent,
+            multi_agent::cmd_list_smart_agents,
+            multi_agent::cmd_start_group_chat,
+            multi_agent::cmd_list_group_chats,
+            multi_agent::cmd_get_group_chat,
+            multi_agent::cmd_set_group_member_status,
+            multi_agent::cmd_group_chat_round,
+            multi_agent::cmd_end_group_chat,
+            multi_agent::cmd_post_group_user_message,
+            multi_agent::cmd_remove_group_member,
+            multi_agent::cmd_add_group_member,
+            multi_agent::cmd_confirm_group_facts,
+            channel_ontology::cmd_list_channel_pending_items,
+            channel_ontology::cmd_confirm_channel_facts,
+            channel_ontology::cmd_list_channel_conflicts,
+            channel_ontology::cmd_resolve_channel_conflict,
+            nightly::cmd_dismiss_nightly_kind,
+            nightly::cmd_list_dismissed_nightly_kinds,
+            nightly::cmd_restore_nightly_kind,
+            daemon::cmd_snooze_morning_report,
+            daemon::cmd_is_morning_report_snoozed,
+            daemon::cmd_submit_morning_correction,
+            daemon::cmd_list_morning_corrections,
+            router::cmd_unload_local_model,
+            daemon::cmd_vacuum_database,
             router::cmd_cloud_profile,
             brain::cmd_search_ontology,
             brain::cmd_search_document_text,
             semantic::cmd_build_semantic_index,
             semantic::cmd_semantic_search,
+            updater::cmd_check_update,
+            updater::cmd_install_update,
+            version_gate::cmd_get_version_gate,
+            cloud_presets::cmd_fetch_cloud_presets,
+            video_verify::cmd_verify_video,
+            external_links::cmd_open_external_link,
+            external_links::cmd_list_external_link_protocols,
+            external_links::cmd_revoke_external_link_protocol,
+            external_links::cmd_reset_external_link_protocols,
+            deep_links::cmd_handle_deep_link,
+            deep_links::cmd_start_channel_oauth,
+            deep_links::cmd_get_channel_oauth_status,
+            deep_links::cmd_cancel_channel_oauth,
+            daemon::cmd_get_day_carryover,
+            nightly::cmd_get_nightly_status,
+            nightly::cmd_set_nightly_config,
+            nightly::cmd_run_nightly_now,
+            nightly::cmd_list_nightly_suggestions,
+            nightly::cmd_resolve_nightly_suggestion,
+            nightly::cmd_undo_nightly_stale_evidence,
             brain::cmd_list_ontology,
             brain::cmd_save_project_progress,
             brain::cmd_project_progress,
             brain::cmd_review_ontology_node,
             brain::cmd_correct_ontology_node,
+            brain::cmd_correct_ontology_prop,
             brain::cmd_merge_ontology_node,
             brain::cmd_undo_ontology_merge,
             brain::cmd_list_ontology_edges,

@@ -60,11 +60,12 @@ vm.runInContext(code, context);
   assert.match(connected.children[1].textContent, /\/Users\/me\/Projects\/demo/);
   assert.match(connected.children[2].textContent, /agent_role_cli_adapter/);
   assert.match(connected.children[3].textContent, /预算（执行次数）：3 \/ 10/);
-  assert.match(connected.children[4].textContent, /最近任务：执行本机 CLI：git · completed/);
-  assert.match(connected.children[5].textContent, /版本探测未实现/);
+  assert.match(connected.children[4].children[1].textContent, /设上限/, '预算设置入口应存在（Issue #4-5）');
+  assert.match(connected.children[5].textContent, /最近任务：执行本机 CLI：git · completed/);
+  assert.match(connected.children[6].textContent, /版本探测未实现/);
 
   // 撤权按钮只出现在 connected 卡片，点击走真实命令 cmd_revoke_cli_adapter 并刷新。
-  const actions = connected.children[6];
+  const actions = connected.children[7];
   assert.equal(actions.children[0].textContent, '撤权');
   await actions.children[0].onclick();
   assert.equal(JSON.stringify(lastCall('cmd_revoke_cli_adapter')), JSON.stringify({ id: 'a1' }));
@@ -112,7 +113,7 @@ vm.runInContext(code, context);
   assert.match(revoked.children[1].textContent, /已断开/);
   assert.ok(!revoked.children.some(el => el.children && el.children.length && el.className === 'row'), '撤权卡片不应有动作按钮');
 
-  // 空态：傻瓜化指引 + "自动检测已装 Agent"按钮（Today §4.4）。
+  // 空态：傻瓜化指引 + "自动检测已装 Agent"按钮（）。
   agents.length = 0;
   await context.loadAgents();
   const emptyPanel = target.children[0];

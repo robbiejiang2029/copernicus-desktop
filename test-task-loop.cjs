@@ -9,7 +9,7 @@ const languages = fs.readFileSync(`${__dirname}/src/languages.js`, 'utf8');
 const backend = fs.readFileSync(`${__dirname}/src-tauri/src/daemon.rs`, 'utf8');
 const commands = fs.readFileSync(`${__dirname}/src-tauri/src/lib.rs`, 'utf8');
 
-const start = html.indexOf('async function loadTasks()');
+const start = html.indexOf('function renderInto(');
 const end = html.indexOf('function fmtTime(');
 assert.ok(start > 0 && end > start, '任务区源码切片失败');
 const code = html.slice(start, end);

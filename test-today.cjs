@@ -18,6 +18,7 @@ test('Today isolates pending requests and restores only same-space drafts', asyn
   const requests = [];
   const context = vm.createContext({
   uiText: key => key,
+    workMode: 'work',
     document: { getElementById, createElement: element },
     ResizeObserver: class { observe() {} },
     setInterval() {},
@@ -27,12 +28,11 @@ test('Today isolates pending requests and restores only same-space drafts', asyn
     }
   });
   vm.runInContext(fs.readFileSync(__dirname + '/src/today.js', 'utf8'), context);
-  const mode = getElementById('work-mode');
-  mode.value = 'coding';
+  context.workMode = 'coding';
   const old = context.refreshToday();
   const input = getElementById('day-input');
   input.value = '工作草稿';
-  mode.value = 'life';
+  context.workMode = 'life';
   const current = context.refreshToday();
   assert.equal(input.value, '');
   requests[1]([{role:'user',content:'生活问题'}]);
@@ -40,8 +40,10 @@ test('Today isolates pending requests and restores only same-space drafts', asyn
   requests[0]([{role:'user',content:'工作问题'}]);
   await old;
   const items = getElementById('day-items').children;
-  assert.equal(items.length, 1);
-  assert.equal(items[0].title, '生活问题');
+  // 无连接器时 today 有连接引导行 + 上次对话行（2026-12-18 连接流程入口）
+  assert.equal(items.length, 2);
+  assert.equal(items[0].title, '把日历、邮箱接入哥白尼，成果进对话与本体');
+  assert.equal(items[1].title, '生活问题');
   context.changeDraftSpace('coding');
   assert.equal(input.value, '工作草稿');
   input.focus = () => {};

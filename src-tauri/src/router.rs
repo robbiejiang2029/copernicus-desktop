@@ -105,6 +105,10 @@ fn ollama_candidates() -> Vec<std::path::PathBuf> {
     if let Some(path) = std::env::var_os("COPERNICUS_OLLAMA_PATH") {
         candidates.push(PathBuf::from(path));
     }
+    // Copernicus 托管的命令行版安装（一键安装产物）优先于系统安装位置。
+    if let Some(exe) = crate::ollama_install::managed_ollama_exe() {
+        candidates.push(exe);
+    }
     let executable_name = if cfg!(windows) {
         "ollama.exe"
     } else {
@@ -137,7 +141,12 @@ fn ollama_candidates() -> Vec<std::path::PathBuf> {
     candidates
 }
 
-fn start_installed_ollama() -> Result<(), String> {
+/// 本机是否已有任一可用的 Ollama 可执行（macOS 安装路径判断用）。
+pub(crate) fn ollama_candidates_any() -> bool {
+    resolve_ollama_candidate(ollama_candidates()).is_some()
+}
+
+pub(crate) fn start_installed_ollama() -> Result<(), String> {
     let executable = resolve_ollama_candidate(ollama_candidates()).ok_or_else(|| {
         "本机未找到 Ollama，请安装、启动 Ollama，或设置 COPERNICUS_OLLAMA_PATH".to_string()
     })?;
@@ -215,6 +224,35 @@ impl Router {
                 .map_err(|e| format!("本地模型不可用，敏感内容未发送到云端: {e}"));
         }
         self.chat_with_history(history).await
+    }
+
+    /// 按画像名调用指定云端模型（多智能体群聊按智能体各自的模型路由用）。
+    /// None/"local" 走本地 Ollama；隐私脱敏与普通对话同一通道。
+    pub async fn chat_with_named_provider(
+        &self,
+        name: Option<&str>,
+        history: &[(String, String)],
+    ) -> Result<String, String> {
+        if history.is_empty() {
+            return Err("No messages provided".into());
+        }
+        let cloud = name.filter(|n| !n.is_empty() && *n != "local");
+        match cloud {
+            None => self.call_ollama(history).await,
+            Some(name) => {
+                let p = self
+                    .providers
+                    .iter()
+                    .find(|p| p.name == name)
+                    .ok_or_else(|| format!("未找到模型配置：{name}"))?;
+                if p.api_key.is_empty() {
+                    return Err(format!("模型配置 {name} 缺少密钥，请先在设置里填写"));
+                }
+                let protected = privacy::redact(history);
+                let reply = Self::call_cloud(p, &protected.messages).await?;
+                Ok(protected.restore(reply))
+            }
+        }
     }
 
     pub async fn chat_with_history(&self, history: &[(String, String)]) -> Result<String, String> {
@@ -454,6 +492,62 @@ pub async fn cmd_test_local_model(app: AppHandle) -> Result<bool, String> {
         .send()
         .await
         .is_ok())
+}
+
+/// 启动时自动唤醒的结果分类：状态稳定键由前端渲染。
+/// ready/awake = 可用；not_installed = 本机未安装；not_running = 已安装但拉起失败；
+/// unreachable = 服务地址不可达（自定义地址不代为拉起）。
+#[derive(Serialize)]
+pub struct LocalModelWake {
+    pub status: String,
+    pub base_url: String,
+    pub model: String,
+}
+
+#[tauri::command]
+pub async fn cmd_wake_local_model(app: AppHandle) -> Result<LocalModelWake, String> {
+    let daemon = app.state::<crate::daemon::Daemon>();
+    let router = daemon.router.lock().await;
+    let base_url = router.local_url.trim_end_matches('/').to_string();
+    let model = router.local_model.clone();
+    drop(router);
+    let wake = |status: &str| {
+        Ok(LocalModelWake {
+            status: status.to_string(),
+            base_url: base_url.clone(),
+            model: model.clone(),
+        })
+    };
+    let client = ollama_client(&base_url)
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let url = format!("{base_url}/api/tags");
+    if client.get(&url).send().await.is_ok() {
+        return wake("ready");
+    }
+    // 只有本机默认地址才代为拉起；自定义地址不属于可控进程，不代启。
+    if base_url != "http://127.0.0.1:11434" {
+        return wake("unreachable");
+    }
+    if tokio::net::TcpStream::connect("127.0.0.1:11434")
+        .await
+        .is_ok()
+    {
+        // 端口有监听但 /api/tags 失败：服务异常，不做拉起动作，如实上报。
+        return wake("unreachable");
+    }
+    if resolve_ollama_candidate(ollama_candidates()).is_none() {
+        return wake("not_installed");
+    }
+    start_installed_ollama()?;
+    for _ in 0..20 {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        if client.get(&url).send().await.is_ok() {
+            return wake("awake");
+        }
+    }
+    wake("not_running")
 }
 
 #[derive(Serialize)]
@@ -805,9 +899,117 @@ pub async fn cmd_cloud_profile(
     Ok(())
 }
 
+/// 宽容解析 /models 响应：标准 OpenAI/Anthropic 都是 `{"data":[{"id":..}]}`，
+/// 部分中转站直接返回 `[{id:..}]` 或用 `name` 字段。解析不出就如实报错，不编造列表。
+fn parse_models_response(body: &serde_json::Value) -> Result<Vec<String>, String> {
+    let items = body
+        .get("data")
+        .and_then(|value| value.as_array())
+        .or_else(|| body.as_array())
+        .ok_or("模型列表格式无法解析")?;
+    let mut ids: Vec<String> = Vec::new();
+    for item in items {
+        let id = item
+            .get("id")
+            .or_else(|| item.get("name"))
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|id| !id.is_empty());
+        if let Some(id) = id {
+            if !ids.contains(&id.to_string()) {
+                ids.push(id.to_string());
+            }
+        }
+    }
+    if ids.is_empty() {
+        return Err("模型列表为空或无法解析".into());
+    }
+    ids.sort();
+    ids.truncate(500);
+    Ok(ids)
+}
+
+#[tauri::command]
+pub async fn cmd_list_remote_models(
+    base_url: String,
+    protocol: String,
+    key: String,
+) -> Result<Vec<String>, String> {
+    let anthropic = protocol == "anthropic";
+    let base = base_url.trim().trim_end_matches('/').to_string();
+    let url = endpoint(&base, anthropic)?;
+    let url = url
+        .trim_end_matches(if anthropic {
+            "/messages"
+        } else {
+            "/chat/completions"
+        })
+        .to_string();
+    let models_url = format!("{url}/models");
+    if key.trim().is_empty() {
+        return Err("获取模型列表需要先填 API Key".into());
+    }
+    let client = ollama_client(&models_url)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let request = if anthropic {
+        client
+            .get(&models_url)
+            .header("x-api-key", key.trim())
+            .header("anthropic-version", "2023-06-01")
+    } else {
+        client.get(&models_url).bearer_auth(key.trim())
+    };
+    let res = request
+        .send()
+        .await
+        .map_err(|e| format!("无法连接模型列表接口：{e}"))?;
+    let status = res.status();
+    let body: serde_json::Value = res
+        .json()
+        .await
+        .map_err(|e| format!("模型列表响应无法解析（HTTP {status}）：{e}"))?;
+    if !status.is_success() {
+        let detail = body
+            .get("error")
+            .and_then(|error| {
+                error
+                    .get("message")
+                    .and_then(|message| message.as_str())
+                    .or_else(|| error.as_str())
+            })
+            .or_else(|| body.get("message").and_then(|message| message.as_str()))
+            .unwrap_or("请核对服务地址、协议和 API Key");
+        return Err(format!("模型列表获取失败（HTTP {status}）：{detail}"));
+    }
+    parse_models_response(&body)
+}
+
 #[cfg(test)]
 mod profile_tests {
     use super::*;
+
+    #[test]
+    fn parses_standard_and_relay_model_lists() {
+        // 标准 OpenAI / Anthropic：{"data":[{"id":..}]}
+        let standard = serde_json::json!({"data":[{"id":"gpt-4o"},{"id":"claude-3-5-sonnet"}]});
+        let ids = parse_models_response(&standard).unwrap();
+        assert_eq!(
+            ids,
+            vec!["claude-3-5-sonnet".to_string(), "gpt-4o".to_string()]
+        );
+        // 部分中转站：裸数组 + name 字段
+        let relay =
+            serde_json::json!([{"name":"deepseek-r1"},{"id":"gpt-4o"},{"name":"deepseek-r1"}]);
+        let ids = parse_models_response(&relay).unwrap();
+        assert_eq!(ids, vec!["deepseek-r1".to_string(), "gpt-4o".to_string()]);
+        // 解析不出就报错，不返回空列表冒充成功
+        assert!(parse_models_response(&serde_json::json!({"object":"list"})).is_err());
+        assert!(parse_models_response(&serde_json::json!({"data":[{"id":""}]})).is_err());
+    }
+
     #[tokio::test]
     async fn custom_chat_protocols() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -888,4 +1090,32 @@ mod profile_tests {
         };
         assert!(!serde_json::to_string(&p).unwrap().contains("example-only"));
     }
+}
+
+/// 把本地模型从 Ollama 内存卸载（官方口径：generate + keep_alive=0）。
+/// 服务不可达/失败时如实返回原因，不冒充已卸载。
+#[tauri::command]
+pub async fn cmd_unload_local_model(app: AppHandle) -> Result<String, String> {
+    let (base_url, model) = {
+        let daemon = app.state::<crate::daemon::Daemon>();
+        let router = daemon.router.lock().await;
+        (
+            router.local_url.trim_end_matches('/').to_string(),
+            router.local_model.clone(),
+        )
+    };
+    let client = ollama_client(&base_url)
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let url = format!("{base_url}/api/generate");
+    let body = serde_json::json!({ "model": model, "keep_alive": 0, "prompt": "" });
+    let resp = match client.post(&url).json(&body).send().await {
+        Ok(r) => r,
+        Err(e) => return Err(format!("Ollama 不可达：{e}")),
+    };
+    if !resp.status().is_success() {
+        return Err(format!("Ollama 返回 {}", resp.status()));
+    }
+    Ok(format!("模型 {model} 已从内存卸载"))
 }
