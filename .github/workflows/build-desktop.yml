@@ -81,7 +81,9 @@ jobs:
             src-tauri/target/x86_64-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    # 单平台发布：Windows 成功即可发版；intel-mac 失败/取消不阻塞（Mac 条目如实缺省，稍后补发）。
+    # ref 门控保留：仅 tag v* 或 main 发版标记触发时才发版。
+    if: always() && needs.windows-x64.result == 'success' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main')
     needs: [windows-x64, intel-mac]
     runs-on: ubuntu-latest
     permissions:
@@ -138,6 +140,14 @@ jobs:
           pathlib.Path("latest.json").write_text(json.dumps(manifest("https://copernicus.traceclaw.cn/updates", False), indent=2))
           pathlib.Path("latest.github.json").write_text(json.dumps(manifest("https://github.com/robbiejiang2029/copernicus-desktop/releases/download", True), indent=2))
           print(pathlib.Path("latest.json").read_text())
+          # Release 说明：按实际平台组合如实标注（单平台发布时注明 Mac 版稍后补发）。
+          has_mac = bool(dmg_sig and app_tgz)
+          if has_mac:
+              notes = "本预发布包含 Windows x64 与 Mac (Intel) 安装包，服务器与 GitHub 双端点更新清单随包发布。"
+          else:
+              notes = ("本预发布包含 Windows x64 安装包。Mac (Intel) 版因构建资源暂缺未随本次发布，"
+                       "将在构建资源可用后补发并更新清单；更新清单中的 darwin-x86_64 条目暂缺为如实状态。")
+          pathlib.Path("release_notes.md").write_text(notes, encoding="utf-8")
           PY
       - name: Push artifacts to update server
         env:
@@ -162,6 +172,7 @@ jobs:
           tag_name: v${{ steps.version.outputs.version }}
           target_commitish: ${{ github.sha }}
           prerelease: true
+          body_path: release_notes.md
           files: |
             artifacts/**/*
             latest.json
