@@ -1395,7 +1395,10 @@ async fn sync_slack_messages(
         }
         if let Some(items) = body["channels"].as_array() {
             for channel in items {
-                let id = channel.get("id").and_then(|value| value.as_str()).unwrap_or("");
+                let id = channel
+                    .get("id")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
                 let name = channel
                     .get("name")
                     .and_then(|value| value.as_str())
@@ -1405,8 +1408,7 @@ async fn sync_slack_messages(
                 }
             }
         }
-        channel_cursor = body
-            ["response_metadata"]["next_cursor"]
+        channel_cursor = body["response_metadata"]["next_cursor"]
             .as_str()
             .filter(|value| !value.is_empty())
             .map(|value| value.to_string());
@@ -1440,7 +1442,10 @@ async fn sync_slack_messages(
         let mut items: Vec<SourceItemInput> = Vec::new();
         if let Some(messages) = history["messages"].as_array() {
             for message in messages {
-                let ts = message.get("ts").and_then(|value| value.as_str()).unwrap_or("");
+                let ts = message
+                    .get("ts")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
                 let text = message
                     .get("text")
                     .and_then(|value| value.as_str())
@@ -1464,7 +1469,10 @@ async fn sync_slack_messages(
                     item_type: "message".into(),
                     title: format!("#{channel_name}"),
                     content: text.to_string(),
-                    source_uri: format!("https://slack.com/archives/{slack_channel_id}/p{}", ts.replace('.', "")),
+                    source_uri: format!(
+                        "https://slack.com/archives/{slack_channel_id}/p{}",
+                        ts.replace('.', "")
+                    ),
                     version: ts.to_string(),
                     updated_at,
                     deleted: false,
@@ -1552,8 +1560,14 @@ async fn sync_feishu_messages(
         }
         if let Some(items) = body["data"]["items"].as_array() {
             for chat in items {
-                let id = chat.get("chat_id").and_then(|value| value.as_str()).unwrap_or("");
-                let name = chat.get("name").and_then(|value| value.as_str()).unwrap_or("");
+                let id = chat
+                    .get("chat_id")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let name = chat
+                    .get("name")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
                 if !id.is_empty() {
                     chats.push((id.to_string(), name.to_string()));
                 }
@@ -1639,7 +1653,10 @@ async fn sync_feishu_messages(
                         "msg_type": msg_type,
                     }),
                 });
-                if newest_time.as_deref().map_or(true, |best| create_time > best) {
+                if newest_time
+                    .as_deref()
+                    .map_or(true, |best| create_time > best)
+                {
                     newest_time = Some(create_time.to_string());
                 }
             }
@@ -1756,7 +1773,11 @@ async fn sync_wecom_contacts(
                 items.push(SourceItemInput {
                     remote_id: format!("wecom_user:{user_id}"),
                     item_type: "wecom_contact".to_string(),
-                    title: if name.is_empty() { user_id.to_string() } else { name.to_string() },
+                    title: if name.is_empty() {
+                        user_id.to_string()
+                    } else {
+                        name.to_string()
+                    },
                     // 成员档案的可读面：部门/职位/在职状态。不编造不在响应里的字段。
                     content: format!("部门：{dept_name}；职位：{position}；状态：{status}"),
                     source_uri: String::new(),
@@ -1774,7 +1795,10 @@ async fn sync_wecom_contacts(
                 });
             }
         }
-        if newest_dept_id.as_deref().map_or(true, |best| dept_id.as_str() > best) {
+        if newest_dept_id
+            .as_deref()
+            .map_or(true, |best| dept_id.as_str() > best)
+        {
             newest_dept_id = Some(dept_id.clone());
         }
         if !items.is_empty() {
@@ -1811,8 +1835,8 @@ pub async fn cmd_sync_channel_data(app: AppHandle, id: String) -> Result<u32, St
     if !enabled {
         return Err("通道已停用，先启用再同步".into());
     }
-    let secret =
-        load_provider_key(&credential_ref).ok_or_else(|| "系统凭证库中没有此通道密钥".to_string())?;
+    let secret = load_provider_key(&credential_ref)
+        .ok_or_else(|| "系统凭证库中没有此通道密钥".to_string())?;
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
         .build()

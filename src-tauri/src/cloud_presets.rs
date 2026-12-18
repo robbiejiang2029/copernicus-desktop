@@ -43,12 +43,17 @@ pub const KNOWN_CATEGORIES: &[&str] = &[
     "global_productivity",
     "global_documents",
 ];
-pub const KNOWN_CONFIG_MODES: &[&str] =
-    &["local_folder", "app_credentials", "oauth", "user_controlled"];
+pub const KNOWN_CONFIG_MODES: &[&str] = &[
+    "local_folder",
+    "app_credentials",
+    "oauth",
+    "user_controlled",
+];
 
 /// 哲学⑪白名单上限：客户端有真实执行路径的预设（连接器配置/通道配置实际存在）。
 /// 只有这些 id 允许云端声明 available/authentication_ready；其余一律降级 planned。
-pub const LOCAL_EXECUTABLE_PRESETS: &[&str] = &["local_ics", "local_eml", "feishu", "wecom", "slack"];
+pub const LOCAL_EXECUTABLE_PRESETS: &[&str] =
+    &["local_ics", "local_eml", "feishu", "wecom", "slack"];
 
 /// 单目录条目上限：防垃圾清单撑爆内存（超出部分整条拒绝）。
 pub const MAX_PRESETS: usize = 200;
@@ -82,7 +87,8 @@ pub struct CloudCatalogResult {
 fn is_valid_preset_id(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 64
-        && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        && s.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
 /// 提取八语言文案：对象，至少含一个已知 locale 键，值为非空字符串。
@@ -107,7 +113,10 @@ fn extract_i18n(obj: &Value, max_len: usize) -> Result<Map<String, Value>, &'sta
 }
 
 /// 校验单个预设条目：返回通过校验的 CloudPreset，失败返回机器标签。
-pub fn validate_preset_entry(entry: &Value, local_executable: &[&str]) -> Result<CloudPreset, String> {
+pub fn validate_preset_entry(
+    entry: &Value,
+    local_executable: &[&str],
+) -> Result<CloudPreset, String> {
     let obj = match entry.as_object() {
         Some(o) => o,
         None => return Err("entry_not_object".to_string()),
@@ -129,10 +138,9 @@ pub fn validate_preset_entry(entry: &Value, local_executable: &[&str]) -> Result
         Some(m) if KNOWN_CONFIG_MODES.contains(&m) => m.to_string(),
         _ => return Err(fail("bad_config_mode")),
     };
-    let name = extract_i18n(obj.get("name").unwrap_or(&Value::Null), 200)
-        .map_err(|e| fail(e))?;
-    let description = extract_i18n(obj.get("description").unwrap_or(&Value::Null), 500)
-        .map_err(|e| fail(e))?;
+    let name = extract_i18n(obj.get("name").unwrap_or(&Value::Null), 200).map_err(|e| fail(e))?;
+    let description =
+        extract_i18n(obj.get("description").unwrap_or(&Value::Null), 500).map_err(|e| fail(e))?;
     // 哲学⑪白名单上限：客户端没有执行路径的预设，云端声称可接也不算数
     let status = if (status == "available" || status == "authentication_ready")
         && !local_executable.contains(&id.as_str())
@@ -191,9 +199,7 @@ pub fn validate_catalog(
 
 /// 依次尝试各端点拉取目录文本（no_proxy 直连 + 10 秒超时），
 /// 返回（文本、来源标签）。全部失败返回最后一个机器标签。
-pub async fn fetch_catalog(
-    endpoints: &[(&str, &str)],
-) -> Result<(String, String), String> {
+pub async fn fetch_catalog(endpoints: &[(&str, &str)]) -> Result<(String, String), String> {
     let client = reqwest::Client::builder()
         .no_proxy()
         .timeout(std::time::Duration::from_secs(10))
@@ -321,20 +327,29 @@ mod tests {
         let p = validate_preset_entry(&v, EXEC).unwrap();
         assert_eq!(p.id, "ding_talk");
         assert_eq!(p.status, "planned");
-        assert_eq!(p.name.get("zh-CN").and_then(|s| s.as_str()), Some("测试预设"));
+        assert_eq!(
+            p.name.get("zh-CN").and_then(|s| s.as_str()),
+            Some("测试预设")
+        );
     }
 
     #[test]
     fn entry_rejects_bad_enums() {
         let v: Value = serde_json::from_str(&preset_json("x1", "super_ready", "")).unwrap();
-        assert_eq!(validate_preset_entry(&v, EXEC).unwrap_err(), "x1:bad_status");
+        assert_eq!(
+            validate_preset_entry(&v, EXEC).unwrap_err(),
+            "x1:bad_status"
+        );
         let v: Value = serde_json::from_str(&preset_json("x2", "planned", "")).unwrap();
         let v = serde_json::Value::Object({
             let mut o = v.as_object().unwrap().clone();
             o.insert("category".into(), Value::String("no_such_category".into()));
             o
         });
-        assert_eq!(validate_preset_entry(&v, EXEC).unwrap_err(), "x2:bad_category");
+        assert_eq!(
+            validate_preset_entry(&v, EXEC).unwrap_err(),
+            "x2:bad_category"
+        );
     }
 
     #[test]
@@ -342,7 +357,10 @@ mod tests {
         let v: Value = serde_json::from_str(r#"{"id":"BAD ID","status":"planned","category":"china_collaboration","configMode":"oauth"}"#).unwrap();
         assert_eq!(validate_preset_entry(&v, EXEC).unwrap_err(), "bad_id");
         let v: Value = serde_json::from_str(r#"[1,2,3]"#).unwrap();
-        assert_eq!(validate_preset_entry(&v, EXEC).unwrap_err(), "entry_not_object");
+        assert_eq!(
+            validate_preset_entry(&v, EXEC).unwrap_err(),
+            "entry_not_object"
+        );
     }
 
     #[test]
@@ -352,25 +370,37 @@ mod tests {
             r#"{"id":"x3","status":"planned","category":"china_collaboration","configMode":"oauth","description":{"zh-CN":"d"}}"#,
         )
         .unwrap();
-        assert_eq!(validate_preset_entry(&v, EXEC).unwrap_err(), "x3:i18n_not_object");
+        assert_eq!(
+            validate_preset_entry(&v, EXEC).unwrap_err(),
+            "x3:i18n_not_object"
+        );
         // name 是字符串不是对象
         let v: Value = serde_json::from_str(
             r#"{"id":"x4","status":"planned","category":"china_collaboration","configMode":"oauth","name":"名字","description":{"zh-CN":"d"}}"#,
         )
         .unwrap();
-        assert_eq!(validate_preset_entry(&v, EXEC).unwrap_err(), "x4:i18n_not_object");
+        assert_eq!(
+            validate_preset_entry(&v, EXEC).unwrap_err(),
+            "x4:i18n_not_object"
+        );
         // 空文案
         let v: Value = serde_json::from_str(
             r#"{"id":"x5","status":"planned","category":"china_collaboration","configMode":"oauth","name":{"zh-CN":"  "},"description":{"zh-CN":"d"}}"#,
         )
         .unwrap();
-        assert_eq!(validate_preset_entry(&v, EXEC).unwrap_err(), "x5:i18n_bad_value");
+        assert_eq!(
+            validate_preset_entry(&v, EXEC).unwrap_err(),
+            "x5:i18n_bad_value"
+        );
         // 超长 description
         let long = "a".repeat(501);
         let body = r#"{"id":"x6","status":"planned","category":"china_collaboration","configMode":"oauth","name":{"zh-CN":"n"},"description":{"zh-CN":""#.to_string()
             + &long + r#""}}"#;
         let v: Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(validate_preset_entry(&v, EXEC).unwrap_err(), "x6:i18n_bad_value");
+        assert_eq!(
+            validate_preset_entry(&v, EXEC).unwrap_err(),
+            "x6:i18n_bad_value"
+        );
     }
 
     // ── 哲学⑪白名单上限：无执行路径的预设一律降级 planned ──
@@ -378,15 +408,21 @@ mod tests {
     fn entry_downgrades_unknown_id_claiming_available() {
         let v: Value = serde_json::from_str(&preset_json("notion", "available", "")).unwrap();
         let p = validate_preset_entry(&v, EXEC).unwrap();
-        assert_eq!(p.status, "planned", "客户端无执行路径，云端声称 available 也降级 planned");
-        let v: Value = serde_json::from_str(&preset_json("microsoft_365", "authentication_ready", "")).unwrap();
+        assert_eq!(
+            p.status, "planned",
+            "客户端无执行路径，云端声称 available 也降级 planned"
+        );
+        let v: Value =
+            serde_json::from_str(&preset_json("microsoft_365", "authentication_ready", ""))
+                .unwrap();
         let p = validate_preset_entry(&v, EXEC).unwrap();
         assert_eq!(p.status, "planned");
     }
 
     #[test]
     fn entry_keeps_status_for_locally_executable_id() {
-        let v: Value = serde_json::from_str(&preset_json("slack", "authentication_ready", "")).unwrap();
+        let v: Value =
+            serde_json::from_str(&preset_json("slack", "authentication_ready", "")).unwrap();
         let p = validate_preset_entry(&v, EXEC).unwrap();
         assert_eq!(p.status, "authentication_ready");
         let v: Value = serde_json::from_str(&preset_json("local_ics", "available", "")).unwrap();
@@ -430,7 +466,10 @@ mod tests {
     fn catalog_rejects_non_json_and_bad_structure() {
         assert_eq!(validate_catalog("garbage", EXEC), Err("not_json"));
         assert_eq!(validate_catalog(r#"[]"#, EXEC), Err("bad_format"));
-        assert_eq!(validate_catalog(r#"{"presets":"no"}"#, EXEC), Err("bad_format"));
+        assert_eq!(
+            validate_catalog(r#"{"presets":"no"}"#, EXEC),
+            Err("bad_format")
+        );
         assert_eq!(validate_catalog(r#"{"other":1}"#, EXEC), Err("bad_format"));
     }
 
@@ -463,7 +502,10 @@ mod tests {
 
     #[tokio::test]
     async fn refresh_accepts_valid_catalog_from_first_endpoint() {
-        let body = format!(r#"{{"presets":[{}]}}"#, preset_json("ding_talk", "planned", ""));
+        let body = format!(
+            r#"{{"presets":[{}]}}"#,
+            preset_json("ding_talk", "planned", "")
+        );
         let boxed: &'static str = Box::leak(body.into_boxed_str());
         let url = mock_server(boxed, "HTTP/1.1 200 OK").await;
         let r = refresh_cloud_presets(&[(&url, "server")], EXEC).await;
@@ -476,11 +518,17 @@ mod tests {
 
     #[tokio::test]
     async fn refresh_falls_back_to_second_endpoint_with_source_label() {
-        let body = format!(r#"{{"presets":[{}]}}"#, preset_json("feishu", "planned", ""));
+        let body = format!(
+            r#"{{"presets":[{}]}}"#,
+            preset_json("feishu", "planned", "")
+        );
         let boxed: &'static str = Box::leak(body.into_boxed_str());
         let url = mock_server(boxed, "HTTP/1.1 200 OK").await;
         let r = refresh_cloud_presets(
-            &[("http://127.0.0.1:1/presets.json", "server"), (&url, "github")],
+            &[
+                ("http://127.0.0.1:1/presets.json", "server"),
+                (&url, "github"),
+            ],
             EXEC,
         )
         .await;

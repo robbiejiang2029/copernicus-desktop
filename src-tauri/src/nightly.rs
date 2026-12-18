@@ -515,9 +515,7 @@ async fn run_maintenance(app: &AppHandle, triggered_by: &str) -> Result<NightlyR
     // 0) 离线源探针（V3.0 §五 移动盘离线/网络中断态）：重扫前逐个探测授权目录，
     //    不可达的如实记入报告与审计、本轮跳过该来源；可达来源照常增量重扫，
     //    上次有效记录保留不删（恢复在线后由断点续扫继续，不丢工作）。
-    let roots: Vec<String> = with_db(app, |db| {
-        Ok(crate::daemon::list_indexed_root_paths(db))
-    })?;
+    let roots: Vec<String> = with_db(app, |db| Ok(crate::daemon::list_indexed_root_paths(db)))?;
     let mut offline_roots: Vec<String> = Vec::new();
     let mut online_roots: Vec<String> = Vec::new();
     for path in &roots {
