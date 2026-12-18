@@ -33,8 +33,11 @@ assert.match(backend, /load_provider_key\(&credential_ref\)/);
 assert.doesNotMatch(backend, /INSERT INTO channel_configs[^\n]*secret/);
 
 // Removing a channel deletes both metadata and the OS-stored credential.
+// B11 回归（2026-12-18）：断开清除必须按保存时的 credential_ref 键（provider:channel:{id}），
+// 清 provider 名键=假清除，真实密钥残留钥匙串与断开声明不符。
 assert.match(backend, /DELETE FROM channel_configs WHERE id=\?1/);
-assert.match(backend, /store_provider_key\(&scope\.provider, ""\)/);
+assert.match(backend, /store_provider_key\(&scope\.credential_ref, ""\)/);
+assert.doesNotMatch(backend, /store_provider_key\(&scope\.provider, ""\)/);
 
 for (const command of [
   'cmd_list_channel_configs',

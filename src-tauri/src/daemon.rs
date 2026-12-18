@@ -2549,6 +2549,9 @@ pub struct ChannelDisconnectScope {
     pub id: String,
     pub name: String,
     pub provider: String,
+    /// 该通道凭证在系统凭证库的真实键名（保存时写入 credential_ref，断开按此键
+    /// 清除——修复 B11：此前误清 provider 名键，真实密钥残留在钥匙串）
+    pub credential_ref: String,
     /// 该通道同步进 source_items 的索引条目数（断开时全部删除）
     pub source_item_count: i64,
     /// source_sync_state 同步进度记录数（断开时删除）
@@ -2585,9 +2588,10 @@ fn channel_disconnect_scope(db: &Connection, id: &str) -> Result<ChannelDisconne
         id: id.to_string(),
         name,
         provider,
+        has_credential: load_provider_key(&credential_ref).is_some(),
+        credential_ref,
         source_item_count,
         sync_state_count,
-        has_credential: load_provider_key(&credential_ref).is_some(),
     })
 }
 
@@ -2629,8 +2633,11 @@ pub async fn cmd_delete_channel_config(app: AppHandle, id: String) -> Result<(),
     let scope = delete_channel_config_db(&db, &id)?;
     // 凭证清除放在事务外：即便 keyring 拒绝，库内断开已成立并留有审计，
     // 前端 toast 如实展示错误，用户可到系统凭证库手动清理。
+    // B11 修复：凭证保存时写入 credential_ref（provider:channel:{id} 键名），
+    // 断开必须按同一键清除；此前误清 provider 名键（如 provider:feishu，通道
+    // 从不使用），真实密钥残留在钥匙串，与断开范围声明不符。
     if scope.has_credential {
-        store_provider_key(&scope.provider, "")?;
+        store_provider_key(&scope.credential_ref, "")?;
     }
     Ok(())
 }
@@ -4225,6 +4232,9 @@ mod secretary_tests {
         assert_eq!(empty.sync_state_count, 0);
         assert_eq!(empty.provider, "feishu");
         assert_eq!(empty.id, "ch-scope");
+        // B11：范围声明携带凭证真实键名（与保存写入的 credential_ref 同源），
+        // 不是 provider 名——provider:feishu 从未存过通道密钥。
+        assert_eq!(empty.credential_ref, "keychain:scope");
         // 同步 1 条 + 1 条进度后：声明给出真实数量。
         let item = SourceItemInput {
             remote_id: "m1".into(),
@@ -4282,6 +4292,28 @@ mod secretary_tests {
             )
             .unwrap();
         assert_eq!(configs, 0);
+    }
+
+    // B11 回归：断开清除的钥匙串键必须与保存写入的 credential_ref 同源
+    // （provider:channel:{id}），绝不是 provider 名——否则真实密钥残留。
+    #[test]
+    fn disconnect_scope_credential_key_matches_save_path_not_provider_name() {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        db.execute(
+            "INSERT INTO channel_configs(id,name,provider,account_id,credential_ref,space,enabled,status,created_at) VALUES('ch-abc','Slack 群','slack','T1','channel:ch-abc','work',1,'ready','now')",
+            [],
+        )
+        .unwrap();
+        let scope = channel_disconnect_scope(&db, "ch-abc").unwrap();
+        assert_eq!(
+            scope.credential_ref, "channel:ch-abc",
+            "断开清除键=保存键（cmd_save_channel_config 写入的 credential_ref）"
+        );
+        assert_ne!(
+            scope.credential_ref, scope.provider,
+            "provider 名键从未存过通道凭证，清它=假清除"
+        );
     }
 }
 
