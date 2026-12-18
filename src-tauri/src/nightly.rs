@@ -201,6 +201,12 @@ fn ensure_tables(db: &rusqlite::Connection) {
         );
         CREATE INDEX IF NOT EXISTS nightly_suggestions_open
             ON nightly_suggestions(space, resolved);
+        CREATE TABLE IF NOT EXISTS nightly_kind_dismissals (
+            kind TEXT NOT NULL,
+            space TEXT NOT NULL,
+            dismissed_at TEXT NOT NULL,
+            PRIMARY KEY(kind,space)
+        );
         CREATE TABLE IF NOT EXISTS ontology_evidence_removals (
             id TEXT PRIMARY KEY,
             target_id TEXT NOT NULL,
@@ -742,7 +748,10 @@ pub async fn cmd_list_nightly_suggestions(
         let mut stmt = db
             .prepare(
                 "SELECT id,kind,node_id,label,target_label,detail,created_at FROM nightly_suggestions
-                 WHERE space=?1 AND resolved=0 ORDER BY created_at DESC LIMIT 50",
+                 WHERE space=?1 AND resolved=0
+                   AND NOT EXISTS(SELECT 1 FROM nightly_kind_dismissals d
+                                 WHERE d.kind=nightly_suggestions.kind AND d.space=nightly_suggestions.space)
+                 ORDER BY created_at DESC LIMIT 50",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
@@ -891,4 +900,97 @@ mod tests {
         let groups = detect_stale_evidence(&edges, &|_| false);
         assert!(groups.is_empty());
     }
+}
+
+// ── 关闭同类建议（早报交互闭环：用户可关闭某类建议，可恢复）────────────────
+
+/// 关闭某类建议（kind+space）：open 建议全部关闭 + 记录关闭类别 + 审计。
+#[tauri::command]
+pub async fn cmd_dismiss_nightly_kind(
+    app: AppHandle,
+    kind: String,
+    space: String,
+) -> Result<String, String> {
+    let now = chrono::Utc::now().to_rfc3339();
+    let (closed,) = with_db_mut(&app, |db| {
+        ensure_tables(db);
+        let closed = db
+            .execute(
+                "UPDATE nightly_suggestions SET resolved=1
+             WHERE kind=?1 AND space=?2 AND resolved=0",
+                rusqlite::params![kind, space],
+            )
+            .map_err(|e| e.to_string())?;
+        db.execute(
+            "INSERT INTO nightly_kind_dismissals(kind,space,dismissed_at) VALUES(?1,?2,?3)
+             ON CONFLICT(kind,space) DO UPDATE SET dismissed_at=?3",
+            rusqlite::params![kind, space, now],
+        )
+        .map_err(|e| e.to_string())?;
+        db.execute(
+            "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'nightly_kind_dismissed',?2,'L1',?3)",
+            rusqlite::params![
+                uuid::Uuid::new_v4().to_string(),
+                format!("kind={kind}; space={space}; closed_open={closed}"),
+                now
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok((closed as u32,))
+    })?;
+    Ok(format!(
+        "已关闭「{kind}」类建议（含 {closed} 条未处理项），可在设置页恢复"
+    ))
+}
+
+/// 已关闭的建议类别清单（供设置页展示与恢复）。
+#[tauri::command]
+pub async fn cmd_list_dismissed_nightly_kinds(
+    app: AppHandle,
+) -> Result<Vec<serde_json::Value>, String> {
+    with_db(&app, |db| {
+        ensure_tables(db);
+        let mut stmt = db
+            .prepare("SELECT kind,space,dismissed_at FROM nightly_kind_dismissals ORDER BY dismissed_at DESC")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(serde_json::json!({
+                    "kind": r.get::<_, String>(0)?,
+                    "space": r.get::<_, String>(1)?,
+                    "dismissed_at": r.get::<_, String>(2)?,
+                }))
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(rows)
+    })
+}
+
+/// 恢复某类建议（撤销关闭）。
+#[tauri::command]
+pub async fn cmd_restore_nightly_kind(
+    app: AppHandle,
+    kind: String,
+    space: String,
+) -> Result<String, String> {
+    with_db_mut(&app, |db| {
+        ensure_tables(db);
+        db.execute(
+            "DELETE FROM nightly_kind_dismissals WHERE kind=?1 AND space=?2",
+            rusqlite::params![kind, space],
+        )
+        .map_err(|e| e.to_string())?;
+        db.execute(
+            "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'nightly_kind_restored',?2,'L1',?3)",
+            rusqlite::params![
+                uuid::Uuid::new_v4().to_string(),
+                format!("kind={kind}; space={space}"),
+                chrono::Utc::now().to_rfc3339()
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(format!("已恢复「{kind}」类建议"))
+    })
 }

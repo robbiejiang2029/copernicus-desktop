@@ -604,6 +604,8 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
           <summary>夜间发现</summary>
           <p style="font-size:11px;color:var(--muted);margin:6px 0" id="nightly-suggestions-empty"></p>
           <div id="nightly-suggestions"></div>
+          <div id="nightly-dismissed-block" style="margin-top:8px"></div>
+          <div id="morning-corrections-block" style="margin-top:8px"></div>
         </details>
       </div>
 
@@ -2502,7 +2504,22 @@ function fmtTime(iso) {
 // cmd_get_morning_report 的真实返回（待审批数/运行中数/最近任务），点击条目走
 // 既有 showTaskResult 证据路径（结果/产物/验证记录），计数为 0 时不渲染行、
 // 不新增任何没有数据支撑的按钮（哲学⑪：只做真实能力不画假入口）。
+let morningReportExpanded = false; // 推迟后用户手动展开的会话内标记
 async function loadMorningReport() {
+  // 推迟态：当天早报自动展示折叠为一条；展开入口常在（数据都在库里）。
+  let snoozed = false;
+  try { snoozed = await invoke('cmd_is_morning_report_snoozed'); } catch (_) { /* 查询失败照常展示，不阻塞 */ }
+  if (snoozed && !morningReportExpanded) {
+    const collapsed = `
+      <div class="task-item" style="cursor:pointer" onclick="morningReportExpanded=true;loadMorningReport()">
+        <div class="row" style="justify-content:space-between">
+          <span>${esc(uiText('今日早报已推迟'))}</span>
+          <span class="tag">${esc(uiText('点击展开'))}</span>
+        </div>
+      </div>`;
+    renderInto(['morning-report', 'panel-morning-report'], collapsed);
+    return;
+  }
   const r = await invoke('cmd_get_morning_report');
   const countRows = [];
   if (r.pending_approvals > 0) {
@@ -2519,17 +2536,79 @@ async function loadMorningReport() {
       </div>
       <div class="task-meta" style="margin-top:2px">${esc(fmtTime(t.created_at))} · ${esc(uiText('点击查看'))}</div>
     </div>`).join('');
-  const html = `
+  renderInto(['morning-report', 'panel-morning-report'], `
     <div class="report-badge">
       <div class="report-date">${esc(r.date)} ${esc(uiText('早报'))}</div>
       <div class="report-summary">${esc(r.summary)}</div>
     </div>
     ${countRows.join('')}
     <div style="font-size:12px;font-weight:600;margin:8px 0 4px">${esc(uiText('最近任务'))}</div>
-    ${items || `<p style="font-size:11px;color:var(--muted)">${esc(uiText('暂无任务'))}</p>`}`;
-  renderInto(['morning-report', 'panel-morning-report'], html);
+    ${items || `<p style="font-size:11px;color:var(--muted)">${esc(uiText('暂无任务'))}</p>`}
+    <div id="morning-nightly-block"></div>
+    <div class="row" style="margin-top:8px">
+      <button class="btn btn-ghost" style="font-size:11px" onclick="snoozeMorningReport()">${esc(uiText('推迟今天'))}</button>
+      <button class="btn btn-ghost" style="font-size:11px" onclick="correctMorningReport('${escAttr(r.date)}')">${esc(uiText('报告有误？'))}</button>
+    </div>`);
   const sum = document.getElementById('fs-morning-summary');
   if (sum) sum.textContent = r.summary;
+  await renderMorningNightly();
+}
+
+// 夜间发现进早报（真实数据=cmd_list_nightly_suggestions，被关闭的类别后端已过滤）。
+// 每条三动作：应用/清理（既有 resolve apply=true）、忽略（本条）、关闭同类（本类不再出现，可恢复）。
+async function renderMorningNightly() {
+  const host = document.getElementById('morning-nightly-block');
+  if (!host) return;
+  let items = [];
+  try { items = await invoke('cmd_list_nightly_suggestions'); } catch (_) { items = []; }
+  if (!items.length) return;
+  const cards = items.slice(0, 3).map(s => `
+    <div class="task-item" style="margin-top:4px" data-sid="${escAttr(s.id)}" data-kind="${escAttr(s.kind)}" data-detail="${escAttr(s.detail)}">
+      <div style="font-size:12px">${esc(s.detail)}</div>
+      <div class="row" style="margin-top:4px">
+        <button class="btn" style="font-size:11px" data-act="apply">${esc(uiText(s.kind === 'stale_file' ? '清理失效证据' : '应用建议'))}</button>
+        <button class="btn btn-ghost" style="font-size:11px" data-act="ignore">${esc(uiText('忽略'))}</button>
+        <button class="btn btn-ghost" style="font-size:11px" data-act="dismiss">${esc(uiText('关闭同类'))}</button>
+      </div>
+    </div>`).join('');
+  host.innerHTML = `<div style="font-size:12px;font-weight:600;margin:8px 0 4px">${esc(uiText('夜间发现'))}</div>${cards}`;
+  host.querySelectorAll('[data-act]').forEach(btn => {
+    btn.onclick = async () => {
+      const card = btn.closest('[data-sid]');
+      const sid = card.dataset.sid, kind = card.dataset.kind;
+      const act = btn.dataset.act;
+      btn.disabled = true;
+      try {
+        if (act === 'dismiss') {
+          if (!confirm(uiText('关闭后这类建议不再出现，可在设置页恢复。确定关闭？'))) { btn.disabled = false; return; }
+          showToast(await invoke('cmd_dismiss_nightly_kind', { kind, space: 'work' }));
+        } else {
+          showToast(await invoke('cmd_resolve_nightly_suggestion', { id: sid, apply: act === 'apply' }));
+        }
+        await renderMorningNightly();
+      } catch (error) {
+        btn.disabled = false;
+        showToast(uiText('处理失败：') + error);
+      }
+    };
+  });
+}
+
+async function snoozeMorningReport() {
+  try {
+    showToast(await invoke('cmd_snooze_morning_report'));
+    morningReportExpanded = false;
+    await loadMorningReport();
+  } catch (error) { showToast(String(error)); }
+}
+
+// 纠错反馈：落库可查；如实告知不自动改动生成逻辑（不画假承诺）。
+async function correctMorningReport(date) {
+  const text = prompt(uiText('请描述早报哪里有误'));
+  if (!text || !text.trim()) return;
+  try {
+    showToast(await invoke('cmd_submit_morning_correction', { date, text: text.trim() }));
+  } catch (error) { showToast(String(error)); }
 }
 
 // ── Message history ────────────────────────────────────────────
@@ -3620,6 +3699,44 @@ function nightlyHourOptions(selected) {
   }
   return opts.join('');
 }
+// 设置页：被关闭的建议类别（可恢复）与早报纠错记录（真实可查）。
+async function renderNightlyDismissedKinds() {
+  const host = document.getElementById('nightly-dismissed-block');
+  if (!host) return;
+  let kinds = [];
+  try { kinds = await invoke('cmd_list_dismissed_nightly_kinds'); } catch (_) { kinds = []; }
+  if (!kinds.length) { host.innerHTML = ''; return; }
+  const rows = kinds.map(k => `
+    <div class="task-item" style="margin-top:4px" data-kind="${escAttr(k.kind)}" data-space="${escAttr(k.space)}">
+      <span style="font-size:12px">${esc(k.kind)} · ${esc(k.space)} · ${esc(fmtTime(k.dismissed_at))}</span>
+      <div class="row" style="margin-top:4px"><button class="btn btn-ghost" style="font-size:11px" data-restore>${esc(uiText('恢复'))}</button></div>
+    </div>`).join('');
+  host.innerHTML = `<div style="font-size:11px;color:var(--muted)">${esc(uiText('已关闭的建议类别'))}</div>${rows}`;
+  host.querySelectorAll('[data-restore]').forEach(btn => {
+    btn.onclick = async () => {
+      const card = btn.closest('[data-kind]');
+      btn.disabled = true;
+      try {
+        showToast(await invoke('cmd_restore_nightly_kind', { kind: card.dataset.kind, space: card.dataset.space }));
+        await renderNightlyDismissedKinds();
+      } catch (error) { btn.disabled = false; showToast(uiText('处理失败：') + error); }
+    };
+  });
+}
+async function renderMorningCorrections() {
+  const host = document.getElementById('morning-corrections-block');
+  if (!host) return;
+  let items = [];
+  try { items = await invoke('cmd_list_morning_corrections', { date: null }); } catch (_) { items = []; }
+  if (!items.length) { host.innerHTML = ''; return; }
+  const rows = items.map(c => `
+    <div class="task-item" style="margin-top:4px;font-size:12px">
+      <div>${esc(c.text)}</div>
+      <div class="task-meta">${esc(c.date)} · ${esc(fmtTime(c.created_at))}</div>
+    </div>`).join('');
+  host.innerHTML = `<div style="font-size:11px;color:var(--muted)">${esc(uiText('早报纠错记录'))}</div>${rows}`;
+}
+
 async function initNightly() {
   try {
     const s = await invoke('cmd_get_nightly_status');
@@ -3636,6 +3753,8 @@ async function initNightly() {
     document.getElementById('nightly-status').textContent =
       `${uiText('上次整理')}：${s.last_run_date || uiText('尚未运行')} · ${idleText} · ` +
       (s.open_suggestions > 0 ? `${s.open_suggestions} ${uiText('条待处理建议')}` : uiText('无待处理建议'));
+    await renderNightlyDismissedKinds();
+    await renderMorningCorrections();
   } catch (error) {
     const el = document.getElementById('nightly-status');
     if (el) el.textContent = uiText('读取失败：') + error;

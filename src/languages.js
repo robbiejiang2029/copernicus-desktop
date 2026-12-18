@@ -844,4 +844,15 @@ const translations = {
   "已按既有版本保留": ["已按既有版本保留","Kept the existing version","既存版を保持しました","기존 버전을 유지했습니다","Bestehende Version behalten","Version existante conservée","Versión existente conservada"],
   "已采用通道版本": ["已採用通道版本","Channel version applied","チャネル版を適用しました","채널 버전을 적용했습니다","Kanalversion übernommen","Version du canal appliquée","Versión del canal aplicada"],
 
+  "今日早报已推迟": ["今日早報已推遲","Morning brief postponed","朝報は延期済み","오늘 아침 브리핑 연기됨","Morgenbericht verschoben","Brief du matin reporté","Informe matutino pospuesto"],
+  "点击展开": ["點擊展開","Tap to expand","タップで展開","눌러서 펼치기","Zum Aufklappen tippen","Touchez pour déplier","Toca para expandir"],
+  "推迟今天": ["推遲今天","Postpone today","今日は延期","오늘 연기","Heute verschieben","Reporter aujourd'hui","Posponer hoy"],
+  "报告有误？": ["報告有誤？","Something wrong?","報告に誤り？","보고에 오류가 있나요?","Falsche Angabe?","Une erreur ?","¿Algo mal?"],
+  "夜间发现": ["夜間發現","Overnight findings","夜間の発見","야간 발견","Über-Nacht-Funde","Découvertes nocturnes","Hallazgos nocturnos"],
+  "关闭同类": ["關閉同類","Dismiss this kind","同種を閉じる","이 유형 닫기","Art schließen","Fermer ce type","Cerrar este tipo"],
+  "请描述早报哪里有误": ["請描述早報哪裡有誤","Describe what is wrong with the brief","朝報の誤りを記入してください","브리핑의 오류를 입력하세요","Bitte Fehler beschreiben","Décrivez l'erreur du brief","Describe qué está mal"],
+
+  "已关闭的建议类别": ["已關閉的建議類別","Dismissed suggestion kinds","閉じた提案カテゴリ","닫은 제안 유형","Geschlossene Vorschlagsarten","Types de suggestions fermés","Tipos de sugerencias cerrados"],
+  "早报纠错记录": ["早報糾錯記錄","Morning brief corrections","朝報の訂正記録","아침 브리핑 정정 기록","Morgenbericht-Korrekturen","Corrections du brief matinal","Correcciones del informe matutino"],
+
 };

@@ -60,3 +60,31 @@ for (const key of ['早报', '暂无任务', '待审批', '运行中', '项', '�
 }
 
 console.log('test-morning-report: all assertions passed');
+
+// ── 早报交互闭环（推迟/纠错/关闭同类）防回潮 ──
+const daemonRs = fs.readFileSync(`${__dirname}/src-tauri/src/daemon.rs`, 'utf8');
+const nightlyRs = fs.readFileSync(`${__dirname}/src-tauri/src/nightly.rs`, 'utf8');
+const libRs = fs.readFileSync(`${__dirname}/src-tauri/src/lib.rs`, 'utf8');
+const ok = (cond, msg) => assert.ok(cond, msg);
+
+ok(daemonRs.includes('CREATE TABLE IF NOT EXISTS morning_report_snooze'), '推迟态落库表');
+ok(daemonRs.includes('CREATE TABLE IF NOT EXISTS morning_report_corrections'), '纠错反馈落库表');
+ok(daemonRs.includes("'morning_report_snoozed'"), '推迟写审计');
+ok(daemonRs.includes("'morning_report_corrected'"), '纠错写审计');
+ok(daemonRs.includes('纠错内容为空或超长'), '纠错输入校验（空/超长拒绝）');
+ok(nightlyRs.includes('CREATE TABLE IF NOT EXISTS nightly_kind_dismissals'), '关闭同类落库表');
+ok(nightlyRs.includes('NOT EXISTS(SELECT 1 FROM nightly_kind_dismissals d'), 'list 建议过滤被关闭类别');
+ok(nightlyRs.includes("'nightly_kind_dismissed'"), '关闭同类写审计');
+ok(nightlyRs.includes("'nightly_kind_restored'"), '恢复写审计');
+for (const cmd of ['cmd_dismiss_nightly_kind','cmd_list_dismissed_nightly_kinds','cmd_restore_nightly_kind','cmd_snooze_morning_report','cmd_is_morning_report_snoozed','cmd_submit_morning_correction','cmd_list_morning_corrections']) {
+  const reg = libRs.includes(`nightly::${cmd}`) || libRs.includes(`daemon::${cmd}`);
+  ok(reg, `lib.rs 注册 ${cmd}`);
+}
+ok(html.includes('morningReportExpanded'), '推迟折叠有展开标记');
+ok(html.includes('cmd_is_morning_report_snoozed'), '早报先查推迟态');
+ok(html.includes('cmd_snooze_morning_report'), '推迟按钮走真实命令');
+ok(html.includes('cmd_submit_morning_correction'), '纠错走真实命令');
+ok(html.includes('cmd_dismiss_nightly_kind') && html.includes('cmd_restore_nightly_kind'), '关闭同类与恢复走真实命令');
+ok(html.includes('morning-nightly-block'), '早报含夜间发现区（真实建议数据）');
+ok(html.includes('renderNightlyDismissedKinds') && html.includes('renderMorningCorrections'), '设置页可查关闭类别与纠错记录');
+ok(!/Today|Pachat|Paseo/.test(html.slice(html.indexOf('morningReportExpanded'), html.indexOf('── Message history'))), '早报交互区无参考产品名');

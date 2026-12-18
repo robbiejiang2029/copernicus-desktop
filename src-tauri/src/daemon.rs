@@ -12144,3 +12144,118 @@ mod cli_approval_deadlock_tests {
         assert!(revoke_error.contains("撤权"));
     }
 }
+
+// ── 早报交互闭环（第十章半做：推迟/纠错；关闭同类在 nightly.rs）──────────────
+// 推迟=当天折叠（数据在库，展开入口常在）；纠错=反馈落库可查，不承诺改变生成。
+
+fn ensure_morning_tables(db: &Connection) -> Result<(), String> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS morning_report_snooze (
+            date TEXT PRIMARY KEY,
+            snoozed_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS morning_report_corrections (
+            id TEXT PRIMARY KEY,
+            date TEXT NOT NULL,
+            text TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );",
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// 推迟当天早报（自动展示折叠为一条，展开入口保留）。
+#[tauri::command]
+pub async fn cmd_snooze_morning_report(app: AppHandle) -> Result<String, String> {
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    ensure_morning_tables(&db)?;
+    db.execute(
+        "INSERT INTO morning_report_snooze(date,snoozed_at) VALUES(?1,?2)
+         ON CONFLICT(date) DO UPDATE SET snoozed_at=?2",
+        rusqlite::params![today, now],
+    )
+    .map_err(|e| e.to_string())?;
+    db.execute(
+        "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'morning_report_snoozed',?2,'L0',?3)",
+        rusqlite::params![uuid::Uuid::new_v4().to_string(), format!("date={today}"), now],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(format!("今日早报已推迟（{today}）"))
+}
+
+/// 当天早报是否已被推迟。
+#[tauri::command]
+pub async fn cmd_is_morning_report_snoozed(app: AppHandle) -> Result<bool, String> {
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    ensure_morning_tables(&db)?;
+    let n: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM morning_report_snooze WHERE date=?1",
+            [&today],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(n > 0)
+}
+
+/// 用户对当天早报的纠错反馈（落库可查；不承诺改变生成逻辑——诚实口径）。
+#[tauri::command]
+pub async fn cmd_submit_morning_correction(
+    app: AppHandle,
+    date: String,
+    text: String,
+) -> Result<String, String> {
+    let text = text.trim().to_string();
+    if text.is_empty() || text.chars().count() > 300 {
+        return Err("纠错内容为空或超长（≤300 字）".into());
+    }
+    let now = chrono::Utc::now().to_rfc3339();
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    ensure_morning_tables(&db)?;
+    db.execute(
+        "INSERT INTO morning_report_corrections(id,date,text,created_at) VALUES(?1,?2,?3,?4)",
+        rusqlite::params![uuid::Uuid::new_v4().to_string(), date, text, now],
+    )
+    .map_err(|e| e.to_string())?;
+    db.execute(
+        "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'morning_report_corrected',?2,'L0',?3)",
+        rusqlite::params![uuid::Uuid::new_v4().to_string(), format!("date={date}; chars={}", text.chars().count()), now],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok("纠错已记录（可在设置页查看，不自动改动生成逻辑）".into())
+}
+
+/// 纠错反馈清单（设置页查看）。
+#[tauri::command]
+pub async fn cmd_list_morning_corrections(
+    app: AppHandle,
+    date: Option<String>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    ensure_morning_tables(&db)?;
+    let mut stmt = db
+        .prepare(
+            "SELECT date,text,created_at FROM morning_report_corrections
+             WHERE (?1 IS NULL OR date=?1) ORDER BY created_at DESC LIMIT 100",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(rusqlite::params![date], |r| {
+            Ok(serde_json::json!({
+                "date": r.get::<_, String>(0)?,
+                "text": r.get::<_, String>(1)?,
+                "created_at": r.get::<_, String>(2)?,
+            }))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
+}
