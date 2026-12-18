@@ -52,6 +52,7 @@
 | 多智能体管理（Paseo 式）/ Pachat 群聊 | ✅ 已实现（五表编排+管理页+群聊面板，c24e36f 起含发言资料披露与来源标注） | 产品定义第七章 |
 | 通道凭证拒绝独立态（Today reauthorization_required 范式） | ✅ 凭证被第三方拒绝落 auth_failed（统一态=授权过期，恢复动作=重新填写凭证），网络/限流维持 error 可重试；connection.rs channel_failure_kind 分类纯函数 | daemon.rs 四态落库 + test-channel-config ⑪节 |
 | 断开范围声明（Today 断开确认范式） | ✅ 通道断开确认框三段式如实声明：只删什么（真实数量：索引条目/同步进度 COUNT）/保留什么/第三方口径；cmd_get_channel_disconnect_scope 与删除同源可核对，channel_revoked 审计带 scope 明细 | daemon.rs cmd_get_channel_disconnect_scope + test-channel-config ⑫节 |
+| 通道真实数据同步（第一段，Slack 已接线） | ✅ 2026-12-18：cmd_sync_channel_data——conversations.list 全量分页（上限 20 频道）+ 每频道最近 50 条 conversations.history 入 source_items（remote_id=频道:ts，source_uri=官方归档链接，游标=最新 ts），断开范围声明的索引条目从此有真实来源；feishu/wecom 无同步路径如实拒绝不冒充（哲学⑪），按钮仅对 Slack 渲染；channel_synced 审计过脱敏 | daemon.rs sync_slack_messages（拉取锁外/persist 锁内两段）+ test-channel-config ⑬节 |
 
 **差距与下一步**：~~成果一键建任务~~ ✅ 已做（createTaskFromInsight，走既有闸门）。
 

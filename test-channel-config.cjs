@@ -83,6 +83,23 @@ for (const key of ['"已连接，但第三方账号缺权限"', '"已连接但�
 
 console.log('Permission-limited state: probe + three-state persistence + i18n');
 
+// ⑪ 通道真实数据同步（2026-12-18）：Slack 第一段真实拉取入 source_items
+assert.match(backend, /async fn sync_slack_messages/);
+assert.match(backend, /fn persist_slack_messages/);
+assert.match(backend, /conversations\.history/);
+assert.match(backend, /SLACK_SYNC_CHANNEL_LIMIT/);
+assert.match(backend, /此通道本版未开放数据同步路径/); // feishu/wecom 如实拒绝，不冒充
+assert.match(backend, /'channel_synced'/);
+assert.match(commands, /daemon::cmd_sync_channel_data/);
+assert.match(html, /cmd_sync_channel_data/);
+assert.match(html, /同步消息/);
+const langSync = fs.readFileSync(`${__dirname}/src/languages.js`, 'utf8');
+assert.match(langSync, /"同步消息": \[/);
+assert.match(langSync, /"已同步": \[/);
+assert.match(langSync, /"条消息": \[/);
+
+console.log('Slack real data sync: command + honest provider gate + i18n');
+
 // ⑪ 通道凭证拒绝独立态（2026-12-18，Today 范式 reauthorization_required 落地，哲学⑬）
 // 后端：分类纯函数 + 四态落库（auth_failed/error/permission_limited/ready）+ 审计标记
 assert.match(connection, /pub enum ChannelFailureKind/);

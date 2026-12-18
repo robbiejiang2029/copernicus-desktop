@@ -1357,6 +1357,224 @@ fn upsert_source_items(
     Ok(items.len())
 }
 
+/// Slack 真实数据同步（第一段）：conversations.list 全量分页 + 每个频道最近
+/// 50 条 conversations.history 入 source_items；游标记录最新消息 ts。
+/// 哲学⑪：只做真实能力；history scope 未开通时如实报错不编数据。
+/// 边界：最多同步 20 个频道，防止首次同步卡死或打爆限流。
+const SLACK_SYNC_CHANNEL_LIMIT: usize = 20;
+const SLACK_SYNC_HISTORY_LIMIT: u32 = 50;
+
+async fn sync_slack_messages(
+    client: &reqwest::Client,
+    token: &str,
+) -> Result<(Vec<SourceItemInput>, Option<String>), String> {
+    let mut channel_cursor: Option<String> = None;
+    let mut channels: Vec<(String, String)> = Vec::new();
+    loop {
+        let mut request = client
+            .post("https://slack.com/api/conversations.list")
+            .bearer_auth(token)
+            .json(&serde_json::json!({"limit": 200, "types": "public_channel,private_channel"}));
+        if let Some(cursor) = &channel_cursor {
+            request = request.query(&[("cursor", cursor)]);
+        }
+        let body: serde_json::Value = request
+            .send()
+            .await
+            .map_err(|error| format!("无法连接 Slack：{error}"))?
+            .json()
+            .await
+            .map_err(|error| format!("Slack 返回无法解析：{error}"))?;
+        if body.get("ok").and_then(|value| value.as_bool()) != Some(true) {
+            return Err(format!(
+                "频道列表拉取失败：{}",
+                body.get("error")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("未知错误")
+            ));
+        }
+        if let Some(items) = body["channels"].as_array() {
+            for channel in items {
+                let id = channel.get("id").and_then(|value| value.as_str()).unwrap_or("");
+                let name = channel
+                    .get("name")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                if !id.is_empty() {
+                    channels.push((id.to_string(), name.to_string()));
+                }
+            }
+        }
+        channel_cursor = body
+            ["response_metadata"]["next_cursor"]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .map(|value| value.to_string());
+        if channel_cursor.is_none() || channels.len() >= SLACK_SYNC_CHANNEL_LIMIT {
+            break;
+        }
+    }
+    channels.truncate(SLACK_SYNC_CHANNEL_LIMIT);
+    let mut all_items: Vec<SourceItemInput> = Vec::new();
+    let mut newest_ts: Option<String> = None;
+    for (slack_channel_id, channel_name) in &channels {
+        let history = client
+            .post("https://slack.com/api/conversations.history")
+            .bearer_auth(token)
+            .json(&serde_json::json!({"channel": slack_channel_id, "limit": SLACK_SYNC_HISTORY_LIMIT}))
+            .send()
+            .await
+            .map_err(|error| format!("无法连接 Slack：{error}"))?
+            .json::<serde_json::Value>()
+            .await
+            .map_err(|error| format!("Slack 返回无法解析：{error}"))?;
+        if history.get("ok").and_then(|value| value.as_bool()) != Some(true) {
+            return Err(format!(
+                "频道「{channel_name}」消息拉取失败：{}",
+                history
+                    .get("error")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("未知错误")
+            ));
+        }
+        let mut items: Vec<SourceItemInput> = Vec::new();
+        if let Some(messages) = history["messages"].as_array() {
+            for message in messages {
+                let ts = message.get("ts").and_then(|value| value.as_str()).unwrap_or("");
+                let text = message
+                    .get("text")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                if ts.is_empty() || text.trim().is_empty() {
+                    continue;
+                }
+                // ts 是 unix 秒.毫秒；转 RFC3339 作为 updated_at，游标用字符串比较即可增量。
+                let updated_at = ts
+                    .split('.')
+                    .next()
+                    .and_then(|seconds| seconds.parse::<i64>().ok())
+                    .map(|seconds| {
+                        chrono::DateTime::from_timestamp(seconds, 0)
+                            .map(|time| time.to_rfc3339())
+                            .unwrap_or_default()
+                    })
+                    .unwrap_or_default();
+                items.push(SourceItemInput {
+                    remote_id: format!("{slack_channel_id}:{ts}"),
+                    item_type: "message".into(),
+                    title: format!("#{channel_name}"),
+                    content: text.to_string(),
+                    source_uri: format!("https://slack.com/archives/{slack_channel_id}/p{}", ts.replace('.', "")),
+                    version: ts.to_string(),
+                    updated_at,
+                    deleted: false,
+                    metadata: serde_json::json!({"channel_id": slack_channel_id, "ts": ts}),
+                });
+                if newest_ts.as_deref().map_or(true, |best| ts > best) {
+                    newest_ts = Some(ts.to_string());
+                }
+            }
+        }
+        all_items.extend(items);
+    }
+    Ok((all_items, newest_ts))
+}
+
+/// 把拉取结果落库（在锁内执行，无 await）：upsert 条目 + 最终游标一次写入
+/// （upsert_source_items 每批覆盖 cursor，这里再落最终值）。
+fn persist_slack_messages(
+    db: &Connection,
+    channel_id: &str,
+    items: &[SourceItemInput],
+    newest_ts: Option<&str>,
+) -> Result<u32, String> {
+    let mut total: u32 = 0;
+    if !items.is_empty() {
+        total += upsert_source_items(db, channel_id, items, None)? as u32;
+    }
+    let now = chrono::Utc::now().to_rfc3339();
+    db.execute(
+        "INSERT INTO source_sync_state(source_id,cursor,status,last_success_at,last_error,updated_at) VALUES(?1,?2,'synced',?3,NULL,?3)
+         ON CONFLICT(source_id) DO UPDATE SET cursor=excluded.cursor,status='synced',last_success_at=excluded.last_success_at,last_error=NULL,updated_at=excluded.updated_at",
+        rusqlite::params![channel_id, newest_ts, now],
+    ).map_err(|error| error.to_string())?;
+    Ok(total)
+}
+
+/// 通道真实数据同步入口。Slack 已接线；feishu/wecom 本版无同步路径，如实拒绝
+/// 不冒充（哲学⑪）。动作写审计 channel_synced（错误文本过脱敏）。
+#[tauri::command]
+pub async fn cmd_sync_channel_data(app: AppHandle, id: String) -> Result<u32, String> {
+    let (provider, credential_ref, enabled) = {
+        let daemon = app.state::<Daemon>();
+        let db = daemon.db.lock().unwrap();
+        db.query_row(
+            "SELECT provider,credential_ref,enabled FROM channel_configs WHERE id=?1",
+            [&id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)? != 0)),
+        )
+        .map_err(|_| "通道不存在".to_string())?
+    };
+    if provider != "slack" {
+        return Err("此通道本版未开放数据同步路径；认证与权限检测仍有效".into());
+    }
+    if !enabled {
+        return Err("通道已停用，先启用再同步".into());
+    }
+    let secret =
+        load_provider_key(&credential_ref).ok_or_else(|| "系统凭证库中没有此通道密钥".to_string())?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|error| error.to_string())?;
+    // 标记同步进行中（断开范围声明依赖 source_sync_state，别留脏进度）。
+    {
+        let daemon = app.state::<Daemon>();
+        let db = daemon.db.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        db.execute(
+            "INSERT INTO source_sync_state(source_id,cursor,status,last_success_at,last_error,updated_at) VALUES(?1,NULL,'syncing',NULL,NULL,?2)
+             ON CONFLICT(source_id) DO UPDATE SET status='syncing',last_error=NULL,updated_at=excluded.updated_at",
+            rusqlite::params![id, now],
+        ).map_err(|error| error.to_string())?;
+    }
+    let daemon = app.state::<Daemon>();
+    // 先拉取（锁外，无 await 持锁）再落库（锁内）。
+    let fetched = sync_slack_messages(&client, &secret).await;
+    let outcome = match fetched {
+        Ok((items, newest_ts)) => {
+            let db = daemon.db.lock().unwrap();
+            persist_slack_messages(&db, &id, &items, newest_ts.as_deref()).map(|total| total)
+        }
+        Err(error) => Err(error),
+    };
+    // 审计 + 失败时落 last_error（过脱敏）。
+    {
+        let db = daemon.db.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        match &outcome {
+            Ok(count) => {
+                db.execute(
+                    "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'channel_synced',?2,'L1',?3)",
+                    rusqlite::params![Uuid::new_v4().to_string(), format!("id={id}; provider=slack; items={count}"), now],
+                ).map_err(|error| error.to_string())?;
+            }
+            Err(error) => {
+                let redacted = crate::connection::redact_for_storage(error, &[&secret]);
+                db.execute(
+                    "UPDATE source_sync_state SET status='failed',last_error=?1,updated_at=?2 WHERE source_id=?3",
+                    rusqlite::params![redacted, now, id],
+                ).map_err(|update_error| update_error.to_string())?;
+                db.execute(
+                    "INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'channel_synced',?2,'L1',?3)",
+                    rusqlite::params![Uuid::new_v4().to_string(), format!("id={id}; provider=slack; ok=false; error={redacted}"), now],
+                ).map_err(|error| error.to_string())?;
+            }
+        }
+    }
+    outcome
+}
+
 #[derive(Serialize)]
 pub struct ChannelSyncSummary {
     pub channel_id: String,

@@ -172,6 +172,7 @@ pub fn run() {
             daemon::cmd_open_connector_console,
             ollama_install::cmd_install_ollama_cli,
             daemon::cmd_get_channel_sync_summary,
+            daemon::cmd_sync_channel_data,
             daemon::cmd_get_morning_report,
             daemon::cmd_chat,
             daemon::cmd_stop_current_chat,
