@@ -822,5 +822,7 @@ const translations = {
   "始终允许该协议的链接（可随时在设置中撤回）": ["永遠允許該協議的連結（可隨時在設定中撤回）","Always allow links of this protocol (revoke anytime in Settings)","このプロトコルのリンクを常に許可（設定でいつでも取り消せます）","이 프로토콜의 링크 항상 허용(설정에서 언제든 철회 가능)","Links dieses Protokolls immer erlauben (jederzeit in den Einstellungen widerrufbar)","Toujours autoriser les liens de ce protocole (révocable à tout moment dans les réglages)","Permitir siempre los enlaces de este protocolo (revocable en cualquier momento en Ajustes)"],
   "打开一次": ["打開一次","Open once","一度だけ開く","한 번 열기","Einmal öffnen","Ouvrir une fois","Abrir una vez"],
   "已取消，未打开链接。": ["已取消，未打開連結。","Cancelled. The link was not opened.","キャンセルしました。リンクは開いていません。","취소되었습니다. 링크를 열지 않았습니다.","Abgebrochen. Der Link wurde nicht geöffnet.","Annulé. Le lien n'a pas été ouvert.","Cancelado. No se abrió el enlace."],
+  "云端目录已同步，新增 ": ["雲端目錄已同步，新增 ","Cloud catalog synced, ","クラウドカタログを同期し、新規 ","클라우드 카탈로그가 동기화되어 신규 ","Cloud-Katalog synchronisiert, ","Catalogue cloud synchronisé, ","Catálogo en la nube sincronizado, "],
+  " 个预设": [" 個預設"," new presets"," 件のプリセットを追加","개의 프리셋이 추가되었습니다"," neue Presets"," nouveaux presets"," presets nuevos"],
 
 };

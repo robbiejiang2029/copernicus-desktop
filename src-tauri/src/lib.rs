@@ -1,4 +1,5 @@
 pub mod brain;
+pub mod cloud_presets;
 pub mod connection;
 pub mod daemon;
 pub mod deep_links;
@@ -225,6 +226,7 @@ pub fn run() {
             updater::cmd_check_update,
             updater::cmd_install_update,
             version_gate::cmd_get_version_gate,
+            cloud_presets::cmd_fetch_cloud_presets,
             video_verify::cmd_verify_video,
             external_links::cmd_open_external_link,
             external_links::cmd_list_external_link_protocols,

@@ -980,6 +980,8 @@ async function boot() {
     switchView(currentMode === 'fullscreen' ? 'fullscreen' : 'today');
     await loadLocalModelConfig();
     await loadAll();
+    // 云端预设目录（0.7）：启动后台刷新一次，不阻塞启动；失败静默本地兜底
+    refreshCloudPresets();
   } catch(e) {
     console.error('boot error', e);
     switchView('panel');
@@ -1764,12 +1766,46 @@ function presetStatusLabel(status) {
     limited: uiText('受服务能力限制')
   }[status] || status;
 }
+// ── 云端预设目录（0.7，Today 范式：目录由服务端发布 + 客户端白名单校验）──
+// 后端已做白名单校验与哲学⑪上限（无本机执行路径的条目一律降级 planned）；
+// 前端只做合并渲染：本地静态目录为基线（同 id 不覆盖），云端新增条目追加。
+// 不可达/整体格式异常静默放行（本地目录兜底），不打扰用户。
+let cloudPresetExtras = [];
+async function refreshCloudPresets() {
+  try {
+    const result = await invoke('cmd_fetch_cloud_presets');
+    if (!result.presets || result.presets.length === 0) return; // 不可达/格式异常：本地目录兜底
+    const localIds = new Set(globalThis.CopernicusConnectorPresets.presets.map(p => p.id));
+    let added = 0;
+    const extras = [];
+    for (const cp of result.presets) {
+      if (localIds.has(cp.id)) continue; // 本地基线为准，执行能力由客户端说了算
+      extras.push(cp);
+      added++;
+    }
+    if (added === 0) return;
+    cloudPresetExtras = extras;
+    renderConnectorPresets();
+    showToast(uiText('云端目录已同步，新增 ') + added + uiText(' 个预设'));
+  } catch (error) { /* 云端目录不可用不影响本地目录，静默 */ }
+}
 function renderConnectorPresets() {
   const target = document.getElementById('connector-preset-catalog');
   if (!target || !globalThis.CopernicusConnectorPresets) return;
   const presets = globalThis.CopernicusConnectorPresets.list(document.documentElement.lang);
+  const locale = globalThis.CopernicusConnectorPresets.normalizeLocale(document.documentElement.lang);
+  // 云端新增条目按当前语言渲染（后端白名单已把无执行路径条目降级 planned，
+  // planned 卡不渲染配置按钮，不画假入口——哲学⑪）
+  const all = presets.concat(cloudPresetExtras.map(cp => ({
+    id: cp.id,
+    category: cp.category,
+    status: cp.status,
+    configMode: cp.configMode,
+    name: (cp.name && (cp.name[locale] || cp.name['zh-CN'])) || cp.id,
+    description: (cp.description && (cp.description[locale] || cp.description['zh-CN'])) || ''
+  })));
   target.replaceChildren();
-  for (const preset of presets) {
+  for (const preset of all) {
     const card = document.createElement('article');
     card.className = 'task-item preset-card';
     const title = document.createElement('strong');

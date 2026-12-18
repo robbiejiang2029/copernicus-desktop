@@ -1,6 +1,6 @@
 # Copernicus 0.6.0 产品进度审视（按设计哲学逐条对照）
 
-日期：2026-12-17 首版 · **2026-12-18 11:05 随批刷新（本文件此后随功能批次同步更新，不再滞留过时差距）** · 分支：`fix/issue-2-mac-usability`（PR #3 待审） · 基线：Rust 274/274 · Node 31 文件全绿
+日期：2026-12-17 首版 · **2026-12-18 16:35 随批刷新（本文件此后随功能批次同步更新，不再滞留过时差距）** · 分支：`fix/issue-2-mac-usability`（PR #3 待审） · 基线：Rust 291/291 · Node 32 文件全绿
 
 准绳：0.6.0 产品定义、AI_Shell_6.3 设计哲学（13 条）、桌面助手产品定义 V3.0。
 本审视只记录已核实的现状与差距；模拟数据不得冒充已交付（哲学⑪）。
@@ -55,6 +55,7 @@
 | 通道真实数据同步（三通道全部接线） | ✅ 2026-12-18：cmd_sync_channel_data——**Slack**：conversations.list 全量分页（上限 20 频道）+ 每频道最近 50 条 conversations.history 入 source_items（remote_id=频道:ts，source_uri=官方归档链接，游标=最新 ts）；**飞书**：tenant_access_token → im/v1/chats 分页（上限 20 群）+ 每群最近 50 条 im/v1/messages（remote_id=chat:message，无稳定公开 permalink 时 source_uri 如实留空，游标=最新 create_time）；**企微**：gettoken → department/simplelist（上限 20 部门）+ 每部门 user/simplelist 通讯录成员入 source_items（remote_id=wecom_user:{userid}，离职状态如实标 deleted；群消息会话存档是企业付费接口，如实不做不冒充哲学⑪）；三通道共用 persist_channel_source_items 落库；同步按钮按通道渲染「同步消息/同步通讯录」；channel_synced 审计过脱敏 | daemon.rs sync_slack_messages/sync_feishu_messages/sync_wecom_contacts（拉取锁外/persist 锁内两段）+ test-channel-config ⑬节 |
 | 国产生态预设目录扩展（Today CN 实机截图实证） | ✅ 2026-12-18：按 Today CN 办公协作目录实证清单补齐钉钉、腾讯文档、金山文档（WPS）、腾讯会议、滴答清单、网易邮箱、QQ邮箱 七个预设，八语言文案齐全；本版均无执行路径，统一 planned「正在接入」不冒充可接（哲学⑪），前端 planned 卡不渲染配置按钮、说明卡不画伪造步骤；网易/QQ 邮箱按真实 IMAP 授权码路径标 app_credentials | connector-presets.js + test-connector-presets 防回潮（保持 planned/按钮守卫） |
 | 全球生态预设目录扩展第二批（Today 实机截图实证） | ✅ 2026-12-18：按 Today 实机截图全球目录清单补齐 Figma、Todoist、Linear、Dropbox 四个预设（目录 21→25 个），八语言文案齐全；与国产批次同口径——无执行路径统一 planned「正在接入」（哲学⑪），分类归属防漂移断言入防回潮；至此全球实证清单（Slack/Figma/Notion/Microsoft 365/Todoist/Linear/Dropbox）全部进目录 | connector-presets.js + test-connector-presets 防回潮（全球第二批 planned + 分类归属） |
+| 云端预设目录（0.7 提前落地，Today 范式：服务端发布+客户端白名单） | ✅ 2026-12-18：cmd_fetch_cloud_presets——双源拉取 presets.json（copernicus.traceclaw.cn 服务器直连优先 + GitHub releases 兜底，no_proxy 直连 + 10 秒超时，目录零密钥）→ 客户端白名单逐条校验（id 格式白名单 ^[a-z0-9_]{1,64}$、status/category/configMode 枚举白名单、八语言文案结构必校验，垃圾条目整条拒绝记机器标签不猜不修）→ **哲学⑪白名单上限：客户端没有执行路径的预设，云端声称 available/authentication_ready 也一律降级 planned**（本机可执行白名单 local_ics/local_eml/feishu/wecom/slack，只有它们可声明可接）；前端合并渲染本地基线为准（同 id 不覆盖、执行能力由客户端说了算），planned 卡不渲染配置按钮天然不画假入口；不可达/整体格式异常 fail-open 返回空目录+机器标签，本地静态目录兜底零打扰；目录不落库不持久化（撤销=重启回本地）；cloud_presets_refreshed 审计 L0 只记来源与计数 | cloud_presets.rs（校验纯函数+loopback 真实 HTTP 测试 17 项）+ index.html 合并渲染 + test-cloud-presets 38 项防回潮 |
 
 **差距与下一步**：~~成果一键建任务~~ ✅ 已做（createTaskFromInsight，走既有闸门）。
 
@@ -119,6 +120,7 @@
 - **发布节奏策略（2026-12-18 定，用户拍板）**：开发节奏 Windows 优先、两边同时推进；Mac 打包**降频**——每两三天批量推一次 tag 发版，不因 intel-mac 托管 runner 容量取消逐次硬扛重派（2026-12-17~18 连续 20 次容量取消的教训）。开发提交照常 push，CI 只在 tag 触发，故不影响日常质量基线。
 - 国产生态预设目录扩展（2026-12-18 新增，Today CN 实机截图实证清单落地，见第九章对哥白尼映射段）：connector-presets.js 补齐钉钉、腾讯文档、金山文档（WPS）、腾讯会议、滴答清单、网易邮箱、QQ邮箱 七个国产生态预设（14→21 个），预设名与一句话价值文案八语言齐全；本版均无执行路径，统一 planned「正在接入」不冒充可接（哲学⑪），planned 卡不渲染配置按钮、说明卡对未登记凭证路径的预设隐藏步骤区；网易/QQ 邮箱按真实 IMAP 授权码路径标 app_credentials。无 Rust 改动（cargo 274/274 复核），test-connector-presets 防回潮升级（国产七预设保持 planned + 前端配置按钮仅对 available/authentication_ready 渲染守卫），Node 31 文件全绿。
 - 全球生态预设目录扩展第二批（2026-12-18 新增，Today 实机截图全球目录清单落地）：connector-presets.js 补齐 Figma、Todoist、Linear、Dropbox 四个全球预设（21→25 个），与国产批次同口径——无执行路径统一 planned「正在接入」（哲学⑪），八语言文案齐全，分类归属 Figma/Linear→global_collaboration、Todoist→global_productivity、Dropbox→global_documents。至此 Today 实机截图实证清单中的全球连接器全部进目录。无 Rust 改动（cargo 274/274 复核），无前端改动（planned 卡守卫为既有逻辑），test-connector-presets 防回潮新增全球第二批断言（保持 planned + 分类归属防漂移），Node 31 文件全绿。
+- **云端预设目录（2026-12-18 新增，0.7 项提前落地，Today 范式「目录服务端发布+客户端白名单校验」，详见 §三）**：新文件 cloud_presets.rs——cmd_fetch_cloud_presets 双源拉取 presets.json（服务器直连优先 + GitHub 兜底）→ 白名单逐条校验（id/枚举/八语言文案，垃圾条目整条拒绝记机器标签）→ 哲学⑪上限（无本机执行路径的预设降级 planned，前端 planned 卡无配置按钮不画假入口）→ 前端合并渲染本地基线为准；fail-open 空目录+机器标签本地兜底；cloud_presets_refreshed 审计。cargo 291/291（cloud_presets 17 项：id 格式白名单/枚举校验/八语言结构校验/降级上限/重复 id/loopback 真实 HTTP 双源兜底/not_json/bad_format/unreachable/有效条目与拒绝条目共存）、test-cloud-presets 38 项（模块注册/双源端点对齐 updater/白名单纯函数/降级口径/审计/前端合并与静默 catch/planned 卡守卫/语言键×7/本地基线不变）、Node 32 文件全绿。新增语言键×2（8 语言列齐全）。
 
 ## 九、连接与本地授权范式库（2026-12-18，解包实证）
 
@@ -167,7 +169,7 @@
 - 授权同意卡：connectors.authorization.consentBody「授权过程中可能使用你已验证的手机号码完成账号关联」——国内手机号实名体系下的账号关联口径。
 - WPS/腾讯文档/ima 在本机该版本 bundle 中无痕（wps:0、腾讯文档:0）——**但用户实机截图证实线上目录已有**：办公协作分类下有金山文档|WPS文档、腾讯会议、企业微信、飞书、钉钉、腾讯文档、滴答清单、网易邮箱、QQ邮箱，加上全球的 Slack、Figma、Notion、Microsoft 365、Todoist、Linear、Dropbox（连接态卡片：图标+名称+一句话价值+右侧 ✓已连接/+可连接）。客户端 bundle 枚举只圈「客户端要参与」的连接对象（任务推荐等），纯服务端连接器不进客户端枚举——目录全靠服务端下发，新增零客户端改动。目录顶部分类：精选/办公协作/金融理财/学习资讯/生活出行/健康运动/智能硬件，「系统能力」独立分区。
 
-**对哥白尼的映射**：一段码通道≈账号型（凭证一次粘贴，能力后续展开）；本机文件夹/日历文件≈设备型（local_folder 已有）；「已连接但第三方账号缺权限」独立态≈ reauthorization_required（数据同步开通时启用）；钉钉组织审批流≈ 企微通道将来遇到「管理员未授权」时的可借鉴交互；卡片一句话价值文案（"查找文档，整理和更新内容"式）与 ✓/+ 状态徽标已对齐（preset-badge）；连接目录由服务端发布 + 客户端白名单校验的形态值得 0.7 云端预设目录沿用。~~国产预设扩展候选（按截图实证）~~ ✅ 已落地（2026-12-18）：腾讯文档、金山文档 WPS、腾讯会议、滴答清单、网易邮箱、QQ邮箱、钉钉 七个预设已入目录（全 planned 如实「正在接入」，详见 §三 与 §八）。~~全球预设扩展候选（按截图实证）~~ ✅ 已落地（2026-12-18 第二批）：Figma、Todoist、Linear、Dropbox 四个预设已入目录（全 planned 如实「正在接入」，详见 §三 与 §八），全球实证清单至此全部进目录。
+**对哥白尼的映射**：一段码通道≈账号型（凭证一次粘贴，能力后续展开）；本机文件夹/日历文件≈设备型（local_folder 已有）；「已连接但第三方账号缺权限」独立态≈ reauthorization_required（数据同步开通时启用）；钉钉组织审批流≈ 企微通道将来遇到「管理员未授权」时的可借鉴交互；卡片一句话价值文案（"查找文档，整理和更新内容"式）与 ✓/+ 状态徽标已对齐（preset-badge）；~~连接目录由服务端发布 + 客户端白名单校验的形态值得 0.7 云端预设目录沿用~~ ✅ 已落地（2026-12-18，cloud_presets.rs + 前端合并渲染，详见 §三 与 §八）。~~国产预设扩展候选（按截图实证）~~ ✅ 已落地（2026-12-18）：腾讯文档、金山文档 WPS、腾讯会议、滴答清单、网易邮箱、QQ邮箱、钉钉 七个预设已入目录（全 planned 如实「正在接入」，详见 §三 与 §八）。~~全球预设扩展候选（按截图实证）~~ ✅ 已落地（2026-12-18 第二批）：Figma、Todoist、Linear、Dropbox 四个预设已入目录（全 planned 如实「正在接入」，详见 §三 与 §八），全球实证清单至此全部进目录。
 
 ### 三应用范式速查
 
