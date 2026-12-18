@@ -1091,3 +1091,31 @@ mod profile_tests {
         assert!(!serde_json::to_string(&p).unwrap().contains("example-only"));
     }
 }
+
+/// 把本地模型从 Ollama 内存卸载（官方口径：generate + keep_alive=0）。
+/// 服务不可达/失败时如实返回原因，不冒充已卸载。
+#[tauri::command]
+pub async fn cmd_unload_local_model(app: AppHandle) -> Result<String, String> {
+    let (base_url, model) = {
+        let daemon = app.state::<crate::daemon::Daemon>();
+        let router = daemon.router.lock().await;
+        (
+            router.local_url.trim_end_matches('/').to_string(),
+            router.local_model.clone(),
+        )
+    };
+    let client = ollama_client(&base_url)
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let url = format!("{base_url}/api/generate");
+    let body = serde_json::json!({ "model": model, "keep_alive": 0, "prompt": "" });
+    let resp = match client.post(&url).json(&body).send().await {
+        Ok(r) => r,
+        Err(e) => return Err(format!("Ollama 不可达：{e}")),
+    };
+    if !resp.status().is_success() {
+        return Err(format!("Ollama 返回 {}", resp.status()));
+    }
+    Ok(format!("模型 {model} 已从内存卸载"))
+}

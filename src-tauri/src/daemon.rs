@@ -12259,3 +12259,19 @@ pub async fn cmd_list_morning_corrections(
         .map_err(|e| e.to_string())?;
     Ok(rows)
 }
+
+/// 数据库压缩（VACUUM）：独立连接在 spawn_blocking 里执行，不动运行中的主连接。
+/// 返回前后主库文件字节数；WAL 模式下额外空间在 checkpoint 时回收。
+#[tauri::command]
+pub async fn cmd_vacuum_database(app: AppHandle) -> Result<serde_json::Value, String> {
+    let db_path = app.state::<Daemon>().db_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let before = std::fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
+        let conn = rusqlite::Connection::open(&db_path).map_err(|e| e.to_string())?;
+        conn.execute_batch("VACUUM").map_err(|e| e.to_string())?;
+        let after = std::fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
+        Ok(serde_json::json!({ "before": before, "after": after }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}

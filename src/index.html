@@ -884,6 +884,8 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         <div id="storage-status" aria-live="polite" style="font-size:12px;color:var(--muted)">正在读取存储用量…</div>
         <button class="btn btn-ghost" onclick="loadStorageStatus()">刷新用量</button>
         <button class="btn btn-ghost" id="cleanup-storage-button" onclick="cleanupStaleSemanticCache()" disabled>清理过期搜索缓存</button>
+        <button class="btn btn-ghost" id="unload-model-button" onclick="unloadLocalModel()">把模型移出内存</button>
+        <button class="btn btn-ghost" id="vacuum-db-button" onclick="vacuumDatabase()">压缩数据库</button>
       </div>
       </details>
 
@@ -3009,6 +3011,28 @@ async function cleanupStaleSemanticCache() {
     showToast(`已清理 ${removed} 段失效向量缓存`);
     await loadStorageStatus();
   } catch (error) { showToast(uiText('清理失败：') + error); }
+}
+// 模型卸载：真实调用 Ollama（keep_alive=0）；失败如实展示原因。
+async function unloadLocalModel() {
+  if (!confirm(uiText('把本地模型从内存卸载？下次对话会重新载入（首次会变慢）。'))) return;
+  const btn = document.getElementById('unload-model-button');
+  btn.disabled = true;
+  try {
+    showToast(await invoke('cmd_unload_local_model'));
+  } catch (error) { showToast(String(error)); }
+  btn.disabled = false;
+}
+// 库压缩：VACUUM 在独立连接执行，返回前后字节数；执行期间界面按钮禁用。
+async function vacuumDatabase() {
+  if (!confirm(uiText('压缩本体数据库？过程可能持续数十秒，期间不要关闭应用。'))) return;
+  const btn = document.getElementById('vacuum-db-button');
+  btn.disabled = true;
+  try {
+    const out = await invoke('cmd_vacuum_database');
+    showToast(`${uiText('压缩完成')}：${formatBytes(out.before)} → ${formatBytes(out.after)}`);
+    await loadStorageStatus();
+  } catch (error) { showToast(uiText('压缩失败：') + error); }
+  btn.disabled = false;
 }
 async function loadUsageMetrics() {
   const el = document.getElementById('usage-metrics');

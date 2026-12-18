@@ -230,6 +230,8 @@ pub fn run() {
             daemon::cmd_is_morning_report_snoozed,
             daemon::cmd_submit_morning_correction,
             daemon::cmd_list_morning_corrections,
+            router::cmd_unload_local_model,
+            daemon::cmd_vacuum_database,
             router::cmd_cloud_profile,
             brain::cmd_search_ontology,
             brain::cmd_search_document_text,

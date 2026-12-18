@@ -855,4 +855,9 @@ const translations = {
   "已关闭的建议类别": ["已關閉的建議類別","Dismissed suggestion kinds","閉じた提案カテゴリ","닫은 제안 유형","Geschlossene Vorschlagsarten","Types de suggestions fermés","Tipos de sugerencias cerrados"],
   "早报纠错记录": ["早報糾錯記錄","Morning brief corrections","朝報の訂正記録","아침 브리핑 정정 기록","Morgenbericht-Korrekturen","Corrections du brief matinal","Correcciones del informe matutino"],
 
+  "把本地模型从内存卸载？下次对话会重新载入（首次会变慢）。": ["把本地模型從記憶體卸載？下次對話會重新載入（首次會變慢）。","Unload the local model from memory? It reloads on the next chat (slower the first time).","ローカルモデルをメモリから卸載しますか？次の会話で再読み込みします（初回は遅くなります）。","로컬 모델을 메모리에서 내릴까요? 다음 대화에서 다시 로드됩니다(처음은 느립니다).","Lokales Modell aus dem Speicher entladen? Es wird beim nächsten Chat neu geladen (zuerst langsamer).","Décharger le modèle local de la mémoire ? Il se rechargera au prochain échange (plus lent la première fois).","¿Descargar el modelo local de la memoria? Se recargará en el próximo chat (más lento la primera vez)."],
+  "压缩本体数据库？过程可能持续数十秒，期间不要关闭应用。": ["壓縮本體資料庫？過程可能持續數十秒，期間不要關閉應用。","Compact the ontology database? This can take tens of seconds — keep the app open.","オントロジーDBを最適化しますか？数十秒かかることがあり、アプリを閉じないでください。","온톨로지 DB를 압축할까요? 수십 초 걸릴 수 있으니 앱을 닫지 마세요.","Ontologie-Datenbank komprimieren? Kann Sekunden dauern — App offen lassen.","Compacter la base d'ontologie ? Cela peut durer des dizaines de secondes — ne fermez pas l'app.","¿Compactar la base de ontología? Puede tardar decenas de segundos — no cierre la app."],
+  "压缩完成": ["壓縮完成","Compact done","最適化完了","압축 완료","Komprimierung fertig","Compactage terminé","Compactado"],
+  "压缩失败：": ["壓縮失敗：","Compact failed: ","最適化失敗: ","압축 실패: ","Komprimierung fehlgeschlagen: ","Échec du compactage : ","Fallo al compactar: "],
+
 };
