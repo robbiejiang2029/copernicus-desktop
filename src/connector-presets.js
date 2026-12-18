@@ -82,6 +82,43 @@
       id: 'zoom', category: 'global_meetings', status: 'planned', configMode: 'oauth',
       name: text('Zoom', 'Zoom', 'Zoom', 'Zoom', 'Zoom', 'Zoom', 'Zoom', 'Zoom'),
       description: text('读取会议安排、参会信息和可用回执，形成准备清单与会后待办。', '讀取會議安排、參會資訊和可用回執，形成準備清單與會後待辦。', 'Read meeting schedules, participation data, and receipts to prepare briefs and follow-up actions.', '会議予定、参加情報、結果を読み、準備事項とフォローアップを作成します。', '회의 일정, 참석 정보, 결과를 읽어 준비 목록과 후속 할 일을 만듭니다.', 'Besprechungspläne, Teilnahmedaten und Belege lesen, um Vorbereitung und Nachbereitung zu erstellen.', 'Lisez calendriers, participation et reçus pour préparer les réunions et les suivis.', 'Lee horarios, participación y comprobantes para preparar reuniones y seguimientos.')
+    },
+    // 国产生态扩展（2026-12-18，依据 Today CN 实机截图实证的办公协作目录清单）。
+    // 本版均无执行路径，统一 planned 如实标注「正在接入」；说明卡不画假步骤（哲学⑪）。
+    {
+      id: 'dingtalk', category: 'china_collaboration', status: 'planned', configMode: 'oauth',
+      name: text('钉钉', '釘釘', 'DingTalk', 'DingTalk', 'DingTalk', 'DingTalk', 'DingTalk', 'DingTalk'),
+      description: text('按组织授权接入审批、日程与消息；组织授权需管理员开通，开通后回来重新连接即完成。', '按組織授權接入審批、日程與訊息；組織授權需管理員開通，開通後回來重新連接即完成。', 'Connect approvals, calendars, and messages with org-level authorization; an admin must enable access first, then reconnect.', '組織単位の認可で承認、カレンダー、メッセージを接続します。管理者の有効化が必要で、有効後に再接続します。', '조직 단위 승인으로 결재, 일정, 메시지를 연결합니다. 관리자가 허용한 뒤 다시 연결하세요.', 'Genehmigungen, Kalender und Nachrichten mit Organisationsautorisierung anbinden; Freigabe durch einen Administrator erforderlich, danach neu verbinden.', 'Connectez approbations, agendas et messages avec une autorisation organisationnelle ; un administrateur doit d’abord l’activer, puis reconnectez-vous.', 'Conecta aprobaciones, calendarios y mensajes con autorización organizativa; un administrador debe habilitarla primero y luego reconectar.')
+    },
+    {
+      id: 'tencent_docs', category: 'china_collaboration', status: 'planned', configMode: 'oauth',
+      name: text('腾讯文档', '騰訊文檔', 'Tencent Docs', 'Tencent ドキュメント', 'Tencent 문서', 'Tencent Docs', 'Tencent Docs', 'Tencent Docs'),
+      description: text('只读同步你明确授权的文档，保留原文链接，整理成资料与待办。', '唯讀同步你明確授權的文檔，保留原文連結，整理成資料與待辦。', 'Read documents you explicitly authorize, keep source links, and organize them into notes and actions.', '明示的に承認した文書のみを読み、原文リンクを保持して資料とタスクに整理します。', '명시적으로 승인한 문서만 읽고 원문 링크를 보존해 자료와 할 일로 정리합니다.', 'Nur ausdrücklich freigegebene Dokumente lesen, Quelllinks behalten und in Notizen und Aufgaben ordnen.', 'Lisez les documents explicitement autorisés, conservez les liens source et organisez-les en notes et actions.', 'Lee documentos autorizados explícitamente, conserva enlaces de origen y los organiza en notas y tareas.')
+    },
+    {
+      id: 'wps_docs', category: 'china_collaboration', status: 'planned', configMode: 'oauth',
+      name: text('金山文档（WPS）', '金山文檔（WPS）', 'WPS Docs', 'WPS ドキュメント', 'WPS 문서', 'WPS Docs', 'Documents WPS', 'Documentos WPS'),
+      description: text('只读同步你明确授权的文档与表格，保留版本与来源链接。', '唯讀同步你明確授權的文檔與表格，保留版本與來源連結。', 'Read spreadsheets and documents you explicitly authorize, preserving versions and source links.', '明示的に承認した文書と表を読み、版と原文リンクを保持します。', '명시적으로 승인한 문서와 표를 읽고 버전과 원문 링크를 보존합니다.', 'Nur ausdrücklich freigegebene Dokumente und Tabellen lesen, mit Versionen und Quelllinks.', 'Lisez documents et tableurs explicitement autorisés, en conservant versions et liens source.', 'Lee documentos y hojas de cálculo autorizados explícitamente, conservando versiones y enlaces de origen.')
+    },
+    {
+      id: 'tencent_meeting', category: 'china_collaboration', status: 'planned', configMode: 'oauth',
+      name: text('腾讯会议', '騰訊會議', 'Tencent Meeting', 'Tencent Meeting', 'Tencent Meeting', 'Tencent Meeting', 'Tencent Meeting', 'Tencent Meeting'),
+      description: text('读取会议安排与参会信息，形成会前准备清单与会后待办。', '讀取會議安排與參會資訊，形成會前準備清單與會後待辦。', 'Read meeting schedules and participation details to prepare briefs and follow-up actions.', '会議予定と参加情報を読み、会前の準備リストと会後のタスクを作成します。', '회의 일정과 참석 정보를 읽어 회의 전 준비 목록과 회의 후 할 일을 만듭니다.', 'Besprechungspläne und Teilnahmedaten lesen, um Vorbereitung und Nachbereitung zu erstellen.', 'Lisez agendas et participation pour préparer les réunions et les suivis.', 'Lee horarios y datos de participación para preparar reuniones y seguimientos.')
+    },
+    {
+      id: 'ticktick', category: 'china_collaboration', status: 'planned', configMode: 'oauth',
+      name: text('滴答清单', '滴答清單', 'TickTick', 'TickTick', 'TickTick', 'TickTick', 'TickTick', 'TickTick'),
+      description: text('同步任务与提醒（先只读），把收到的承诺收进今天页。', '同步任務與提醒（先唯讀），把收到的承諾收進今天頁。', 'Sync tasks and reminders (read-only first) and bring received commitments into Today.', 'タスクとリマインダーを同期し（最初は読み取り専用）、受けた約束を今日ページに取り込みます。', '작업과 알림을 동기화하고(우선 읽기 전용) 받은 약속을 오늘 페이지로 가져옵니다.', 'Aufgaben und Erinnerungen synchronisieren (zunächst nur lesend) und Zusagen in die Heute-Ansicht bringen.', 'Synchronisez tâches et rappels (lecture seule d’abord) et apportez les engagements reçus dans Aujourd’hui.', 'Sincroniza tareas y recordatorios (solo lectura primero) y lleva los compromisos recibidos a Hoy.')
+    },
+    {
+      id: 'netease_mail', category: 'china_collaboration', status: 'planned', configMode: 'app_credentials',
+      name: text('网易邮箱', '網易郵箱', 'NetEase Mail', 'NetEase メール', 'NetEase 메일', 'NetEase Mail', 'NetEase Mail', 'NetEase Mail'),
+      description: text('用 IMAP 授权码只读同步邮件，提取主题、待办与截止要求。', '用 IMAP 授權碼唯讀同步郵件，提取主旨、待辦與截止要求。', 'Read mail via an IMAP auth code to extract subjects, actions, and deadlines.', 'IMAP 認証コードでメールを読み取り、件名、タスク、期限を抽出します。', 'IMAP 인증 코드로 메일을 읽어 제목, 할 일, 마감일을 추출합니다.', 'E-Mails per IMAP-Autorisierungscode lesen, um Betreff, Aufgaben und Fristen zu extrahieren.', 'Lisez les e-mails via un code d’autorisation IMAP pour extraire objets, actions et échéances.', 'Lee el correo con un código de autorización IMAP para extraer asuntos, tareas y plazos.')
+    },
+    {
+      id: 'qq_mail', category: 'china_collaboration', status: 'planned', configMode: 'app_credentials',
+      name: text('QQ 邮箱', 'QQ 郵箱', 'QQ Mail', 'QQ メール', 'QQ 메일', 'QQ Mail', 'QQ Mail', 'QQ Mail'),
+      description: text('用 IMAP 授权码只读同步邮件，提取承诺与待办，原文可回溯。', '用 IMAP 授權碼唯讀同步郵件，提取承諾與待辦，原文可回溯。', 'Read mail via an IMAP auth code to extract commitments and actions, with traceable sources.', 'IMAP 認証コードでメールを読み取り、約束とタスクを抽出し原文をたどれます。', 'IMAP 인증 코드로 메일을 읽어 약속과 할 일을 추출하고 원문을 확인할 수 있습니다.', 'E-Mails per IMAP-Autorisierungscode lesen, um Zusagen und Aufgaben mit nachvollziehbaren Quellen zu extrahieren.', 'Lisez les e-mails via un code d’autorisation IMAP pour extraire engagements et actions, sources traçables.', 'Lee el correo con un código de autorización IMAP para extraer compromisos y tareas, con fuentes rastreables.')
     }
   ];
 

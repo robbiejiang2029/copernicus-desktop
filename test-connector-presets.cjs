@@ -1,11 +1,14 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const catalog = require('./src/connector-presets.js');
 
 const expectedLocales = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'de', 'fr', 'es'];
 const expectedIds = [
   'local_ics', 'local_eml', 'feishu', 'wecom', 'personal_wechat',
   'google_workspace', 'gmail', 'google_calendar', 'slack', 'microsoft_365',
-  'outlook', 'microsoft_teams', 'notion', 'zoom'
+  'outlook', 'microsoft_teams', 'notion', 'zoom',
+  'dingtalk', 'tencent_docs', 'wps_docs', 'tencent_meeting',
+  'ticktick', 'netease_mail', 'qq_mail'
 ];
 
 assert.deepEqual(catalog.localeCodes, expectedLocales);
@@ -32,5 +35,33 @@ assert.equal(catalog.normalizeLocale('en-US'), 'en');
 assert.equal(catalog.normalizeLocale('unknown'), 'zh-CN');
 assert.equal(catalog.get('personal_wechat', 'en').status, 'limited');
 assert.equal(catalog.get('local_ics', 'de').status, 'available');
+
+// 国产生态扩展防回潮（2026-12-18，Today CN 实机截图实证清单）：
+// ① 七个国产预设全部在目录中，分类归属 china_collaboration；
+// ② 本版无执行路径，全部 planned（如实「正在接入」，不冒充可接——哲学⑪）；
+// ③ 前端只对 available/authentication_ready 渲染「配置」按钮——planned 卡不画假入口，
+//    说明卡步骤区按 PRESET_CREDENTIAL_STEPS 匹配不到即隐藏（防回潮：新增 planned 预设
+//    不得悄悄获得执行路径）。
+const chinaIds = ['dingtalk', 'tencent_docs', 'wps_docs', 'tencent_meeting', 'ticktick', 'netease_mail', 'qq_mail'];
+for (const id of chinaIds) {
+  const preset = catalog.presets.find(item => item.id === id);
+  assert.ok(preset, `国产预设 ${id} 必须在目录中`);
+  assert.equal(preset.category, 'china_collaboration', `${id} category`);
+  assert.equal(preset.status, 'planned', `${id} 本版无执行路径，必须保持 planned`);
+  for (const locale of expectedLocales) {
+    assert.ok(preset.name[locale] && preset.name[locale].trim(), `${id} name ${locale} 非空`);
+    assert.ok(preset.description[locale] && preset.description[locale].trim(), `${id} description ${locale} 非空`);
+  }
+}
+
+const html = fs.readFileSync('src/index.html', 'utf8');
+assert.ok(
+  html.includes("preset.status === 'available' || preset.status === 'authentication_ready'"),
+  '预设「配置」按钮仅对可用/可配认证状态渲染（planned 不画假入口）'
+);
+assert.ok(
+  html.includes("PRESET_CREDENTIAL_STEPS[preset.configMode === 'local_folder' ? 'local_folder' : preset.id]"),
+  '说明卡步骤按预设匹配，未登记的 planned 预设不显示伪造步骤'
+);
 
 console.log('Localized connector preset catalog passed');
