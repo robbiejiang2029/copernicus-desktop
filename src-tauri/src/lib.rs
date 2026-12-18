@@ -46,7 +46,7 @@ pub fn run() {
             // 无待索引文档时静默退出，Embedding 不可用时如实发事件）。
             semantic::spawn_semantic_autobuild(handle.clone(), 45);
             // 启动后对已授权目录静默增量重扫（延迟 60s；automatic 闸门照常生效）。
-            daemon::spawn_scheduled_rescan(handle.clone(), 60);
+            daemon::spawn_scheduled_rescan(handle.clone(), 60, false);
             // 文件变更监控：监听已授权目录，变更后走同一条增量重扫链路。
             daemon::spawn_fs_watcher(handle.clone(), 90);
             // 夜间整理监控：安静时段 + 系统空闲时自动优化本体（建议制），休眠唤醒后补跑。

@@ -79,4 +79,16 @@ for (const k of keys) {
   ok((line.match(/,/g) || []).length >= 7, `i18n 键 ${k} 七种语言齐全`);
 }
 
+// 夜间三态（V3.0 §五）：让出资源 + 离线源如实降级（检查点恢复由扫描层既有断点承担）
+const daemonRs = fs.readFileSync('src-tauri/src/daemon.rs', 'utf8');
+ok(daemonRs.includes('pub fn spawn_scheduled_rescan(app: AppHandle, initial_delay_secs: u64, yield_when_active: bool)'), '让出资源态：spawn_scheduled_rescan 带 yield_when_active 参数');
+ok(daemonRs.includes('crate::nightly::system_idle_minutes()'), '让出资源态：每个来源前探测系统空闲');
+ok(daemonRs.includes('idle < 3'), '让出资源态：用户回来（空闲<3 分钟）即停');
+ok(daemonRs.includes('"nightly_rescan_yielded"'), '让出资源态：让出写审计可核对');
+ok(nightly.includes('nightly_sources_offline'), '离线态：不可达来源写审计');
+ok(nightly.includes('offline_roots.join'), '离线态：报告汇总离线来源清单');
+ok(nightly.includes('来源暂不可达'), '离线态：报告注明本轮跳过与保留口径');
+ok(nightly.includes('spawn_scheduled_rescan(app.clone(), 2, true)'), '夜间入口开启让出资源；启动入口保持 false');
+ok(lib.includes('spawn_scheduled_rescan(handle.clone(), 60, false)'), '启动入口不启用让出（静默增量语义不变）');
+
 console.log(`\n全部通过：${passed} 项断言`);

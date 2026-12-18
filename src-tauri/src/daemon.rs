@@ -2932,7 +2932,7 @@ mod connector_console_tests {
 
 /// 已授权目录路径清单（静默重扫用）。读失败返回空清单：重扫是增益动作，
 /// 没有目录就什么都不做，不编造也不报错打扰。
-fn list_indexed_root_paths(db: &Connection) -> Vec<String> {
+pub(crate) fn list_indexed_root_paths(db: &Connection) -> Vec<String> {
     let Ok(mut stmt) = db.prepare("SELECT path FROM indexed_roots ORDER BY path") else {
         return Vec::new();
     };
@@ -2945,7 +2945,13 @@ fn list_indexed_root_paths(db: &Connection) -> Vec<String> {
 /// 只重扫"原授权、无暂停进度、单一空间"的普通文件夹，资格性拒绝如实跳过；
 /// 已有扫描在跑则本轮直接放弃，不排队不叠加。进度事件照常发出，前端未在扫描
 /// 视图时自然静默（activeScanPath 未置位则不渲染）。
-pub fn spawn_scheduled_rescan(app: AppHandle, initial_delay_secs: u64) {
+/// 夜间/启动静默增量重扫。`yield_when_active=true`（夜间整理用）时，每个来源
+/// 重扫结束前先探测用户是否已回来（系统空闲低于 3 分钟）——回来即停止剩余来源
+/// 并写审计「nightly_rescan_yielded」，把资源让给用户前台工作（V3.0 §五 让出资源态）；
+/// 用户手动暂停（pause_requested）优先级更高，由 cmd_index_directory 既有闸门处理。
+/// 离线来源（移动盘拔出/网络中断）由 cmd_index_directory 如实报「目录不存在」，
+/// 不冒充成功；夜间报告另有离线源汇总（run_maintenance 探针）。
+pub fn spawn_scheduled_rescan(app: AppHandle, initial_delay_secs: u64, yield_when_active: bool) {
     tauri::async_runtime::spawn(async move {
         if initial_delay_secs > 0 {
             tokio::time::sleep(std::time::Duration::from_secs(initial_delay_secs)).await;
@@ -2959,6 +2965,22 @@ pub fn spawn_scheduled_rescan(app: AppHandle, initial_delay_secs: u64) {
             let daemon = app.state::<Daemon>();
             if daemon.index_scan_running.load(Ordering::Acquire) {
                 return;
+            }
+            // 让出资源：用户回来了就停，剩余来源下次夜间窗口或启动时继续（断点已在扫描层持久化）。
+            if yield_when_active {
+                if let Some(idle) = crate::nightly::system_idle_minutes() {
+                    if idle < 3 {
+                        let daemon = app.state::<Daemon>();
+                        let db = daemon.db.lock().unwrap();
+                        write_audit(
+                            &db,
+                            "nightly_rescan_yielded",
+                            &format!("user_active_again; idle_minutes={idle}"),
+                            &RiskLevel::L1,
+                        );
+                        return;
+                    }
+                }
             }
             // 资格性拒绝（未确认空间、暂停进度等）诚实跳过，不打扰用户；
             // 新增/变更文件照常入库，扫描完成后自动进入增量语义索引。

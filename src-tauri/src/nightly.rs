@@ -512,8 +512,39 @@ pub(crate) fn undo_stale_evidence_removal(
 
 async fn run_maintenance(app: &AppHandle, triggered_by: &str) -> Result<NightlyReport, String> {
     let space = with_db(app, |db| Ok(crate::brain::selected_ontology_space(db)))?;
-    // 1) 触发既有静默增量重扫与语义索引（两者自带防并发守卫）
-    crate::daemon::spawn_scheduled_rescan(app.clone(), 2);
+    // 0) 离线源探针（V3.0 §五 移动盘离线/网络中断态）：重扫前逐个探测授权目录，
+    //    不可达的如实记入报告与审计、本轮跳过该来源；可达来源照常增量重扫，
+    //    上次有效记录保留不删（恢复在线后由断点续扫继续，不丢工作）。
+    let roots: Vec<String> = with_db(app, |db| {
+        Ok(crate::daemon::list_indexed_root_paths(db))
+    })?;
+    let mut offline_roots: Vec<String> = Vec::new();
+    let mut online_roots: Vec<String> = Vec::new();
+    for path in &roots {
+        if std::path::Path::new(path).exists() {
+            online_roots.push(path.clone());
+        } else {
+            offline_roots.push(path.clone());
+        }
+    }
+    if !offline_roots.is_empty() {
+        with_db(app, |db| {
+            crate::daemon::write_audit(
+                db,
+                "nightly_sources_offline",
+                &format!(
+                    "offline_count={}; roots={}",
+                    offline_roots.len(),
+                    offline_roots.join(" | ")
+                ),
+                &crate::daemon::RiskLevel::L1,
+            );
+            Ok(())
+        })?;
+    }
+    // 1) 触发既有静默增量重扫与语义索引（两者自带防并发守卫；让出资源态开启——
+    //    用户中途回来即停，剩余来源交还下个窗口/启动续跑）。
+    crate::daemon::spawn_scheduled_rescan(app.clone(), 2, true);
     crate::semantic::spawn_semantic_autobuild(app.clone(), 5);
 
     // 2) 本体优化：重复对象检测（建议制）
@@ -521,6 +552,14 @@ async fn run_maintenance(app: &AppHandle, triggered_by: &str) -> Result<NightlyR
 
     // 3) 失效证据检测：证据文件移动/删除后的证据链清理（建议制，可撤销）
     let stale_evidence = with_db(app, |db| scan_stale_evidence(db, &space))?;
+
+    let mut notes = vec![format!("空间：{space}")];
+    if !offline_roots.is_empty() {
+        notes.push(format!(
+            "来源暂不可达（离线/断开，本轮跳过）：{}",
+            offline_roots.join("、")
+        ));
+    }
 
     let report = NightlyReport {
         date: today_local(),
@@ -530,7 +569,7 @@ async fn run_maintenance(app: &AppHandle, triggered_by: &str) -> Result<NightlyR
         semantic_triggered: true,
         duplicates_found: duplicates,
         stale_evidence_found: stale_evidence,
-        notes: vec![format!("空间：{space}")],
+        notes,
     };
     let report_json = serde_json::to_string(&report).map_err(|e| e.to_string())?;
     with_db(app, |db| {

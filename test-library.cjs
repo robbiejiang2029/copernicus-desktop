@@ -98,7 +98,7 @@ assert.match(daemonSrc, /cmd_open_ollama_download[\s\S]*?ollama\.com\/download/,
 assert.match(libSrc, /daemon::cmd_open_ollama_download/, 'Ollama 下载命令未注册');
 assert.match(html, /id="local-model-guide" hidden/, '缺少本机 AI 安装引导区');
 assert.match(html, /openOllamaDownload/, '缺少引导打开函数');
-assert.match(libSrc, /spawn_scheduled_rescan\(handle\.clone\(\), 60\)/, '启动后未触发已授权目录静默增量重扫');
+assert.match(libSrc, /spawn_scheduled_rescan\(handle\.clone\(\), 60, false\)/, '启动后未触发已授权目录静默增量重扫');
 
 // ⑩ 连接器成果一键派生任务 + \\?\ 显示剥离
 assert.match(html, /createTaskFromInsight/, '缺少成果派生任务函数');
