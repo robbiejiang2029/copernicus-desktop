@@ -1,4 +1,5 @@
 pub mod brain;
+pub mod channel_ontology;
 pub mod cloud_presets;
 pub mod connection;
 pub mod daemon;
@@ -218,6 +219,10 @@ pub fn run() {
             multi_agent::cmd_remove_group_member,
             multi_agent::cmd_add_group_member,
             multi_agent::cmd_confirm_group_facts,
+            channel_ontology::cmd_list_channel_pending_items,
+            channel_ontology::cmd_confirm_channel_facts,
+            channel_ontology::cmd_list_channel_conflicts,
+            channel_ontology::cmd_resolve_channel_conflict,
             router::cmd_cloud_profile,
             brain::cmd_search_ontology,
             brain::cmd_search_document_text,

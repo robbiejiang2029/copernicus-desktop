@@ -827,4 +827,21 @@ const translations = {
   "云端目录已同步，新增 ": ["雲端目錄已同步，新增 ","Cloud catalog synced, ","クラウドカタログを同期し、新規 ","클라우드 카탈로그가 동기화되어 신규 ","Cloud-Katalog synchronisiert, ","Catalogue cloud synchronisé, ","Catálogo en la nube sincronizado, "],
   " 个预设": [" 個預設"," new presets"," 件のプリセットを追加","개의 프리셋이 추가되었습니다"," neue Presets"," nouveaux presets"," presets nuevos"],
 
+  "通道数据进本体": ["通道資料進本體","Channel data to ontology","チャネルデータをオントロジーへ","채널 데이터를 온톨로지로","Kanaldaten zur Ontologie","Données de canal vers l'ontologie","Datos de canal a la ontología"],
+  "待确认进本体": ["待確認進本體","Confirm to ontology","確認してオントロジーへ","온톨로지 확인","Zur Ontologie bestätigen","Confirmer vers l'ontologie","Confirmar en la ontología"],
+  "待确认条目": ["待確認條目","Pending items","確認待ち項目","확인 대기 항목","Ausstehende Einträge","Éléments en attente","Elementos pendientes"],
+  "勾选后可修改进入本体的表述": ["勾選後可修改進入本體的表述","Tick an item, then edit the fact text","チェック後に格納文を編集できます","체크 후 저장할 문구를 편집","Angekreuzt: Fakttext bearbeitbar","Cochez puis modifiez le texte à enregistrer","Marca y edita el texto a guardar"],
+  "确认所选进本体": ["確認所選進本體","Confirm selected","選択を確認","선택 항목 확인","Auswahl bestätigen","Confirmer la sélection","Confirmar selección"],
+  "已确认 %1 条，跳过 %2 条": ["已確認 %1 條，跳過 %2 條","Confirmed %1, skipped %2","%1 件確認、%2 件スキップ","%1건 확인, %2건 건너뜀","%1 bestätigt, %2 übersprungen","%1 confirmées, %2 ignorées","%1 confirmadas, %2 omitidas"],
+  "有 %1 条同名冲突待裁决": ["有 %1 條同名衝突待裁決","%1 name conflicts awaiting a decision","同名の競合 %1 件が裁决待ち","동명 충돌 %1건 결정 대기","%1 Namenskonflikte offen","%1 conflits de nom en attente","%1 conflictos de nombre pendientes"],
+  "冲突待裁决": ["衝突待裁決","Conflicts to resolve","競合の裁决待ち","충돌 결정 대기","Konflikte offen","Conflits à trancher","Conflictos por resolver"],
+  "本体已有来自 %1 的同名事实": ["本體已有來自 %1 的同名事實","Ontology already has this fact from %1","オントロジーに %1 由来の同名事実あり","온톨로지에 %1 출처의 동명 사실 있음","Ontologie hat diesen Fakt aus %1","L'ontologie a déjà ce fait de %1","La ontología ya tiene este hecho de %1"],
+  "保留本体版本": ["保留本體版本","Keep existing","既存を保持","기존 유지","Bestehende behalten","Garder l'existant","Conservar existente"],
+  "采用通道版本": ["採用通道版本","Use channel version","チャネル版を採用","채널 버전 사용","Kanalversion nutzen","Utiliser la version du canal","Usar versión del canal"],
+  "裁决": ["裁決","Resolve","裁决","결정","Entscheiden","Trancher","Resolver"],
+  "暂无待确认条目——先同步数据": ["暫無待確認條目——先同步資料","No pending items — sync first","確認待ちなし——先に同期","대기 항목 없음 — 먼저 동기화","Keine Einträge — erst synchronisieren","Aucun élément — synchronisez d'abord","Sin elementos — sincroniza primero"],
+  "暂无待裁决冲突": ["暫無待裁決衝突","No open conflicts","裁决待ち競合なし","결정 대기 충돌 없음","Keine offenen Konflikte","Aucun conflit ouvert","Sin conflictos abiertos"],
+  "已按既有版本保留": ["已按既有版本保留","Kept the existing version","既存版を保持しました","기존 버전을 유지했습니다","Bestehende Version behalten","Version existante conservée","Versión existente conservada"],
+  "已采用通道版本": ["已採用通道版本","Channel version applied","チャネル版を適用しました","채널 버전을 적용했습니다","Kanalversion übernommen","Version du canal appliquée","Versión del canal aplicada"],
+
 };

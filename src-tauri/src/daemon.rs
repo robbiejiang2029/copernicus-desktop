@@ -191,6 +191,13 @@ pub struct AuditEntry {
 
 // ── Daemon state ──────────────────────────────────────────────────────────────
 
+/// 通道事实确认入参：来源条目 remote_id + 用户认可的 fact 文本。
+#[derive(serde::Deserialize)]
+pub struct ChannelFactInput {
+    pub remote_id: String,
+    pub fact: String,
+}
+
 pub struct Daemon {
     pub db: Mutex<Connection>,
     pub db_path: std::path::PathBuf,
@@ -566,6 +573,20 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             removed INTEGER NOT NULL DEFAULT 0,
             last_seen_at TEXT NOT NULL,
             created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS channel_fact_conflicts (
+            id TEXT PRIMARY KEY,
+            fact_label TEXT NOT NULL,
+            space TEXT NOT NULL,
+            existing_node_id TEXT NOT NULL,
+            existing_source TEXT NOT NULL,
+            channel_id TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'open',
+            created_at TEXT NOT NULL,
+            resolved_at TEXT,
+            resolution TEXT,
+            UNIQUE(fact_label,space,channel_id)
         );
         CREATE TABLE IF NOT EXISTS source_items (
             id TEXT PRIMARY KEY,
@@ -11759,8 +11780,7 @@ pub async fn cmd_get_storage_status(app: AppHandle) -> Result<StorageStatus, Str
             std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
                 .join(".ollama/models")
         });
-    let (volume_free_bytes, volume_total_bytes) =
-        volume_free_space(&data_dir).unwrap_or((0, 0));
+    let (volume_free_bytes, volume_total_bytes) = volume_free_space(&data_dir).unwrap_or((0, 0));
     Ok(StorageStatus {
         database_path: database.display().to_string(),
         database_bytes,
@@ -11824,7 +11844,12 @@ fn volume_free_space(path: &std::path::Path) -> Result<(u64, u64), String> {
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         let (mut free_to_caller, mut total, mut free_total): (u64, u64, u64) = (0, 0, 0);
         let ok = unsafe {
-            GetDiskFreeSpaceExW(wide.as_ptr(), &mut free_to_caller, &mut total, &mut free_total)
+            GetDiskFreeSpaceExW(
+                wide.as_ptr(),
+                &mut free_to_caller,
+                &mut total,
+                &mut free_total,
+            )
         };
         if ok == 0 {
             return Err("GetDiskFreeSpaceExW failed".to_string());
@@ -11876,8 +11901,8 @@ mod storage_manager_tests {
 
     #[test]
     fn volume_free_space_reports_real_capacity_for_existing_path() {
-        let (free, total) =
-            super::volume_free_space(&std::env::temp_dir()).expect("temp dir volume should be detectable");
+        let (free, total) = super::volume_free_space(&std::env::temp_dir())
+            .expect("temp dir volume should be detectable");
         assert!(free > 0, "free space should be positive, got {free}");
         assert!(total >= free, "total {total} must be >= free {free}");
         // Subdirectory of the same volume reports the same capacity.

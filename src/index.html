@@ -2002,6 +2002,97 @@ function parseChannelPaste(raw) {
   if (segments.length !== 2 || segments.some(s => !s)) return null;
   return { account: segments[0], secret: segments[1] };
 }
+// ── 通道数据进本体面板（半做②）：待确认条目勾选确认 + 同名冲突二选一裁决 ──
+// 只做真实能力（哲学⑪）：条目来自 source_items 真实同步，事实文本用户可改，
+// 冲突不自动合并，裁决二选一并写审计。
+async function openChannelOntologyPanel(config) {
+  let modal = document.getElementById('channel-ontology-modal');
+  if (!modal) {
+    modal = document.createElement('dialog');
+    modal.id = 'channel-ontology-modal';
+    modal.style.cssText = 'max-width:640px;width:92vw;padding:16px';
+    document.body.append(modal);
+  }
+  const close=document.createElement('button');close.className='btn';close.textContent=uiText('关闭');
+  close.onclick=()=>modal.close();
+  const title=document.createElement('h3');title.textContent=`${config.name} · ${uiText('通道数据进本体')}`;
+  modal.replaceChildren(title);
+
+  // ── 待确认条目区 ──
+  const sec1=document.createElement('section');
+  const h1=document.createElement('h4');h1.textContent=uiText('待确认条目');sec1.append(h1);
+  const hint=document.createElement('small');hint.textContent=uiText('勾选后可修改进入本体的表述');sec1.append(hint);
+  let picked=[];
+  try{
+    const items=await invoke('cmd_list_channel_pending_items',{channelId:config.id,limit:20});
+    if(!items.length){
+      sec1.append(Object.assign(document.createElement('p'),{textContent:uiText('暂无待确认条目——先同步数据')}));
+    }else{
+      const list=document.createElement('div');
+      for(const item of items){
+        const row=document.createElement('div');row.className='task-item';row.style.margin='4px 0';
+        const cb=document.createElement('input');cb.type='checkbox';
+        const label=document.createElement('span');label.textContent=`${item.title} · ${item.item_type}${item.confirmed?' · '+uiText('已确认进本体'):''}`;
+        const fact=document.createElement('input');fact.type='text';fact.maxLength=120;
+        fact.value=item.title;fact.style.cssText='display:none;width:100%;margin-top:4px';
+        cb.onchange=()=>{fact.style.display=cb.checked?'block':'none';};
+        row.append(cb,label,fact);
+        list.append(row);
+        picked.push({cb,fact,remoteId:item.remote_id});
+      }
+      sec1.append(list);
+      const confirmBtn=document.createElement('button');confirmBtn.className='btn';confirmBtn.textContent=uiText('确认所选进本体');
+      confirmBtn.onclick=async()=>{
+        const sel=picked.filter(p=>p.cb.checked).map(p=>({remoteId:p.remoteId,fact:p.fact.value}));
+        if(!sel.length)return;
+        try{
+          const out=await invoke('cmd_confirm_channel_facts',{channelId:config.id,items:sel});
+          let msg=uiText('已确认 %1 条，跳过 %2 条').replace('%1',out.confirmed).replace('%2',out.skipped);
+          const nc=(out.conflicts||[]).length;
+          if(nc)msg+='\n'+uiText('有 %1 条同名冲突待裁决').replace('%1',nc);
+          alert(msg);
+          await renderOntologyConflicts();
+        }catch(error){showToast(String(error));}
+      };
+      sec1.append(confirmBtn);
+    }
+  }catch(error){sec1.append(Object.assign(document.createElement('p'),{textContent:String(error),style:'color:var(--danger)'}));}
+  modal.append(sec1);
+
+  // ── 冲突裁决区 ──
+  const sec2=document.createElement('section');
+  const h2=document.createElement('h4');h2.textContent=uiText('冲突待裁决');sec2.append(h2);
+  const conflictBox=document.createElement('div');
+  sec2.append(conflictBox);
+  async function renderOntologyConflicts(){
+    conflictBox.replaceChildren();
+    let conflicts=[];
+    try{conflicts=await invoke('cmd_list_channel_conflicts',{space:config.space||'work'});}catch(error){
+      conflictBox.append(Object.assign(document.createElement('p'),{textContent:String(error),style:'color:var(--danger)'}));return;
+    }
+    if(!conflicts.length){conflictBox.append(Object.assign(document.createElement('p'),{textContent:uiText('暂无待裁决冲突')}));return;}
+    for(const c of conflicts){
+      const row=document.createElement('div');row.className='task-item';row.style.margin='4px 0';
+      const desc=document.createElement('div');
+      desc.textContent=`${c.fact} · ${uiText('本体已有来自 %1 的同名事实').replace('%1',c.existing_source)}`;
+      const acts=document.createElement('div');acts.className='row';
+      const mk=(label,keep)=>{const b=document.createElement('button');b.className='btn';b.textContent=label;
+        b.onclick=async()=>{try{
+          const out=await invoke('cmd_resolve_channel_conflict',{conflictId:c.conflict_id,keepExisting:keep});
+          showToast(keep?uiText('已按既有版本保留'):uiText('已采用通道版本'));
+          await renderOntologyConflicts();
+        }catch(error){showToast(String(error));}};
+        return b;};
+      acts.append(mk(uiText('保留本体版本'),true),mk(uiText('采用通道版本'),false));
+      row.append(desc,acts);
+      conflictBox.append(row);
+    }
+  }
+  await renderOntologyConflicts();
+  modal.append(sec2,close);
+  if(typeof modal.showModal==='function'){if(!modal.open)modal.showModal();}
+  else modal.style.display='block';
+}
 function showChannelTestResult(report, name) {
   if (!report) return;
   // 范式库「已连接但缺权限」：凭证有效但第三方 scope 未开通，如实播报受限态。
@@ -2046,6 +2137,8 @@ async function loadChannelConfigs() {
             }catch(error){showToast(String(error));}
             await loadChannelConfigs();
           });
+          // 通道数据进本体（半做②）：同步条目勾选确认才写入，同名冲突如实裁决。
+          button(uiText('待确认进本体'),()=>openChannelOntologyPanel(config));
         }
         button(uiText('删除'),async()=>{
           // 成熟范式「断开范围声明」：确认框如实声明只删什么（真实数量）/保留什么/第三方口径。
