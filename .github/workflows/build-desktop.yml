@@ -5,6 +5,12 @@ on:
   push:
     tags:
       - "v*"
+    # 发版标记：合并到 main 且改动 .github/release.json 时自动发版
+    # （release job 按标记版本号建 tag + Release，无需人工打标签）。
+    branches:
+      - main
+    paths:
+      - ".github/release.json"
 
 permissions:
   contents: read
@@ -75,19 +81,35 @@ jobs:
             src-tauri/target/x86_64-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     needs: [windows-x64, intel-mac]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+      - name: Resolve release version
+        id: version
+        run: |
+          set -e
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION=$(python3 -c "import json; print(json.load(open('.github/release.json'))['version'])")
+          fi
+          PKG=$(python3 -c "import json; print(json.load(open('package.json'))['version'])")
+          if [ "$VERSION" != "$PKG" ]; then
+            echo "release version $VERSION != package.json $PKG" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
       - name: Generate updater manifests (server + github)
         run: |
           set -e
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${{ steps.version.outputs.version }}"
           NSIS_SIG=$(find artifacts -name '*-setup.exe.sig' | head -1)
           DMG_SIG=$(find artifacts -name '*.app.tar.gz.sig' | head -1)
           NSIS_EXE=$(find artifacts -name '*-setup.exe' ! -name '*.sig' | head -1)
@@ -137,6 +159,8 @@ jobs:
         run: mv latest.github.json latest.json
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.version.outputs.version }}
+          target_commitish: ${{ github.sha }}
           prerelease: true
           files: |
             artifacts/**/*
