@@ -2405,13 +2405,35 @@ function fmtTime(iso) {
 }
 
 // ── Morning report ─────────────────────────────────────────────
+// 早报条目化（V3.0 §五 半做项第一步：逐条查看证据）。条目数据全部来自
+// cmd_get_morning_report 的真实返回（待审批数/运行中数/最近任务），点击条目走
+// 既有 showTaskResult 证据路径（结果/产物/验证记录），计数为 0 时不渲染行、
+// 不新增任何没有数据支撑的按钮（哲学⑪：只做真实能力不画假入口）。
 async function loadMorningReport() {
   const r = await invoke('cmd_get_morning_report');
+  const countRows = [];
+  if (r.pending_approvals > 0) {
+    countRows.push(`<div class="row" style="justify-content:space-between;font-size:12px;margin-top:6px"><span><span class="tag tag-waiting">${esc(uiText('待审批'))}</span></span><span>${r.pending_approvals} ${esc(uiText('项'))}</span></div>`);
+  }
+  if (r.running_tasks > 0) {
+    countRows.push(`<div class="row" style="justify-content:space-between;font-size:12px;margin-top:4px"><span><span class="tag tag-running">${esc(uiText('运行中'))}</span></span><span>${r.running_tasks} ${esc(uiText('项'))}</span></div>`);
+  }
+  const items = (r.recent_tasks || []).map(t => `
+    <div class="task-item" style="cursor:pointer" data-task-id="${escAttr(t.id)}" onclick="showTaskResult(this.dataset.taskId)">
+      <div class="row" style="justify-content:space-between">
+        <span class="task-title">${esc(t.title)}</span>
+        <span class="tag tag-${taskTagClass(t.status)}">${esc(taskLabel(t.status))}</span>
+      </div>
+      <div class="task-meta" style="margin-top:2px">${esc(fmtTime(t.created_at))} · ${esc(uiText('点击查看'))}</div>
+    </div>`).join('');
   const html = `
     <div class="report-badge">
-      <div class="report-date">${esc(r.date)} 早报</div>
+      <div class="report-date">${esc(r.date)} ${esc(uiText('早报'))}</div>
       <div class="report-summary">${esc(r.summary)}</div>
-    </div>`;
+    </div>
+    ${countRows.join('')}
+    <div style="font-size:12px;font-weight:600;margin:8px 0 4px">${esc(uiText('最近任务'))}</div>
+    ${items || `<p style="font-size:11px;color:var(--muted)">${esc(uiText('暂无任务'))}</p>`}`;
   renderInto(['morning-report', 'panel-morning-report'], html);
   const sum = document.getElementById('fs-morning-summary');
   if (sum) sum.textContent = r.summary;

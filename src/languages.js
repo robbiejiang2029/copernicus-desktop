@@ -413,6 +413,7 @@ const translations = {
   "移除": ["移除","Remove","削除","제거","Entfernen","Supprimer","Quitar"],
   "点击查看": ["點擊查看","Click to view","クリックして表示","보려면 클릭하세요","Klicken Sie zum Anzeigen","Cliquez pour voir","Haga clic para ver"],
   "早报": ["早報","morning paper","朝刊","조간 신문","Morgenzeitung","journal du matin","periódico de la mañana"],
+  "最近任务": ["最近任務","Recent tasks","最近のタスク","최근 작업","Letzte Aufgaben","Tâches récentes","Tareas recientes"],
   "已选": ["已選","Selected","選択済み","선택됨","Ausgewählt","Sélectionné","Seleccionado"],
   "个目录": ["個目錄","directories","ディレクトリ","디렉토리","Verzeichnisse","répertoires","directorios"],
   "已读取": ["已讀取","Read","読む","읽기","Lesen","Lire","leer"],
