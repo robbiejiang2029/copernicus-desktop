@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Copernicus",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "identifier": "ai.copernicus.app",
   "build": {
     "frontendDist": "../src",
@@ -16,7 +16,7 @@
       {
         "label": "main",
         "create": false,
-        "url": "index.html?v=0.6.0",
+        "url": "index.html?v=0.6.1",
         "title": "Copernicus",
         "width": 1200,
         "height": 800,
@@ -30,7 +30,7 @@
       {
         "label": "spotlight",
         "create": false,
-        "url": "spotlight.html?v=0.6.0",
+        "url": "spotlight.html?v=0.6.1",
         "title": "Copernicus — Intent",
         "width": 680,
         "height": 76,

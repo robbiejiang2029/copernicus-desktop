@@ -1,6 +1,6 @@
 [package]
 name = "copernicus"
-version = "0.6.0"
+version = "0.6.1"
 description = "Copernicus AI Shell — Your Computer, Your AI Workforce"
 license = "PolyForm-Noncommercial-1.0.0"
 authors = ["Copernicus"]
