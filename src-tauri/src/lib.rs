@@ -4,6 +4,7 @@ pub mod cloud_presets;
 pub mod connection;
 pub mod daemon;
 pub mod deep_links;
+pub mod disk_cleaner;
 pub mod document_parser;
 pub mod employees;
 pub mod external_links;
@@ -232,6 +233,12 @@ pub fn run() {
             daemon::cmd_list_morning_corrections,
             router::cmd_unload_local_model,
             daemon::cmd_vacuum_database,
+            disk_cleaner::cmd_cleaner_scan,
+            disk_cleaner::cmd_list_cleaner_candidates,
+            disk_cleaner::cmd_cleaner_quarantine,
+            disk_cleaner::cmd_cleaner_purge,
+            disk_cleaner::cmd_cleaner_restore,
+            disk_cleaner::cmd_list_cleaner_history,
             router::cmd_cloud_profile,
             brain::cmd_search_ontology,
             brain::cmd_search_document_text,

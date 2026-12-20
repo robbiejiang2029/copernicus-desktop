@@ -15,7 +15,8 @@ const langs = fs.readFileSync('src/languages.js', 'utf8');
 const wfDesktop = fs.readFileSync('.github/workflows/build-desktop.yml', 'utf8');
 
 // 1. 配置：端点双源（服务器直连优先 + GitHub 兜底） + 公钥 + 产物签名
-ok(conf.version === '0.6.0', '版本号应为 0.6.0');
+const cargoVer = cargoToml.match(/^version = "([\d.]+)"$/m)?.[1];
+ok(conf.version === cargoVer, `tauri.conf.json 版本与 Cargo.toml 一致（${cargoVer}）`);
 ok(conf.bundle.createUpdaterArtifacts === true, '缺少 createUpdaterArtifacts');
 ok(conf.plugins.updater.endpoints.length === 2 &&
    conf.plugins.updater.endpoints[0] === 'https://copernicus.traceclaw.cn/updates/latest.json' &&

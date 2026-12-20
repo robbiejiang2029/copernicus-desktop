@@ -347,6 +347,43 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             path TEXT PRIMARY KEY,
             indexed_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS cleaner_candidates (
+            id TEXT PRIMARY KEY,
+            path TEXT UNIQUE NOT NULL,
+            category TEXT NOT NULL,
+            rule_hit TEXT NOT NULL DEFAULT '',
+            bytes INTEGER NOT NULL DEFAULT 0,
+            mtime TEXT NOT NULL DEFAULT '',
+            origin TEXT NOT NULL DEFAULT '',
+            risk TEXT NOT NULL DEFAULT 'needs_confirm',
+            reason TEXT NOT NULL DEFAULT '',
+            ai_verdict TEXT,
+            ai_reason TEXT,
+            checked INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'found',
+            batch_id TEXT,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS cleaner_batches (
+            id TEXT PRIMARY KEY,
+            scanned_at TEXT NOT NULL,
+            total_bytes INTEGER NOT NULL DEFAULT 0,
+            confirmed_bytes INTEGER NOT NULL DEFAULT 0,
+            quarantined_bytes INTEGER NOT NULL DEFAULT 0,
+            purged_bytes INTEGER NOT NULL DEFAULT 0,
+            item_count INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'open'
+        );
+        CREATE TABLE IF NOT EXISTS cleaner_history (
+            id TEXT PRIMARY KEY,
+            batch_id TEXT NOT NULL DEFAULT '',
+            action TEXT NOT NULL,
+            item_path TEXT NOT NULL,
+            dest_path TEXT NOT NULL DEFAULT '',
+            bytes INTEGER NOT NULL DEFAULT 0,
+            at TEXT NOT NULL,
+            audit_id TEXT NOT NULL DEFAULT ''
+        );
         CREATE TABLE IF NOT EXISTS index_scan_progress (
             root TEXT PRIMARY KEY,
             cursor TEXT NOT NULL,

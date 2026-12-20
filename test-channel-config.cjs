@@ -75,7 +75,7 @@ assert.match(backend, /department\/simplelist/);
 assert.match(backend, /conversations\.list/);
 // 旧三态落库断言已由下方「凭证拒绝独立态」节的四态匹配取代。
 assert.match(backend, /"permission_limited" => Some\(ConnectionState::PermissionLimited\)/);
-assert.match(connection, /ConnectionState::PermissionLimited,\n\s*ConnectionState::TemporarilyFailed,\n\s*ConnectionState::Disconnected,\n\s*\],\n\s*\/\/ 仅认证通过/);
+assert.match(connection, /ConnectionState::PermissionLimited,\r?\n\s*ConnectionState::TemporarilyFailed,\r?\n\s*ConnectionState::Disconnected,\r?\n\s*\],\r?\n\s*\/\/ 仅认证通过/);
 // 前端：受限态播报与状态行展示 + 8 语言文案
 assert.match(html, /已连接，但第三方账号缺权限/);
 assert.match(html, /permission_limited/);
@@ -130,7 +130,7 @@ assert.match(backend, /"auth_failed" => Some\(ConnectionState::AuthorizationExpi
 assert.match(backend, /authorization_expired: has_secret && status == "auth_failed"/);
 assert.match(backend, /auth_rejected=true; error=/);
 // 状态机：暂时失败重试可揭示凭证被拒（TemporarilyFailed → AuthorizationExpired）
-assert.match(connection, /ConnectionState::AuthorizationExpired,\n\s*ConnectionState::Disconnected,\n\s*\],\n\s*ConnectionState::SystemRestricted/);
+assert.match(connection, /ConnectionState::AuthorizationExpired,\r?\n\s*ConnectionState::Disconnected,\r?\n\s*\],\r?\n\s*ConnectionState::SystemRestricted/);
 assert.match(connection, /RecoveryAction::Reauthorize => "reauthorize"/);
 // 前端：独立状态标签（8 语言文案）+ 异常自动展开 + 总览恢复动作=编辑（重新填写凭证）
 assert.match(html, /config\.status === 'auth_failed' \? uiText\('凭证被拒绝，需重新连接'\)/);

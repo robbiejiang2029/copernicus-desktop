@@ -887,6 +887,16 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         <button class="btn btn-ghost" id="unload-model-button" onclick="unloadLocalModel()">把模型移出内存</button>
         <button class="btn btn-ghost" id="vacuum-db-button" onclick="vacuumDatabase()">压缩数据库</button>
       </div>
+
+      <div class="settings-section">
+        <h2>🧹 Agent 磁盘清理</h2>
+        <p style="font-size:12px;color:var(--muted);margin-bottom:10px">扫描 Agent 工作区与你授权过的目录里的垃圾文件（临时文件、包缓存、旧日志、重复下载等）。清理=先移入隔离区，此时不释放磁盘空间，30 天后真删才真正释放；安全类可以立即真删。误删可随时从清理历史恢复。</p>
+        <button class="btn btn-primary" id="cleaner-scan-button" onclick="runCleanerScan()">扫描垃圾文件</button>
+        <div id="cleaner-scan-summary" aria-live="polite" style="margin-top:8px;font-size:12px;color:var(--muted)"></div>
+        <div id="cleaner-list" style="margin-top:10px"></div>
+        <div id="cleaner-complete" aria-live="polite" style="margin-top:10px;font-size:12px"></div>
+        <div id="cleaner-history" style="margin-top:10px"></div>
+      </div>
       </details>
 
       <details class="settings-section advanced-settings">
@@ -3063,8 +3073,151 @@ async function vacuumDatabase() {
   } catch (error) { showToast(uiText('压缩失败：') + error); }
   btn.disabled = false;
 }
-async function loadUsageMetrics() {
-  const el = document.getElementById('usage-metrics');
+// ── Agent 磁盘清理（M1：规则扫描+隔离区；隔离≠释放空间，文案诚实） ──────────
+let cleanerItems = [];
+const cleanerCategoryNames = {
+  temp: '临时文件', cache: '包管理缓存', build: '构建产物', log: '旧日志',
+  duplicate: '重复下载', stale: '过期中间产物', empty: '空目录', large: '大文件',
+};
+function cleanerCategoryName(c) { return uiText(cleanerCategoryNames[c] || c); }
+async function runCleanerScan() {
+  const btn = document.getElementById('cleaner-scan-button');
+  const summary = document.getElementById('cleaner-scan-summary');
+  const list = document.getElementById('cleaner-list');
+  const done = document.getElementById('cleaner-complete');
+  const history = document.getElementById('cleaner-history');
+  btn.disabled = true;
+  summary.textContent = uiText('正在扫描…');
+  try {
+    const s = await invoke('cmd_cleaner_scan');
+    const data = await invoke('cmd_list_cleaner_candidates');
+    cleanerItems = data.items || [];
+    summary.textContent = s.candidates
+      ? `${uiText('扫描完成：发现')} ${s.candidates} ${uiText('个候选，共')} ${formatBytes(s.total_bytes)}${s.skipped_links ? ` · ${uiText('跳过链接')} ${s.skipped_links}` : ''}`
+      : uiText('扫描完成：没有发现可清理的垃圾文件');
+    done.innerHTML = '';
+    history.innerHTML = '';
+    renderCleanerList();
+  } catch (error) {
+    summary.textContent = uiText('扫描失败：') + error;
+    cleanerItems = [];
+  }
+  btn.disabled = false;
+}
+function cleanerRow(item) {
+  const label = document.createElement('label');
+  label.style.cssText = 'display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--line,#eee);font-size:12px';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.style.width = 'auto';
+  box.checked = !!item.checked;
+  box.dataset.path = item.path;
+  box.dataset.bytes = item.bytes;
+  box.dataset.risk = item.risk;
+  box.dataset.category = item.category;
+  const text = document.createElement('span');
+  const size = item.bytes ? ` · ${formatBytes(item.bytes)}` : '';
+  text.innerHTML = `<strong>${cleanerCategoryName(item.category)}${size}</strong><br><span style="color:var(--muted)">${String(item.path).replace(/</g,'&lt;')}</span><br><span style="color:var(--muted)">${String(item.reason).replace(/</g,'&lt;')}</span>`;
+  label.append(box, text);
+  return label;
+}
+function renderCleanerList() {
+  const list = document.getElementById('cleaner-list');
+  const safe = cleanerItems.filter(i => i.risk === 'safe' && i.checked);
+  const confirm = cleanerItems.filter(i => !(i.risk === 'safe' && i.checked));
+  list.innerHTML = '';
+  if (!cleanerItems.length) return;
+  for (const item of safe) list.append(cleanerRow(item));
+  if (confirm.length) {
+    const details = document.createElement('details');
+    details.style.marginTop = '6px';
+    const summary = document.createElement('summary');
+    summary.textContent = `${uiText('需要确认的项')}（${confirm.length}）`;
+    details.append(summary);
+    for (const item of confirm) details.append(cleanerRow(item));
+    list.append(details);
+  }
+  const bar = document.createElement('div');
+  bar.style.cssText = 'margin-top:10px;display:flex;gap:8px;align-items:center';
+  const btn = document.createElement('button');
+  btn.className = 'btn btn-primary';
+  btn.textContent = uiText('一键清理（先移入隔离区）');
+  btn.onclick = cleanerQuarantine;
+  bar.append(btn);
+  list.append(bar);
+}
+async function cleanerQuarantine() {
+  const boxes = [...document.querySelectorAll('#cleaner-list input[type=checkbox]:checked')];
+  if (!boxes.length) return;
+  const bytes = boxes.reduce((sum, b) => sum + Number(b.dataset.bytes || 0), 0);
+  if (!confirm(uiText('确认清理所选文件？会先移入隔离区（不释放空间，30 天后真删才真正释放）。'))) return;
+  const done = document.getElementById('cleaner-complete');
+  try {
+    const out = await invoke('cmd_cleaner_quarantine', { paths: boxes.map(b => b.dataset.path) });
+    const okCount = out.quarantined_count || 0;
+    const qBytes = out.quarantined_bytes || 0;
+    let html = `<strong>${uiText('已隔离')} ${okCount} ${uiText('个文件（约')} ${formatBytes(qBytes)}）</strong><br>`;
+    html += `<span style="color:var(--muted)">${uiText('隔离不会立即释放磁盘空间；30 天后真删才真正释放。')}</span><br>`;
+    const safePaths = (out.items || []).filter(i => ['temp','cache','log','duplicate'].includes(i.category)).map(i => i.quarantine_path);
+    if (safePaths.length) {
+      html += `<button class="btn" id="cleaner-purge-now" onclick="cleanerPurgeNow()" style="margin-top:6px">${uiText('立即真删释放空间（安全类）')}</button>`;
+      window.cleanerPurgeCandidates = safePaths;
+    }
+    if ((out.errors || []).length) {
+      html += `<div style="color:var(--muted);margin-top:6px">${uiText('以下文件未能清理（逐项如实列出）：')}${out.errors.map(e => String(e.path).replace(/</g,'&lt;')).join('；')}</div>`;
+    }
+    html += `<div style="margin-top:6px"><a href="#" onclick="renderCleanerHistory();return false" style="color:var(--muted)">${uiText('误删了？查看清理历史并恢复')}</a></div>`;
+    done.innerHTML = html;
+    cleanerItems = [];
+    renderCleanerList();
+    document.getElementById('cleaner-scan-summary').textContent = '';
+  } catch (error) { showToast(uiText('清理失败：') + error); }
+}
+async function cleanerPurgeNow() {
+  const paths = window.cleanerPurgeCandidates || [];
+  if (!paths.length) return;
+  if (!confirm(uiText('确认立即真删？这是不可恢复的删除，完成后才真正释放磁盘空间。'))) return;
+  const btn = document.getElementById('cleaner-purge-now');
+  btn.disabled = true;
+  try {
+    const out = await invoke('cmd_cleaner_purge', { paths });
+    const freed = out.purged_bytes || 0;
+    let html = `<strong>${uiText('实际释放磁盘空间：')}${formatBytes(freed)}</strong>`;
+    if ((out.errors || []).length) html += `<div style="color:var(--muted);margin-top:4px">${uiText('以下文件未能真删：')}${out.errors.map(e => String(e.path).replace(/</g,'&lt;')).join('；')}</div>`;
+    document.getElementById('cleaner-complete').innerHTML = html;
+  } catch (error) { showToast(uiText('清理失败：') + error); btn.disabled = false; }
+}
+async function renderCleanerHistory() {
+  const el = document.getElementById('cleaner-history');
+  try {
+    const rows = await invoke('cmd_list_cleaner_history', { limit: 30 });
+    const quarantineRows = rows.filter(r => r.action === 'quarantine');
+    if (!quarantineRows.length) { el.innerHTML = `<span style="color:var(--muted);font-size:12px">${uiText('清理历史为空')}</span>`; return; }
+    el.innerHTML = `<details style="font-size:12px"><summary>${uiText('清理历史（可恢复）')}（${quarantineRows.length}）</summary><div id="cleaner-history-items"></div></details>`;
+    const box = document.getElementById('cleaner-history-items');
+    for (const r of quarantineRows) {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line,#eee)';
+      const name = document.createElement('span');
+      name.style.cssText = 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+      name.textContent = `${r.item_path} · ${formatBytes(r.bytes)}`;
+      const btn = document.createElement('button');
+      btn.className = 'btn btn-ghost';
+      btn.textContent = uiText('恢复');
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          const out = await invoke('cmd_cleaner_restore', { paths: [r.dest_path] });
+          if ((out.restored || 0) > 0) showToast(uiText('恢复成功')); else showToast(uiText('恢复失败：') + JSON.stringify(out.errors || []));
+        } catch (error) { showToast(uiText('恢复失败：') + error); }
+        btn.disabled = false;
+      };
+      row.append(name, btn);
+      box.append(row);
+    }
+  } catch (error) { el.textContent = uiText('恢复失败：') + error; }
+}
+async function loadUsageMetrics() {  const el = document.getElementById('usage-metrics');
   try {
     const m = await invoke('cmd_get_usage_metrics');
     const days = m.daily_interactions.map(day => `${day.date.slice(5)} ${day.count ? '●' : '○'}`).join('  ');
