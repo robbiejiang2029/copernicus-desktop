@@ -104,6 +104,8 @@ pub const DETAIL_REVOKED: &str = "detail_permission_revoked";
 pub const DETAIL_FOLDER_MISSING: &str = "detail_permission_folder_missing";
 pub const DETAIL_FOLDER_DENIED: &str = "detail_permission_folder_denied";
 pub const DETAIL_NOT_GRANTABLE: &str = "detail_permission_not_grantable";
+/// B10 未知值校验：授权位出现未知 decision 时如实标注，不静默当正常状态。
+pub const DETAIL_UNKNOWN_DECISION: &str = "detail_permission_unknown_decision";
 
 /// 文件夹能力的真实信号：授权后真实读盘得出，不做纯存在性推断。
 /// `Readable` = read_dir 真实成功；`Denied` = 系统拒绝访问（macOS TCC 等）；
@@ -133,8 +135,8 @@ impl FolderSignal {
 /// - 屏幕捕获等不可授权能力：`unsupported_platform`（无恢复动作，只说明原因）；
 /// - 未决定：`connectable`（默认不授权）；
 /// - 已授权但文件夹缺失/未选择：`connectable` + 缺失说明——只有点授权位不算已授权；
-/// - 已授权但系统拒绝读取（macOS TCC 拒绝等）：`temporarily_failed` + 拒绝说明，
-///   前端提供「打开系统设置」入口——不冒充已连接；
+/// - 已授权但系统拒绝读取（macOS TCC 拒绝等）：`system_restricted` + 拒绝说明
+///   （B10 生产路径：系统限制的唯一恢复动作是打开系统设置）——不冒充已连接；
 /// - 已授权且真实可读：`connected`；
 /// - 跳过/撤销：`disconnected`。
 pub fn derive_capability_state(
@@ -157,7 +159,7 @@ pub fn derive_capability_state(
                         (ConnectionState::Connectable, Some(DETAIL_FOLDER_MISSING))
                     }
                     FolderSignal::Denied => (
-                        ConnectionState::TemporarilyFailed,
+                        ConnectionState::SystemRestricted,
                         Some(DETAIL_FOLDER_DENIED),
                     ),
                     FolderSignal::Readable => (ConnectionState::Connected, Some(DETAIL_GRANTED)),
@@ -168,7 +170,10 @@ pub fn derive_capability_state(
         }
         Some("skipped") => (ConnectionState::Disconnected, Some(DETAIL_SKIPPED)),
         Some("revoked") => (ConnectionState::Disconnected, Some(DETAIL_REVOKED)),
-        Some(_) => (ConnectionState::TemporarilyFailed, None),
+        Some(_) => (
+            ConnectionState::TemporarilyFailed,
+            Some(DETAIL_UNKNOWN_DECISION),
+        ),
     }
 }
 
@@ -180,7 +185,10 @@ pub fn valid_decision(decision: &str) -> bool {
 #[allow(dead_code)]
 fn signals_available_for_lint() -> bool {
     // 保持对 connection.rs 信号的引用，便于后续接入系统策略等真实信号。
-    let signals = ConnectionSignals::default();
+    let signals = ConnectionSignals {
+        platform_supported: true,
+        ..Default::default()
+    };
     matches!(derive_state(&signals), ConnectionState::NotDetected)
 }
 
@@ -296,13 +304,30 @@ mod tests {
 
     #[test]
     fn granted_folder_denied_by_system_is_not_connected() {
-        // 系统拒绝读取（macOS TCC 拒绝等）：如实 temporarily_failed + 拒绝说明，
-        // 前端据此提供「打开系统设置」入口；不冒充已连接。
+        // 系统拒绝读取（macOS TCC 拒绝等）：如实 system_restricted + 拒绝说明，
+        // 唯一恢复动作是打开系统设置；不冒充已连接。
         let desktop = find_capability("local.desktop").unwrap();
         let (state, detail) =
             derive_capability_state(desktop, Some(&grant("granted")), FolderSignal::Denied);
-        assert_eq!(state, ConnectionState::TemporarilyFailed);
+        assert_eq!(state, ConnectionState::SystemRestricted);
+        assert_eq!(
+            state.recovery_action().map(|action| action.as_str()),
+            Some("open_system_settings")
+        );
         assert_eq!(detail, Some(DETAIL_FOLDER_DENIED));
+    }
+
+    #[test]
+    fn unknown_decision_is_flagged_not_silently_normal() {
+        // B10：未知授权位取值如实 temporarily_failed + 未知值说明。
+        let desktop = find_capability("local.desktop").unwrap();
+        let (state, detail) = derive_capability_state(
+            desktop,
+            Some(&grant("always")),
+            FolderSignal::Readable,
+        );
+        assert_eq!(state, ConnectionState::TemporarilyFailed);
+        assert_eq!(detail, Some(DETAIL_UNKNOWN_DECISION));
     }
 
     #[test]

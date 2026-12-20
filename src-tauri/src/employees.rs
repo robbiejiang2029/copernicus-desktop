@@ -25,17 +25,31 @@ pub enum TaskStatus {
     Cancelled,
 }
 
+impl TaskStatus {
+    /// B10 未知值校验：已知任务状态全集（写侧与读侧共用同一口径）。
+    pub fn is_known(value: &str) -> bool {
+        matches!(
+            value,
+            "pending" | "running" | "wait_approval" | "done" | "completed" | "failed"
+                | "cancelled"
+        )
+    }
+}
+
 impl FromStr for TaskStatus {
     type Err = ();
     fn from_str(s: &str) -> Result<Self, Self::Err> {
+        // B10：未知状态如实 Err，不再静默当 pending（会让任务永远“待处理”）；
+        // 读侧调用方把未知值呈现为 failed 并保留原始记录可查。
         Ok(match s {
+            "pending" => TaskStatus::Pending,
             "running" => TaskStatus::Running,
             "wait_approval" => TaskStatus::WaitApproval,
             // B12：历史 CLI 任务曾写 completed，与枚举 done 不一致；读侧兼容旧行，写侧已统一 done。
             "done" | "completed" => TaskStatus::Done,
             "failed" => TaskStatus::Failed,
             "cancelled" => TaskStatus::Cancelled,
-            _ => TaskStatus::Pending,
+            _ => return Err(()),
         })
     }
 }
@@ -136,7 +150,17 @@ pub fn employee_system_prompt(id: &str, mode: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{employee_system_prompt, route_intent};
+    use super::{employee_system_prompt, route_intent, TaskStatus};
+    use std::str::FromStr;
+
+    #[test]
+    fn unknown_task_status_is_rejected_not_pending() {
+        assert!(TaskStatus::from_str("pending").is_ok());
+        assert!(TaskStatus::from_str("completed").is_ok());
+        assert!(TaskStatus::from_str("mystery").is_err());
+        assert!(TaskStatus::is_known("wait_approval"));
+        assert!(!TaskStatus::is_known("mystery"));
+    }
 
     #[test]
     fn roles_are_hints_not_hard_boundaries() {

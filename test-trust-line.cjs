@@ -38,15 +38,21 @@ ok(gate.includes('async fn wait_task_interrupted('),
 
 const spawnEnd = daemon.indexOf('fn should_defer_update(');
 const spawn = daemon.slice(spawnStart, spawnEnd);
-ok(spawn.includes('task_execution_gate(&db, &task_id, &space)'),
-   '模型任务执行前应查闸门（暂停不发调用、停止直接放弃）');
-ok(spawn.includes('tokio::select!') &&
-   spawn.includes('wait_task_interrupted(app.clone(), task_id.clone(), space.clone(), true)'),
+// 派活多步后闸门在单步执行 run_task_model_step 内，计划与每一步共用。
+const stepStart = daemon.indexOf('async fn run_task_model_step(');
+ok(stepStart > 0 && stepStart < spawnStart, '单步执行应定义在 spawn_task_execution 之前');
+const step = daemon.slice(stepStart, spawnStart);
+ok(step.includes('task_execution_gate(&db, task_id, space)'),
+   '模型任务每步执行前应查闸门（暂停不发调用、停止直接放弃）');
+ok(step.includes('tokio::select!') &&
+   step.includes('wait_task_interrupted(app.clone(), task_id.to_string(), space.to_string(), true)'),
    '模型调用中应 select 监听暂停/停止并丢弃在途请求');
-ok(spawn.includes('"task_execution_interrupted"'),
+ok(step.includes('"task_execution_interrupted"'),
    '打断应写审计，如实记录');
-ok(spawn.indexOf('task_execution_gate') < spawn.indexOf('chat_with_risk'),
+ok(step.indexOf('task_execution_gate') < step.indexOf('chat_with_risk'),
    '闸门检查必须在模型调用之前');
+ok(spawn.includes('run_task_model_step('),
+   '派活多步应经单步闸门执行，不绕过暂停/停止');
 
 const cliStart = daemon.indexOf('async fn run_cli_adapter(');
 const cli = daemon.slice(cliStart, cliStart + 9000);

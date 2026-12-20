@@ -1283,6 +1283,9 @@ fn db_status_to_connection_state(value: &str) -> Option<crate::connection::Conne
         "ready" | "empty" | "synced" => Some(ConnectionState::Connected),
         "not_tested" => Some(ConnectionState::Authorized),
         "permission_limited" => Some(ConnectionState::PermissionLimited),
+        // B10：曾 ready 的通道复测发现 scope 被收回 = 权限已变化（独立生产路径）。
+        "permission_changed" => Some(ConnectionState::PermissionChanged),
+        "syncing" => Some(ConnectionState::Syncing),
         "auth_failed" => Some(ConnectionState::AuthorizationExpired),
         "error" => Some(ConnectionState::TemporarilyFailed),
         "disconnected" => Some(ConnectionState::Disconnected),
@@ -1293,10 +1296,12 @@ fn db_status_to_connection_state(value: &str) -> Option<crate::connection::Conne
 /// 状态机跳转校验的生产接线（Issue #4-5）：连接器/通道状态落库前先过统一状态机。
 /// 两侧都已知且发生实际变化时才校验；重测/重复同步（状态未变）不算跳转。
 fn ensure_status_transition(old: &str, new: &str) -> Result<(), String> {
-    let (Some(from), Some(to)) = (
-        db_status_to_connection_state(old),
-        db_status_to_connection_state(new),
-    ) else {
+    // B10 未知值校验：新状态必须是已知值，未知值拒绝落库（写侧 fail-closed）；
+    // 旧状态未知（历史脏数据）允许写入已知新状态修复，不阻塞真实修复路径。
+    let Some(to) = db_status_to_connection_state(new) else {
+        return Err(format!("未知连接状态，拒绝落库：{new}"));
+    };
+    let Some(from) = db_status_to_connection_state(old) else {
         return Ok(());
     };
     if from == to {
@@ -2528,6 +2533,10 @@ pub async fn cmd_test_channel_config(
             crate::connection::ChannelFailureKind::Transient => ("error", false),
         },
         None => match redacted_note {
+            // B10：此前全通（ready）复测发现 scope 未开通，说明权限被收回/
+            // 调整，如实落 permission_changed，恢复动作是重新确认权限，
+            // 与从未开通的 permission_limited 区分。
+            Some(_) if old_status == "ready" => ("permission_changed", false),
             Some(_) => ("permission_limited", false),
             None => ("ready", false),
         },
@@ -2720,12 +2729,15 @@ fn connector_signals(
 ) -> crate::connection::ConnectionSignals {
     crate::connection::ConnectionSignals {
         platform_supported: true,
+        detected: true,
         enabled,
         authorized: path_ok,
+        // B10 未知值校验：未知历史 status 如实按测试失败呈现（带 detail_key），
+        // 不静默当未测试。
         tested_ok: match status {
             "ready" | "empty" | "synced" => Some(true),
-            "error" => Some(false),
-            _ => None,
+            "not_tested" => None,
+            _ => Some(false),
         },
         ..Default::default()
     }
@@ -2739,25 +2751,49 @@ fn channel_signals(
     enabled: bool,
     status: &str,
     has_secret: bool,
+    syncing: bool,
 ) -> crate::connection::ConnectionSignals {
     crate::connection::ConnectionSignals {
         platform_supported: true,
+        detected: true,
         enabled,
         authorized: has_secret,
         awaiting_authorization: !has_secret,
         authorization_expired: has_secret && status == "auth_failed",
         permission_limited: has_secret && status == "permission_limited",
+        // B10 生产路径：ready 后 scope 被收回（复测落 permission_changed）。
+        permission_changed: has_secret && status == "permission_changed",
+        // B10 生产路径：source_sync_state 正在同步（真实同步进行中）。
+        syncing: has_secret && syncing,
         tested_ok: if has_secret {
             match status {
                 "ready" => Some(true),
-                "error" => Some(false),
-                _ => None,
+                "not_tested" => None,
+                // error 与未知历史值都如实按失败呈现，不静默当未测试。
+                _ => Some(false),
             }
         } else {
             None
         },
         ..Default::default()
     }
+}
+
+/// 通道/连接器 status 是否为已知值；未知值在连接总览带 detail_key 如实标注。
+fn known_connection_status(status: &str) -> bool {
+    matches!(
+        status,
+        "ready"
+            | "empty"
+            | "synced"
+            | "not_tested"
+            | "permission_limited"
+            | "permission_changed"
+            | "auth_failed"
+            | "error"
+            | "disconnected"
+            | "syncing"
+    )
 }
 
 fn local_connector_path_ok(path: &str) -> Result<bool, String> {
@@ -2781,8 +2817,13 @@ fn connection_object_from_connector(config: ConnectorConfig) -> Result<Connectio
         path_ok,
     ));
     // 空文件夹说明使用稳定键名交给 UI 本地化，不硬编码界面文案。
-    let detail_key =
-        (config.status == "empty").then(|| "detail_connector_empty_folder".to_string());
+    let detail_key = if config.status == "empty" {
+        Some("detail_connector_empty_folder".to_string())
+    } else if !known_connection_status(&config.status) {
+        Some("detail_unknown_status".to_string())
+    } else {
+        None
+    };
     Ok(ConnectionObject {
         id: config.id,
         kind: "application".into(),
@@ -2797,11 +2838,15 @@ fn connection_object_from_connector(config: ConnectorConfig) -> Result<Connectio
     })
 }
 
-fn connection_object_from_channel(config: ChannelConfig) -> ConnectionObject {
+fn connection_object_from_channel(
+    config: ChannelConfig,
+    syncing: bool,
+) -> ConnectionObject {
     let state = crate::connection::derive_state(&channel_signals(
         config.enabled,
         &config.status,
         config.has_secret,
+        syncing,
     ));
     // 诚实状态（Issue #4-4）：在线通道本版只有认证测试，没有数据同步。
     // 认证通过不冒充"已连接"，如实降级为"仅认证通过"。
@@ -2820,7 +2865,8 @@ fn connection_object_from_channel(config: ChannelConfig) -> ConnectionObject {
         state: state.as_str().into(),
         recovery_action: state.recovery_action().map(|action| action.as_str().into()),
         detail: config.last_error,
-        detail_key: None,
+        detail_key: (!known_connection_status(&config.status))
+            .then(|| "detail_unknown_status".to_string()),
     }
 }
 
@@ -2830,7 +2876,17 @@ fn connection_objects(db: &Connection) -> Result<Vec<ConnectionObject>, String> 
         objects.push(connection_object_from_connector(config)?);
     }
     for config in list_channel_configs(db)? {
-        objects.push(connection_object_from_channel(config));
+        // B10：同步进行中是真实信号（source_sync_state.status='syncing'），
+        // 连接总览如实显示同步中；无该表/无记录按未同步。
+        let syncing = db
+            .query_row(
+                "SELECT status FROM source_sync_state WHERE source_id=?1",
+                [&config.id],
+                |row| row.get::<_, String>(0),
+            )
+            .map(|status| status == "syncing")
+            .unwrap_or(false);
+        objects.push(connection_object_from_channel(config, syncing));
     }
     Ok(objects)
 }
@@ -2948,7 +3004,14 @@ fn capability_views_with_home(
                 .recovery_action()
                 .map(|action| action.as_str().to_string()),
             detail_key: detail_key.map(|key| key.to_string()),
-            folder: grant.and_then(|record| record.folder),
+            // 撤销后保留的路径只供拦截索引，不作为“已选文件夹”展示。
+            folder: grant.and_then(|record| {
+                if record.decision == "granted" {
+                    record.folder
+                } else {
+                    None
+                }
+            }),
         });
     }
     Ok(views)
@@ -3018,6 +3081,115 @@ pub struct PermissionGrantOutcome {
     pub entries_seen: Option<u64>,
     /// 系统拒绝读取时为 detail_permission_folder_denied，前端提供打开系统设置入口。
     pub detail_key: Option<String>,
+    /// B2 撤销联动：撤销/跳过文件夹授权时真实清理的已索引派生条目数；
+    /// 非文件夹能力或授权动作为 None。源文件不动，只删本机派生数据。
+    pub purged_documents: Option<usize>,
+}
+
+/// B2：文件夹能力对应的真实目录（自定义=此前记录的路径；桌面/文档/下载=
+/// 主目录下默认路径）。撤销/跳过时据此联动清理已索引派生数据。
+fn capability_folder_path(
+    capability: &crate::permissions::PermissionCapability,
+    recorded_folder: Option<&str>,
+    home: Option<&std::path::Path>,
+) -> Option<std::path::PathBuf> {
+    if capability.kind != "folder" {
+        return None;
+    }
+    match recorded_folder {
+        Some(path) => Some(std::path::PathBuf::from(path)),
+        None => home.and_then(|home| folder_default_path(capability, home)),
+    }
+}
+
+/// B2 撤销联动清理：删除该文件夹下已索引的派生数据（正文/向量/本体文件节点），
+/// 源文件不动。已登记为索引来源的目录走 remove_indexed_root（含嵌套来源与
+/// 扫描状态清理、被其他存活来源覆盖的文档保留）；未登记但正文已在库中的
+/// （经父目录索引）逐条 remove_indexed_path。返回真实清理条目数。
+fn purge_indexed_under_folder(
+    db: &mut Connection,
+    folder: &std::path::Path,
+) -> Result<usize, String> {
+    let canonical = folder
+        .canonicalize()
+        .unwrap_or_else(|_| folder.to_path_buf());
+    let registered: Vec<String> = {
+        let mut stmt = db
+            .prepare("SELECT path FROM indexed_roots")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?
+            .filter_map(|r| r.ok())
+            .filter(|path| std::path::Path::new(path).starts_with(&canonical))
+            .collect();
+        rows
+    };
+    let mut purged = 0usize;
+    if !registered.is_empty() {
+        // 父目录先清会连带嵌套来源；逐个尝试，已被连带删除的如实跳过。
+        for root in &registered {
+            match remove_indexed_root(db, std::path::Path::new(root)) {
+                Ok(count) => purged += count,
+                Err(error) if error.contains("未注册") => {}
+                Err(error) => return Err(error),
+            }
+        }
+        return Ok(purged);
+    }
+    // 无登记来源：正文可能经父目录索引进来，逐条清派生数据，
+    // 搜索/聊天证据随之阻断（indexed_documents 是正文读取来源）。
+    let paths: Vec<String> = {
+        let mut stmt = db
+            .prepare("SELECT path FROM indexed_documents")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?
+            .filter_map(|r| r.ok())
+            .filter(|path| std::path::Path::new(path).starts_with(&canonical))
+            .collect();
+        rows
+    };
+    if paths.is_empty() {
+        return Ok(0);
+    }
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    for path in &paths {
+        remove_indexed_path(&tx, path)?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(paths.len())
+}
+
+/// B2 读取拦截：目标目录位于已撤销/已跳过的文件夹授权范围内时拒绝索引，
+/// 返回命中的能力 id。重新授权后自然放行；未表态（无记录）不拦截，
+/// 保持「能不授权就不授权、直接扫」的既有路径。
+fn folder_grant_blocks_index(
+    db: &Connection,
+    target: &std::path::Path,
+    home: Option<&std::path::Path>,
+) -> Option<&'static str> {
+    for capability in crate::permissions::CAPABILITIES {
+        if capability.kind != "folder" {
+            continue;
+        }
+        let Some(grant) = load_grant(db, capability.capability_id).ok().flatten() else {
+            continue;
+        };
+        if !matches!(grant.decision.as_str(), "revoked" | "skipped") {
+            continue;
+        }
+        if let Some(folder) =
+            capability_folder_path(capability, grant.folder.as_deref(), home)
+        {
+            let canonical = folder.canonicalize().unwrap_or(folder);
+            if target.starts_with(&canonical) {
+                return Some(capability.capability_id);
+            }
+        }
+    }
+    None
 }
 
 #[tauri::command]
@@ -3037,13 +3209,58 @@ pub async fn cmd_set_permission_grant(
     }
     let folder_path = resolve_grant_folder(capability.capability_id, &decision, folder.as_deref())?;
     let daemon = app.state::<Daemon>();
-    let db = daemon.db.lock().unwrap();
+    let mut db = daemon.db.lock().unwrap();
+    // B2：撤销/跳过前先记住此前授权的真实目录（写授权位会清 note 路径）。
+    let previous_folder = load_grant(&db, capability.capability_id)?
+        .and_then(|record| record.folder);
+    // B2：自定义文件夹撤销/跳过保留此前路径记录，folder_grant_blocks_index
+    // 据此阻断再次索引；视图层在非 granted 时不展示该路径（见 capability_views）。
+    let note_to_store = if decision != "granted" && capability.capability_id == "local.custom_folder" {
+        previous_folder.clone()
+    } else {
+        folder_path.clone()
+    };
     db.execute(
         "INSERT INTO permission_grants(capability_id,decision,note,updated_at) VALUES(?1,?2,?3,datetime('now'))
          ON CONFLICT(capability_id) DO UPDATE SET decision=excluded.decision, note=excluded.note, updated_at=excluded.updated_at",
-        rusqlite::params![capability.capability_id, decision, folder_path],
+        rusqlite::params![capability.capability_id, decision, note_to_store],
     )
     .map_err(|error| error.to_string())?;
+    // B2 撤销联动：文件夹授权撤销/跳过即清理该目录已索引派生数据并阻断
+    // 后续索引（folder_grant_blocks_index）；源文件不动。清理失败如实报错，
+    // 不让用户以为已撤干净。自定义文件夹撤销后路径记录已清，清理范围以
+    // 此前记录为准；桌面/文档/下载以默认目录为准。
+    let home_for_purge = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .ok()
+        .map(std::path::PathBuf::from);
+    let purged_documents = if decision != "granted" && capability.kind == "folder" {
+        match capability_folder_path(
+            capability,
+            previous_folder.as_deref(),
+            home_for_purge.as_deref(),
+        ) {
+            Some(folder) => {
+                let purged = purge_indexed_under_folder(&mut db, &folder).map_err(|error| {
+                    format!("授权已撤销，但已索引数据清理失败：{error}")
+                })?;
+                write_audit(
+                    &db,
+                    "folder_grant_revoked_purge",
+                    &format!(
+                        "capability={}; decision={decision}; folder={}; purged={purged}",
+                        capability.capability_id,
+                        folder.display()
+                    ),
+                    &RiskLevel::L1,
+                );
+                Some(purged)
+            }
+            None => Some(0),
+        }
+    } else {
+        None
+    };
     // 授权即真实读盘回赠：计数顶层条目（macOS 上此读取触发 TCC 弹窗）；
     // 被系统拒绝时如实返回拒绝说明键，不冒充授权成功。
     let home = std::env::var("USERPROFILE")
@@ -3065,6 +3282,7 @@ pub async fn cmd_set_permission_grant(
         } else {
             None
         },
+        purged_documents,
     })
 }
 
@@ -3457,6 +3675,7 @@ fn device_view_from_row(row: DeviceRow, local_identity_present: bool) -> DeviceO
         || (!row.is_local && row.platform.trim().is_empty() && row.arch.trim().is_empty());
     let signals = crate::connection::ConnectionSignals {
         platform_supported: true,
+        detected: true,
         enabled: !row.removed,
         authorized: true,
         tested_ok: Some(true),
@@ -4001,17 +4220,17 @@ mod connection_object_tests {
     fn channel_signals_follow_secret_and_test_status() {
         // 无凭证 → 等待授权，测试状态不参与推导。
         assert_eq!(
-            derive_state(&channel_signals(true, "error", false)),
+            derive_state(&channel_signals(true, "error", false, false)),
             ConnectionState::AwaitingAuthorization
         );
         // 有凭证且测试通过 → 已连接。
         assert_eq!(
-            derive_state(&channel_signals(true, "ready", true)),
+            derive_state(&channel_signals(true, "ready", true, false)),
             ConnectionState::Connected
         );
         // 有凭证但测试失败 → 暂时失败。
         assert_eq!(
-            derive_state(&channel_signals(true, "error", true)),
+            derive_state(&channel_signals(true, "error", true, false)),
             ConnectionState::TemporarilyFailed
         );
     }
@@ -4526,7 +4745,10 @@ async fn wait_task_interrupted(
 
 #[cfg(test)]
 mod trust_gate_tests {
-    use super::{finish_agent_task, init_schema, task_execution_gate, TaskExecutionGate};
+    use super::{
+        finish_agent_task, folder_grant_blocks_index, init_schema, purge_indexed_under_folder,
+        task_execution_gate, TaskExecutionGate,
+    };
     use rusqlite::Connection;
 
     fn db_with_task(status: &str, paused: i64) -> Connection {
@@ -4567,6 +4789,72 @@ mod trust_gate_tests {
     }
 
     #[test]
+    fn revoking_folder_purges_indexed_data_and_blocks_reindex() {
+        // B2：撤销文件夹授权联动清理已索引派生数据，源文件不动；
+        // 撤销后再次索引同一目录被拦截，重新授权后放行。
+        let dir = std::env::temp_dir().join(format!("cop-b2-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "正文").unwrap();
+        let root = dir.canonicalize().unwrap();
+        let mut db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        crate::semantic::ensure_index_tables(&db).unwrap();
+        db.execute(
+            "INSERT INTO indexed_roots(path,indexed_at) VALUES(?1,'now')",
+            [root.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO indexed_documents(path,content,indexed_at) VALUES(?1,'正文','now')",
+            [file.canonicalize().unwrap().to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO permission_grants(capability_id,decision,note,updated_at)
+             VALUES('local.custom_folder','revoked',?1,'now')",
+            [root.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        assert_eq!(purge_indexed_under_folder(&mut db, &root).unwrap(), 1);
+        let docs: i64 = db
+            .query_row("SELECT COUNT(*) FROM indexed_documents", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(docs, 0, "撤销后已索引正文必须清掉，搜索随之阻断");
+        assert!(file.exists(), "源文件不动");
+        assert_eq!(
+            folder_grant_blocks_index(&db, &root, None),
+            Some("local.custom_folder"),
+            "撤销后再次索引应被拦截"
+        );
+        db.execute(
+            "UPDATE permission_grants SET decision='granted' WHERE capability_id='local.custom_folder'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(folder_grant_blocks_index(&db, &root, None), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn purge_without_registered_root_still_clears_documents() {
+        // B2：正文经父目录索引、本身未登记来源时，撤销也要清掉。
+        let dir = std::env::temp_dir().join(format!("cop-b2b-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = dir.canonicalize().unwrap();
+        let mut db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        crate::semantic::ensure_index_tables(&db).unwrap();
+        db.execute(
+            "INSERT INTO indexed_documents(path,content,indexed_at) VALUES(?1,'正文','now')",
+            [root.join("x.txt").to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        assert_eq!(purge_indexed_under_folder(&mut db, &root).unwrap(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn completed_terminal_status_is_normalized_to_done() {
         // B12：写侧归一 + 存量迁移，终态只认 done。
         let db = db_with_task("running", 0);
@@ -4585,6 +4873,76 @@ mod trust_gate_tests {
     }
 }
 
+/// 单次模型调用的执行结果：完成（路由+回复）或被暂停/停止打断。
+enum TaskModelStep {
+    Done(String, Result<String, String>),
+    Stopped,
+}
+
+/// 派活多步的单步执行：派发前查暂停/停止闸门（暂停不发调用、等恢复），
+/// 调用中 select 监听（暂停/停止丢弃在途请求，真打断不计费等待）；
+/// 暂停恢复后重跑同一步，停止直接放弃。计划拆解与每一步共用此路径。
+async fn run_task_model_step(
+    app: &AppHandle,
+    task_id: &str,
+    space: &str,
+    employee: &str,
+    assistant_mode: &str,
+    risk: &RiskLevel,
+    prompt: String,
+) -> TaskModelStep {
+    loop {
+        loop {
+            let gate = {
+                let daemon = app.state::<Daemon>();
+                let db = daemon.db.lock().unwrap();
+                task_execution_gate(&db, task_id, space)
+            };
+            match gate {
+                TaskExecutionGate::Run => break,
+                TaskExecutionGate::Stopped => return TaskModelStep::Stopped,
+                TaskExecutionGate::Paused => {
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+            }
+        }
+        let sys_prompt = employee_system_prompt(employee, assistant_mode);
+        let execution = async {
+            let daemon = app.state::<Daemon>();
+            let router = daemon.router.lock().await;
+            let history = [
+                ("system".into(), sys_prompt),
+                ("user".into(), prompt.clone()),
+            ];
+            let route = router.route_for(&history, risk.as_str()).to_string();
+            (route, router.chat_with_risk(&history, risk.as_str()).await)
+        };
+        tokio::select! {
+            finished = execution => return TaskModelStep::Done(finished.0, finished.1),
+            gate = wait_task_interrupted(app.clone(), task_id.to_string(), space.to_string(), true) => {
+                let daemon = app.state::<Daemon>();
+                let db = daemon.db.lock().unwrap();
+                write_audit(
+                    &db,
+                    "task_execution_interrupted",
+                    &format!("task_id={task_id}; gate={gate:?}; 在途模型请求已丢弃"),
+                    risk,
+                );
+                if gate == TaskExecutionGate::Stopped {
+                    return TaskModelStep::Stopped;
+                }
+                // Paused：回到等待循环，恢复后重跑同一步。
+                continue;
+            }
+        }
+    }
+}
+
+/// 派活多步最小版（Issue #10）：一句话目标 → 计划拆解（模型拆、失败确定性
+/// 兜底并如实标注）→ 逐步骤接力执行（每步带前步产出、步间查暂停/停止）→
+/// 成果落真实 Markdown 文件 → attach 回链 + 验证记录（文件存在/字节/步数）。
+/// 任一步模型失败：任务 failed，已完成步骤与错误如实写入结果与验证记录，
+/// 不冒充完成、不丢已做的工作。
 fn spawn_task_execution(
     app: AppHandle,
     task_id: String,
@@ -4620,76 +4978,233 @@ fn spawn_task_execution(
                 return;
             }
         }
-        // B3：派发前与模型调用中都查暂停/停止标志。暂停=不发调用等恢复；
-        // 调用中暂停/停止=丢弃在途请求（真打断，不再等它跑完计费），
-        // 暂停恢复后重新执行，停止则直接放弃、结果不覆盖 cancelled。
-        let (route, result) = loop {
-            loop {
-                let gate = {
-                    let daemon = app.state::<Daemon>();
-                    let db = daemon.db.lock().unwrap();
-                    task_execution_gate(&db, &task_id, &space)
-                };
-                match gate {
-                    TaskExecutionGate::Run => break,
-                    TaskExecutionGate::Stopped => return,
-                    TaskExecutionGate::Paused => {
-                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                    }
+        // ① 计划拆解：模型拆计划；模型不可用/格式不可解析时确定性兜底，
+        // 来源写审计并在结果中如实标注，不冒充模型计划。
+        let (steps, plan_source) = match run_task_model_step(
+            &app,
+            &task_id,
+            &space,
+            &employee,
+            &assistant_mode,
+            &risk,
+            crate::task_plan::plan_prompt(&input),
+        )
+        .await
+        {
+            TaskModelStep::Stopped => return,
+            TaskModelStep::Done(route, Ok(reply)) => {
+                let daemon = app.state::<Daemon>();
+                let db = daemon.db.lock().unwrap();
+                record_model_call(&db, "task", &route, true);
+                match crate::task_plan::parse_plan(&reply) {
+                    Some(steps) => (steps, "model"),
+                    None => (crate::task_plan::fallback_steps(&input), "fallback_unparsed"),
                 }
             }
-            let sys_prompt = employee_system_prompt(&employee, &assistant_mode);
-            let execution = async {
+            TaskModelStep::Done(route, Err(_)) => {
                 let daemon = app.state::<Daemon>();
-                let router = daemon.router.lock().await;
-                let history = [
-                    ("system".into(), sys_prompt),
-                    ("user".into(), format!("用户的指令：{input}")),
-                ];
-                let route = router.route_for(&history, risk.as_str()).to_string();
-                (route, router.chat_with_risk(&history, risk.as_str()).await)
-            };
-            tokio::select! {
-                finished = execution => break finished,
-                gate = wait_task_interrupted(app.clone(), task_id.clone(), space.clone(), true) => {
+                let db = daemon.db.lock().unwrap();
+                record_model_call(&db, "task", &route, false);
+                (crate::task_plan::fallback_steps(&input), "fallback_model_error")
+            }
+        };
+        {
+            let daemon = app.state::<Daemon>();
+            let db = daemon.db.lock().unwrap();
+            let _ = set_task_goal_in_space(&db, &task_id, &input, Some(steps.clone()), &space);
+            write_audit(
+                &db,
+                "task_plan_created",
+                &format!(
+                    "task_id={task_id}; source={plan_source}; steps={}",
+                    steps.len()
+                ),
+                &risk,
+            );
+        }
+        // ② 逐步骤接力执行。
+        let mut outputs: Vec<(String, String)> = Vec::new();
+        for (index, step) in steps.iter().enumerate() {
+            {
+                let daemon = app.state::<Daemon>();
+                let db = daemon.db.lock().unwrap();
+                let _ = db.execute(
+                    "UPDATE tasks SET result=?1,updated_at=?2 WHERE id=?3 AND space=?4 AND status='running'",
+                    rusqlite::params![
+                        format!("正在执行第 {}/{} 步：{step}", index + 1, steps.len()),
+                        chrono::Utc::now().to_rfc3339(),
+                        task_id,
+                        space
+                    ],
+                );
+            }
+            app.emit(
+                "task-updated",
+                serde_json::json!({
+                    "id": task_id, "status": "running", "space": space,
+                    "step": index + 1, "total_steps": steps.len(), "step_title": step,
+                }),
+            )
+            .ok();
+            let prompt = crate::task_plan::step_prompt(&input, &steps, index, &outputs);
+            match run_task_model_step(
+                &app,
+                &task_id,
+                &space,
+                &employee,
+                &assistant_mode,
+                &risk,
+                prompt,
+            )
+            .await
+            {
+                TaskModelStep::Stopped => return,
+                TaskModelStep::Done(route, Ok(reply)) => {
                     let daemon = app.state::<Daemon>();
                     let db = daemon.db.lock().unwrap();
+                    record_model_call(&db, "task", &route, true);
+                    outputs.push((step.clone(), reply));
+                }
+                TaskModelStep::Done(route, Err(error)) => {
+                    let now = chrono::Utc::now().to_rfc3339();
+                    let done_note = if outputs.is_empty() {
+                        "尚未完成任何步骤".to_string()
+                    } else {
+                        format!(
+                            "已完成 {}/{} 步：{}",
+                            outputs.len(),
+                            steps.len(),
+                            outputs
+                                .iter()
+                                .map(|(title, _)| title.as_str())
+                                .collect::<Vec<_>>()
+                                .join("；")
+                        )
+                    };
+                    let result_text = format!(
+                        "第 {}/{} 步「{step}」执行失败：{error}\n{done_note}",
+                        index + 1,
+                        steps.len()
+                    );
+                    let daemon = app.state::<Daemon>();
+                    let db = daemon.db.lock().unwrap();
+                    record_model_call(&db, "task", &route, false);
+                    let _ = record_task_verification_in_space(
+                        &db,
+                        &task_id,
+                        "多步执行核对",
+                        &format!("失败于第 {} 步；{done_note}", index + 1),
+                        &space,
+                    );
+                    if !matches!(db.execute(
+                        "UPDATE tasks SET status='failed',result=?1,updated_at=?2 WHERE id=?3 AND space=?4 AND status='running'",
+                        rusqlite::params![result_text, now, task_id, space],
+                    ), Ok(1)) { return; }
                     write_audit(
                         &db,
-                        "task_execution_interrupted",
-                        &format!("task_id={task_id}; gate={gate:?}; 在途模型请求已丢弃"),
+                        "task_finished",
+                        &format!("task_id={task_id}; status=failed; step={}", index + 1),
                         &risk,
                     );
-                    if gate == TaskExecutionGate::Stopped {
-                        return;
-                    }
-                    // Paused：回到等待循环，恢复后重新执行原指令。
-                    continue;
+                    app.emit(
+                        "task-updated",
+                        serde_json::json!({"id": task_id, "status": "failed", "space": space, "deferred": false}),
+                    )
+                    .ok();
+                    return;
                 }
             }
-        };
+        }
+        // ③ 成果落真实文件 + attach 回链 + 验证记录。落文件失败如实记验证，
+        // 任务结果仍给出全部步骤产出，不指向不存在的产物。
         let now = chrono::Utc::now().to_rfc3339();
-        let (status, result_text) = match result {
-            Ok(reply) => ("done", reply),
-            Err(error) => ("failed", error),
+        let artifact_text =
+            crate::task_plan::compose_artifact(&input, &steps, &outputs, &now);
+        let artifact_path = {
+            let daemon = app.state::<Daemon>();
+            daemon
+                .db_path
+                .parent()
+                .map(|dir| {
+                    dir.join("artifacts")
+                        .join(crate::task_plan::artifact_filename(&task_id, &input))
+                })
+                .unwrap_or_else(|| {
+                    std::path::PathBuf::from(crate::task_plan::artifact_filename(
+                        &task_id, &input,
+                    ))
+                })
         };
+        let artifact_outcome = match artifact_path.parent() {
+            Some(dir) => std::fs::create_dir_all(dir)
+                .and_then(|_| std::fs::write(&artifact_path, &artifact_text)),
+            None => std::fs::write(&artifact_path, &artifact_text),
+        };
+        let (artifact_note, verification_result) = match artifact_outcome {
+            Ok(()) => {
+                let path_text = artifact_path.to_string_lossy().to_string();
+                let daemon = app.state::<Daemon>();
+                let db = daemon.db.lock().unwrap();
+                match attach_task_artifact_in_space(
+                    &db, &task_id, &path_text, "markdown", &space,
+                ) {
+                    Ok(()) => (
+                        format!("成果文件：{path_text}"),
+                        format!(
+                            "产物文件真实存在：{path_text}（{} 字节，含 {} 步产出）",
+                            artifact_text.len(),
+                            outputs.len()
+                        ),
+                    ),
+                    Err(error) => (
+                        format!("成果文件已写入 {path_text}，但回链失败：{error}"),
+                        format!("产物文件存在但回链失败：{error}"),
+                    ),
+                }
+            }
+            Err(error) => (
+                format!("成果文件写入失败：{error}（步骤产出见下方）"),
+                format!("产物文件写入失败：{error}"),
+            ),
+        };
+        let plan_note = if plan_source == "model" {
+            format!("计划 {} 步（模型拆解）", steps.len())
+        } else {
+            format!("计划 {} 步（系统兜底拆解）", steps.len())
+        };
+        let result_text = format!(
+            "已完成全部 {} 步。{plan_note}。{artifact_note}\n\n{}",
+            steps.len(),
+            outputs
+                .iter()
+                .enumerate()
+                .map(|(i, (step, output))| format!("第{}步「{step}」：\n{}", i + 1, output.trim()))
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        );
         let deferred = {
             let daemon = app.state::<Daemon>();
             let db = daemon.db.lock().unwrap();
-            record_model_call(&db, "task", &route, status == "done");
+            let _ = record_task_verification_in_space(
+                &db,
+                &task_id,
+                "产物文件核对",
+                &verification_result,
+                &space,
+            );
             if !matches!(db.execute(
-                "UPDATE tasks SET status=?1,result=?2,updated_at=?3 WHERE id=?4 AND space=?5 AND status='running'",
-                rusqlite::params![status, result_text, now, task_id, space],
+                "UPDATE tasks SET status='done',result=?1,updated_at=?2 WHERE id=?3 AND space=?4 AND status='running'",
+                rusqlite::params![result_text, now, task_id, space],
             ), Ok(1)) { return; }
             write_audit(
                 &db,
                 "task_finished",
-                &format!("task_id={task_id}; status={status}"),
+                &format!("task_id={task_id}; status=done; steps={}", steps.len()),
                 &risk,
             );
             let _ = Brain::extract_from_text_in_space(&db, &input, &space);
-            let deferred = should_defer_update(&assistant_mode, &input, status)
-                || (status == "done" && space != crate::brain::selected_ontology_space(&db));
+            let deferred = should_defer_update(&assistant_mode, &input, "done")
+                || space != crate::brain::selected_ontology_space(&db);
             if deferred {
                 let _ = db.execute(
                     "INSERT OR IGNORE INTO deferred_updates(task_id,summary,created_at,space) VALUES(?1,?2,?3,?4)",
@@ -4702,9 +5217,10 @@ fn spawn_task_execution(
             "task-updated",
             serde_json::json!({
                 "id": task_id,
-                "status": status,
+                "status": "done",
                 "space": space,
                 "deferred": deferred,
+                "total_steps": steps.len(),
             }),
         )
         .ok();
@@ -5865,7 +6381,7 @@ fn tasks_in_space(db: &Connection, space: &str, limit: i64) -> Result<Vec<TaskIt
                 status: r
                     .get::<_, String>(3)?
                     .parse()
-                    .unwrap_or(TaskStatus::Pending),
+                    .unwrap_or(TaskStatus::Failed),
                 created_at: r.get(4)?,
                 goal: r.get(5)?,
                 paused: r.get::<_, i64>(6)? != 0,
@@ -6213,6 +6729,7 @@ pub struct TaskDetail {
     pub status: String,
     pub paused: bool,
     pub goal: Option<String>,
+    pub plan_steps: Vec<String>,
     pub verification: Vec<VerificationRecord>,
     pub artifact_path: Option<String>,
     pub artifact_kind: Option<String>,
@@ -6252,7 +6769,7 @@ fn parse_verification(raw: &str) -> Vec<VerificationRecord> {
 
 fn task_detail_in_space(db: &Connection, id: &str, space: &str) -> Result<TaskDetail, String> {
     db.query_row(
-        "SELECT id,title,status,paused,goal,verification,artifact_path,artifact_kind,COALESCE(result,'')
+        "SELECT id,title,status,paused,goal,verification,artifact_path,artifact_kind,COALESCE(result,''),plan_steps
          FROM tasks WHERE id=?1 AND space=?2",
         rusqlite::params![id, space],
         |r| {
@@ -6263,6 +6780,10 @@ fn task_detail_in_space(db: &Connection, id: &str, space: &str) -> Result<TaskDe
                 status: r.get(2)?,
                 paused: r.get::<_, i64>(3)? != 0,
                 goal: r.get(4)?,
+                plan_steps: r
+                    .get::<_, Option<String>>(9)?
+                    .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+                    .unwrap_or_default(),
                 verification: verification_raw
                     .as_deref()
                     .map(parse_verification)
@@ -8698,6 +9219,9 @@ fn agent_object_from_row(row: AgentRow, latest_task: Option<AgentTaskSummary>) -
     let awaiting_authorization = row.tier == "read_only" && work_dir.is_none();
     let signals = crate::connection::ConnectionSignals {
         platform_supported: true,
+        // B10 生产路径：Agent 程序文件真实缺失 = 未检测到该 Agent，
+        // 不冒充暂时失败；撤权/停用仍优先显示已断开。
+        detected: executable_ok,
         // 停用或撤权都视为已断开（derive_state 优先级最高的可恢复分支）。
         enabled: !revoked,
         authorized: health_ok && !awaiting_authorization,
@@ -9513,7 +10037,7 @@ pub async fn cmd_get_morning_report(app: AppHandle) -> Result<MorningReport, Str
                     status: r
                         .get::<_, String>(3)?
                         .parse()
-                        .unwrap_or(TaskStatus::Pending),
+                        .unwrap_or(TaskStatus::Failed),
                     created_at: r.get(4)?,
                     goal: r.get(5)?,
                     paused: r.get::<_, i64>(6)? != 0,
@@ -9587,7 +10111,7 @@ pub async fn cmd_get_day_carryover(app: AppHandle) -> Result<Vec<TaskItem>, Stri
                     status: r
                         .get::<_, String>(3)?
                         .parse()
-                        .unwrap_or(TaskStatus::Pending),
+                        .unwrap_or(TaskStatus::Failed),
                     created_at: r.get(4)?,
                     goal: r.get(5)?,
                     paused: r.get::<_, i64>(6)? != 0,
@@ -11090,6 +11614,21 @@ pub async fn cmd_index_directory(
     }
     let canonical = dir.canonicalize().map_err(|e| e.to_string())?;
     let daemon = app.state::<Daemon>();
+    // B2 读取拦截：已撤销/已跳过授权的文件夹不再索引，先重新授权。
+    {
+        let db = daemon.db.lock().unwrap();
+        let home = std::env::var("USERPROFILE")
+            .or_else(|_| std::env::var("HOME"))
+            .ok()
+            .map(std::path::PathBuf::from);
+        if let Some(capability_id) =
+            folder_grant_blocks_index(&db, &canonical, home.as_deref())
+        {
+            return Err(format!(
+                "该文件夹的授权已被撤销（{capability_id}），已停止读取；如需继续，请先在设置中重新授权"
+            ));
+        }
+    }
     let scan_running = daemon.index_scan_running.clone();
     if scan_running
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)

@@ -700,15 +700,15 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         <form id="cloud-editor">
           <label>编辑配置<select id="cloud-list"></select></label>
           <label>配置名称<input id="cloud-name" required maxlength="50" placeholder="My AI"></label>
-          <label>模型 ID<input required id="cloud-model" list="cloud-model-options" placeholder="粘贴 Key 拉取列表后点选"><datalist id="cloud-model-options"></datalist></label>
-          <label>API Key<input type="password" id="cloud-key" autocomplete="new-password" placeholder="粘贴服务商提供的 Key"></label>
+          <label>模型（点选）<select required id="cloud-model"></select></label>
+          <label>API Key<input type="password" id="cloud-key" autocomplete="new-password" placeholder="粘贴服务商给的一段码，自动拆分"></label>
           <details id="cloud-advanced"><summary>高级设置：自定义服务地址或协议</summary>
             <div style="margin-top:10px">
               <label>接口协议<select id="cloud-protocol"><option value="openai">OpenAI · Chat Completions</option><option value="anthropic">Anthropic · Messages</option></select></label>
               <label>服务地址<input type="url" required id="cloud-url" placeholder="https://api.example.com/v1"></label>
             </div>
           </details>
-          <p>点选服务商卡片自动填好地址与协议；粘贴 Key 后「获取模型列表」即可点选模型。中转站：粘贴服务地址与密钥可自动拆分。测试连接会发送一条固定短句，可能产生费用。</p>
+          <p>点选服务商卡片自动填好地址与协议；把服务商给的一段码粘贴到 Key 框，自动拆分并拉取模型列表，点选模型即可，不用手输参数。测试连接会发送一条固定短句，可能产生费用。</p>
           <div class="row">
             <button class="btn btn-primary" type="submit">保存配置</button>
             <button class="btn" id="cloud-test" type="button">测试连接</button>
@@ -1360,9 +1360,10 @@ const CONNECTION_PRESET_LABELS = {
 };
 // 权限能力稳定键 → 界面文案（键名由后端 permissions.rs 提供，UI 负责本地化）。
 const PERMISSION_DETAIL_KEYS = {
-  detail_permission_granted: '已授权。撤销后立即失去对应能力；已索引数据可在“我的资料”单独撤权',
+  detail_permission_granted: '已授权。撤销后立即失去对应能力，并自动清理已索引数据（源文件不动）',
   detail_permission_skipped: '你选择跳过。之后可随时在设置中授权',
-  detail_permission_revoked: '已撤销。对应能力立即停用；已索引数据可在“我的资料”单独撤权',
+  detail_permission_revoked: '已撤销。对应能力立即停用，已索引数据已自动清理，源文件不动',
+  detail_permission_unknown_decision: '授权状态异常（未知值），请重新选择授权或撤销',
   detail_permission_folder_missing: '默认文件夹当前不可用，可改用“其他本地文件夹”授权',
   detail_permission_folder_denied: '系统拒绝了文件夹读取。点“打开系统设置”完成授权后回来重试',
   detail_permission_not_grantable: '当前版本没有此能力，不提供授权入口'
@@ -1372,6 +1373,7 @@ function showGrantOutcome(outcome) {
   if (!outcome) return;
   if (outcome.entries_seen != null) showToast(uiText('授权成功：已真实读取该文件夹') + ' ' + outcome.entries_seen + ' ' + uiText('项'));
   if (outcome.detail_key === 'detail_permission_folder_denied') showToast(uiText('系统拒绝了文件夹读取，可打开系统设置授权后重试'));
+  if (outcome.purged_documents != null) showToast(uiText('已撤销并清理已索引数据') + ' ' + outcome.purged_documents + ' ' + uiText('项（源文件不动）'));
 }
 async function loadPermissionCapabilities() {
   const target = document.getElementById('permission-capabilities');
@@ -1723,7 +1725,8 @@ async function loadConnectionOverview() {
         button(uiText('测试认证'), async () => { try { const report = await invoke('cmd_test_channel_config', { id: channelConfig.id }); showChannelTestResult(report, channelConfig.name); } catch (error) { showToast(String(error)); } await Promise.all([loadConnectionOverview(), loadChannelConfigs()]); });
       } else if (channelConfig && ['awaiting_authorization', 'connectable', 'disconnected', 'not_detected',
         // 授权失效（凭证被第三方拒绝）：唯一恢复路径是重新填写凭证，不提供重试假按钮。
-        'authorization_expired'].includes(object.state)) {
+        // 权限已变化/受限：重新确认权限走编辑（核对凭证与 scope 后重新测试）。
+        'authorization_expired', 'permission_changed', 'permission_limited'].includes(object.state)) {
         button(uiText('编辑'), () => editChannelConfig(channelConfig));
       }
       if (actions.children.length) card.append(actions);
@@ -2509,6 +2512,10 @@ async function showTaskResult(id) {
     if (seq !== ontologySpaceRefreshSeq) return;
     const lines = [];
     if (detail.goal) lines.push(`${uiText('目标')}：${detail.goal}`);
+    if (detail.plan_steps && detail.plan_steps.length) {
+      lines.push(`${uiText('计划')}：`);
+      detail.plan_steps.forEach((step, i) => lines.push(`${i + 1}. ${step}`));
+    }
     lines.push(detail.result || uiText('（暂无结果）'));
     // 成果产物只展示真实路径文本：当前前端没有既有的“打开文件/显示在文件夹”执行路径，
     // 不提供假打开按钮（真实能力才进入产品界面）。

@@ -17,6 +17,7 @@ pub mod privacy;
 pub mod router;
 pub mod semantic;
 pub mod store;
+pub mod task_plan;
 pub mod update_rollout;
 pub mod updater;
 pub mod version_gate;
