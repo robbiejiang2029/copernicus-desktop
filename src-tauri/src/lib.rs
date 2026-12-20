@@ -1,3 +1,4 @@
+pub mod autoscan;
 pub mod brain;
 pub mod channel_ontology;
 pub mod cloud_presets;
@@ -31,6 +32,11 @@ use tauri::ActivationPolicy;
 
 pub fn run() {
     tauri::Builder::default()
+        // 单实例锁（Issue #17）：重复双击快捷方式只唤起已有窗口，
+        // 不再多开进程同时写同一 SQLite 数据库。必须最先注册。
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            daemon::activate_shell(app);
+        }))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
@@ -239,6 +245,9 @@ pub fn run() {
             disk_cleaner::cmd_cleaner_purge,
             disk_cleaner::cmd_cleaner_restore,
             disk_cleaner::cmd_list_cleaner_history,
+            disk_cleaner::cmd_cleaner_status,
+            disk_cleaner::cmd_cleaner_reclaim_expired,
+            autoscan::cmd_connector_autoscan,
             router::cmd_cloud_profile,
             brain::cmd_search_ontology,
             brain::cmd_search_document_text,
