@@ -83,3 +83,5 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // Block5 loader (index.html too large to patch via API)
 document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href='block5.css';document.head.append(l);const j=document.createElement('script');j.src='block5.js';document.body.append(j);});
+// Block6 loader
+document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href='block6.css';document.head.append(l);const j=document.createElement('script');j.src='block6.js';document.body.append(j);});

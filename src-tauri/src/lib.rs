@@ -1,4 +1,5 @@
 pub mod block5_memory;
+pub mod block6_orca;
 pub mod autoscan;
 pub mod brain;
 pub mod channel_ontology;
@@ -286,6 +287,14 @@ pub fn run() {
             brain::cmd_list_ontology_edges,
             block5_memory::cmd_update_ontology_memory,
             block5_memory::cmd_delete_ontology_memory,
+            block6_orca::cmd_get_approval_inbox,
+            block6_orca::cmd_ensure_task_workspace,
+            block6_orca::cmd_annotate_task,
+            block6_orca::cmd_list_task_annotations,
+            block6_orca::cmd_get_quota_gauge,
+            block6_orca::cmd_create_pairing_code,
+            block6_orca::cmd_revoke_pairing_code,
+            block6_orca::cmd_get_pairing_status,
             brain::cmd_get_ontology_relation_evidence,
             brain::cmd_confirm_ontology_relation,
             brain::cmd_get_ontology_evidence,
