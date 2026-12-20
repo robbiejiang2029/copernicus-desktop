@@ -4454,12 +4454,10 @@ pub fn toggle_spotlight(handle: &AppHandle) {
 
 fn show_main(handle: &AppHandle) {
     if let Some(w) = handle.get_webview_window("main") {
-        if w.is_visible().unwrap_or(false) {
-            w.set_focus().ok();
-        } else {
-            w.show().ok();
-            w.set_focus().ok();
-        }
+        // 重复启动/托盘唤起时窗口可能最小化，先还原再显示聚焦（Issue #17）。
+        w.unminimize().ok();
+        w.show().ok();
+        w.set_focus().ok();
     }
 }
 

@@ -765,7 +765,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
           <label>数据类型<select id="connector-kind"><option value="calendar_ics">日历 · ICS</option><option value="email_eml">邮箱 · EML</option></select></label>
           <label>所属空间<select id="connector-space"><option value="work">工作</option><option value="life">生活</option></select></label>
           <label>数据文件夹
-            <div class="row"><input id="connector-path" required placeholder="选择包含 .ics 或 .eml 的文件夹"><button type="button" class="btn" onclick="chooseConnectorDirectory()">选择…</button></div>
+            <div class="row"><input id="connector-path" required readonly placeholder="点「选择…」授权文件夹，不用输入"><button type="button" class="btn" onclick="chooseConnectorDirectory()">选择…</button></div>
           </label>
           <label><input type="checkbox" id="connector-enabled" checked style="width:auto"> 启用此连接器</label>
           <div class="row"><button class="btn btn-primary" type="submit">保存配置</button><button class="btn" type="button" onclick="clearConnectorEditor()">新建</button></div>
@@ -1853,7 +1853,8 @@ function applyConnectorPreset(preset) {
     document.getElementById('connector-kind').value = preset.id === 'local_ics' ? 'calendar_ics' : 'email_eml';
     document.getElementById('connector-name').value = preset.name;
     document.getElementById('connector-editor').scrollIntoView({block:'center'});
-    document.getElementById('connector-path').focus();
+    // 哲学⑭：授权只点确认，不让用户输文件夹——直接打开系统选择器
+    chooseConnectorDirectory();
     return;
   }
   if (preset.configMode === 'app_credentials') {
