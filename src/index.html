@@ -783,6 +783,8 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
           <button class="btn btn-primary" type="button" onclick="quickConnectChannel('feishu')">连接飞书</button>
           <button class="btn btn-primary" type="button" onclick="quickConnectChannel('wecom')">连接企业微信</button>
           <button class="btn btn-primary" type="button" onclick="quickConnectChannel('slack')">连接 Slack</button>
+          <button class="btn btn-primary" type="button" onclick="quickConnectChannel('todoist')">连接 Todoist</button>
+          <button class="btn btn-primary" type="button" onclick="quickConnectChannel('linear')">连接 Linear</button>
         </div>
         <details id="channel-advanced" style="margin-top:10px">
           <summary>高级设置</summary>
@@ -790,17 +792,26 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
             <input type="hidden" id="channel-id">
             <label>一段码连接（可选）<input id="channel-paste" autocomplete="off" placeholder="粘贴 应用标识:密钥，自动拆分填充"></label>
             <label>通道名称<input id="channel-name" maxlength="80" required placeholder="例如：公司飞书"></label>
-            <label>服务<select id="channel-provider"><option value="feishu">飞书</option><option value="wecom">企业微信</option><option value="slack">Slack</option><option value="notion">Notion</option></select></label>
+            <label>服务<select id="channel-provider"><option value="feishu">飞书</option><option value="wecom">企业微信</option><option value="slack">Slack</option><option value="notion">Notion</option><option value="todoist">Todoist</option><option value="linear">Linear</option></select></label>
             <label>应用标识<input id="channel-account" required placeholder="飞书 App ID、企业微信 Corp ID；Slack 可填工作区名称"></label>
             <label>应用密钥或令牌<input id="channel-secret" type="password" autocomplete="off" placeholder="留空沿用已保存的凭证"></label>
             <label>所属空间<select id="channel-space"><option value="work">工作</option><option value="life">生活</option></select></label>
             <label><input type="checkbox" id="channel-enabled" checked style="width:auto"> 启用此通道</label>
             <div class="row"><button class="btn btn-primary" type="submit">保存通道</button><button class="btn" type="button" onclick="clearChannelEditor()">新建</button></div>
+            <fieldset style="margin-top:12px">
+              <legend>链接授权（OAuth）</legend>
+              <p style="font-size:11px;color:var(--muted)">先保存通道，再点链接授权：系统浏览器打开授权页，你点确认即可，不用复制密钥。扫码授权需渠道开放平台支持，当前走链接授权。</p>
+              <label>授权页地址<input id="channel-oauth-auth-url" placeholder="https://…/authorize（高级设置）"></label>
+              <label>令牌端点<input id="channel-oauth-token-url" placeholder="https://…/token（高级设置）"></label>
+              <div class="row"><button class="btn" type="button" onclick="startChannelLinkAuth()">链接授权</button>
+              <button class="btn btn-ghost" type="button" onclick="cancelChannelLinkAuth()">取消授权</button></div>
+              <output id="channel-oauth-result" aria-live="polite"></output>
+            </fieldset>
             <output id="channel-result" aria-live="polite"></output>
           </form>
         </details>
         <div id="channel-configs-fold" style="margin-top:12px"></div>
-        <p style="font-size:11px;color:var(--muted)">个人微信等待官方开放能力或稳定、可回执的用户控制路径，不使用非官方接口。扫码 / OAuth 接入需在渠道开放平台配置回调，当前版本尚未接入；一段码粘贴是本版的一键路径。</p>
+        <p style="font-size:11px;color:var(--muted)">个人微信等待官方开放能力或稳定、可回执的用户控制路径，不使用非官方接口。链接授权在高级设置里；一段码粘贴是最快的一键路径。</p>
       </div>
 
       <div class="settings-section">
@@ -1894,6 +1905,16 @@ const PRESET_CREDENTIAL_STEPS = {
     '在要同步的页面点右上「···」→「连接」→ 选择该集成（只读默认权限）',
     '回到这里把 Integration Secret（ntn_ 开头）粘贴到密钥输入框'
   ],
+  todoist: [
+    '打开 Todoist 设置 → 集成 → 开发者，复制 API 令牌',
+    '回到这里把令牌粘贴到密钥输入框（不用填应用标识）',
+    '保存后自动测试并同步你的任务'
+  ],
+  linear: [
+    '打开 Linear 设置 → API，创建 Personal API Key 并复制',
+    '回到这里把 Key 粘贴到密钥输入框（不用填应用标识）',
+    '保存后自动测试并同步你负责的议题'
+  ],
   local_folder: [
     '把导出的 .ics（日历）或 .eml（邮件）文件放进同一个文件夹',
     '点「选择…」授权该文件夹',
@@ -1923,7 +1944,9 @@ function openPresetIntro(preset) {
     feishu: 'https://open.feishu.cn/app',
     wecom: 'https://work.weixin.qq.com/wework_admin/frame#apps',
     slack: 'https://api.slack.com/apps',
-    notion: 'https://www.notion.so/my-integrations'
+    notion: 'https://www.notion.so/my-integrations',
+    todoist: 'https://todoist.com/app/settings/integrations/developer',
+    linear: 'https://linear.app/settings/api'
   };
   const consoleRow = document.getElementById('preset-intro-console-row');
   const consoleUrl = CONSOLE_URLS[preset.id];
@@ -1992,7 +2015,7 @@ document.getElementById('connector-editor').onsubmit = async event => {
 };
 
 function channelProviderLabel(provider) {
-  return {feishu:uiText('飞书'),wecom:uiText('企业微信'),slack:'Slack',notion:'Notion'}[provider] || provider;
+  return {feishu:uiText('飞书'),wecom:uiText('企业微信'),slack:'Slack',notion:'Notion',todoist:'Todoist',linear:'Linear'}[provider] || provider;
 }
 function clearChannelEditor() {
   for (const id of ['channel-id','channel-name','channel-account','channel-secret','channel-paste']) document.getElementById(id).value = '';
@@ -2160,12 +2183,16 @@ async function loadChannelConfigs() {
         button(uiText('测试认证'),async()=>{try{const report=await invoke('cmd_test_channel_config',{id:config.id});showChannelTestResult(report, config.name);}catch(error){showToast(String(error));}await loadChannelConfigs();});
         // 真实能力才进界面（哲学⑪）：Slack/飞书消息、企微通讯录、Notion 页面已接线真实同步；
         // 其他对象（如企微群消息存档=企业付费接口）不画假入口。
-        if (config.provider === 'slack' || config.provider === 'feishu' || config.provider === 'wecom' || config.provider === 'notion') {
-          button(config.provider === 'wecom' ? uiText('同步通讯录') : config.provider === 'notion' ? uiText('同步页面') : uiText('同步消息'),async()=>{
+        if (['slack','feishu','wecom','notion','todoist','linear'].includes(config.provider)) {
+          button(config.provider === 'wecom' ? uiText('同步通讯录') : config.provider === 'notion' ? uiText('同步页面') : config.provider === 'todoist' ? uiText('同步任务') : config.provider === 'linear' ? uiText('同步议题') : uiText('同步消息'),async()=>{
             try{
               const count=await invoke('cmd_sync_channel_data',{id:config.id});
-              const unit=config.provider === 'wecom' ? uiText('个成员') : config.provider === 'notion' ? uiText('个页面') : uiText('条消息');
-              showToast(`${config.name} ${uiText('已同步')} ${count} ${unit}`);
+              const unit=config.provider === 'wecom' ? uiText('个成员') : config.provider === 'notion' ? uiText('个页面') : config.provider === 'todoist' ? uiText('个任务') : config.provider === 'linear' ? uiText('个议题') : uiText('条消息');
+              // 截断提示：只同步了一部分必须说清，不冒充全量（A11）
+              let note='';
+              try{const sum=await invoke('cmd_get_channel_sync_summary',{id:config.id});
+                if(sum.truncated) note=' · '+uiText('本次未同步全部：')+(sum.sync_note||'');}catch(_){}
+              showToast(`${config.name} ${uiText('已同步')} ${count} ${unit}${note}`);
             }catch(error){showToast(String(error));}
             await loadChannelConfigs();
           });
@@ -2196,6 +2223,46 @@ async function loadChannelConfigs() {
     host.replaceChildren(details);
   } catch(error) { host.textContent=uiText('通道配置读取失败：')+error; }
 }
+// 链接授权前端：登记 pending -> 系统浏览器打开授权页 -> 轮询状态。
+// state 只在发起时拼进授权 URL，回调交换在后端完成，令牌不出后端。
+let channelOauthPoll = null;
+async function startChannelLinkAuth() {
+  const out = document.getElementById('channel-oauth-result');
+  const channelId = document.getElementById('channel-id').value;
+  const authUrl = document.getElementById('channel-oauth-auth-url').value.trim();
+  const tokenUrl = document.getElementById('channel-oauth-token-url').value.trim();
+  const clientId = document.getElementById('channel-account').value.trim();
+  if (!channelId) { out.textContent = uiText('先保存通道，再点链接授权'); return; }
+  if (!authUrl || !tokenUrl || !clientId) { out.textContent = uiText('请在高级设置填写授权页地址、令牌端点和应用标识'); return; }
+  try {
+    const started = await invoke('cmd_start_channel_oauth', { channelId, tokenUrl, clientId, redirectUri: null });
+    const sep = authUrl.includes('?') ? '&' : '?';
+    const url = `${authUrl}${sep}response_type=code&client_id=${encodeURIComponent(clientId)}&state=${encodeURIComponent(started.state)}`;
+    await invoke('cmd_open_external_link', { url, mode: 'open', allowGeneration: null });
+    out.textContent = uiText('已在系统浏览器打开授权页，点确认后回到这里，正在等待授权结果…');
+    clearInterval(channelOauthPoll);
+    channelOauthPoll = setInterval(async () => {
+      try {
+        const st = await invoke('cmd_get_channel_oauth_status', { channelId });
+        if (!st || st.status === 'waiting') return;
+        clearInterval(channelOauthPoll);
+        out.textContent = st.status === 'exchanged'
+          ? uiText('授权成功，凭证已保存到系统凭证库')
+          : uiText('授权未完成：') + (st.error_reason || st.status);
+        await loadChannelConfigs();
+      } catch (_) { clearInterval(channelOauthPoll); }
+    }, 3000);
+  } catch (error) { out.textContent = String(error); }
+}
+async function cancelChannelLinkAuth() {
+  const channelId = document.getElementById('channel-id').value;
+  clearInterval(channelOauthPoll);
+  if (!channelId) return;
+  try {
+    await invoke('cmd_cancel_channel_oauth', { channelId });
+    document.getElementById('channel-oauth-result').textContent = uiText('已取消本次授权');
+  } catch (error) { showToast(String(error)); }
+}
 document.getElementById('channel-editor').onsubmit = async event => {
   event.preventDefault();
   const input={id:document.getElementById('channel-id').value,name:document.getElementById('channel-name').value,provider:document.getElementById('channel-provider').value,account_id:document.getElementById('channel-account').value,secret:document.getElementById('channel-secret').value,space:document.getElementById('channel-space').value,enabled:document.getElementById('channel-enabled').checked};
@@ -2217,10 +2284,10 @@ document.getElementById('channel-editor').onsubmit = async event => {
           : uiText('已保存并自动测试认证通过：可见') + ' ' + report.session_count + ' ' + uiText('个会话');
       // B9（信任线）：保存后自动同步（有真实同步路径的四通道），用户不用再找同步按钮；
       // 同步失败不否定认证通过，结果行如实展示原因（哲学⑪）。
-      if (['slack','feishu','wecom','notion'].includes(saved.provider)) {
+      if (['slack','feishu','wecom','notion','todoist','linear'].includes(saved.provider)) {
         try {
           const count = await invoke('cmd_sync_channel_data',{id:saved.id});
-          const unit = saved.provider === 'wecom' ? uiText('个成员') : saved.provider === 'notion' ? uiText('个页面') : uiText('条消息');
+          const unit = saved.provider === 'wecom' ? uiText('个成员') : saved.provider === 'notion' ? uiText('个页面') : saved.provider === 'todoist' ? uiText('个任务') : saved.provider === 'linear' ? uiText('个议题') : uiText('条消息');
           document.getElementById('channel-result').textContent += '\n' + `${uiText('已同步')} ${count} ${unit}`;
         } catch (syncError) {
           document.getElementById('channel-result').textContent += '\n' + uiText('首次自动同步失败：') + syncError;
@@ -2532,6 +2599,18 @@ async function showTaskResult(id) {
       btn.onclick = () => verifyVideoInModal(detail.id, detail.artifact_path);
       actions.appendChild(btn);
     }
+    // 任务闭环入口：看完结果可就这件事继续派活（目标预填，不让用户重打）
+    const follow = document.createElement ? document.createElement('button') : null;
+    if (follow) {
+    follow.className = 'btn btn-primary';
+    follow.textContent = uiText('就这件事继续派活');
+    follow.onclick = () => {
+      document.getElementById('task-modal').style.display = 'none';
+      const input = document.getElementById('chat-input');
+      if (input) { input.value = detail.goal || ''; input.focus(); }
+      showToast(uiText('已带入原目标，补充一句新要求点派活即可'));
+    };
+    if (actions.appendChild) actions.appendChild(follow); }
     if (detail.verification && detail.verification.length) {
       lines.push(`${uiText('验证记录')}：`);
       detail.verification.forEach(v => lines.push(`· ${v.method}：${v.result}${v.at ? `（${v.at}）` : ''}`));
@@ -3127,7 +3206,7 @@ async function loadCleanerStatus() {
   if (!el) return;
   try {
     const st = await invoke('cmd_cleaner_status');
-    el.textContent = `${uiText('隔离区占用')} ${formatBytes(st.quarantine_bytes || 0)}${st.expired_count ? ` · ${st.expired_count} ${uiText('项已超过 30 天，可回收释放')} ${formatBytes(st.expired_bytes || 0)}` : ''} · ${uiText('隔离不释放空间，到期回收真删才释放')}`;
+    el.textContent = `${st.alert_level && st.alert_level !== 'none' ? '⚠ ' + uiText(st.alert_note || '') + ' · ' : ''}${uiText('隔离区占用')} ${formatBytes(st.quarantine_bytes || 0)}${st.expired_count ? ` · ${st.expired_count} ${uiText('项已超过 30 天，可回收释放')} ${formatBytes(st.expired_bytes || 0)}` : ''} · ${uiText('隔离不释放空间，到期回收真删才释放')}`;
   } catch (_) { el.textContent = ''; }
 }
 async function reclaimExpiredCleaner() {
@@ -3182,7 +3261,11 @@ function cleanerRow(item) {
   box.dataset.category = item.category;
   const text = document.createElement('span');
   const size = item.bytes ? ` · ${formatBytes(item.bytes)}` : '';
-  text.innerHTML = `<strong>${cleanerCategoryName(item.category)}${size}</strong><br><span style="color:var(--muted)">${String(item.path).replace(/</g,'&lt;')}</span><br><span style="color:var(--muted)">${String(item.reason).replace(/</g,'&lt;')}</span>`;
+  // 防编造：理由校验不过只显示实测事实（大小/最后修改/命中规则），不展示编造理由
+  const reasonText = item.reason_grounded === false
+    ? `${uiText('实测')} ${formatBytes(item.bytes || 0)} · ${uiText('最后修改')} ${String(item.measured?.mtime || '').slice(0,10)}`
+    : String(item.reason);
+  text.innerHTML = `<strong>${cleanerCategoryName(item.category)}${size}</strong><br><span style="color:var(--muted)">${String(item.path).replace(/</g,'&lt;')}</span><br><span style="color:var(--muted)">${reasonText.replace(/</g,'&lt;')}</span>`;
   label.append(box, text);
   return label;
 }

@@ -25,7 +25,7 @@ ok(daemonRs.includes('Notion-Version'), '请求应带 Notion-Version 头');
 ok(daemonRs.includes('async fn sync_notion_pages'), '缺少 sync_notion_pages');
 ok(daemonRs.includes('fn notion_result_to_item'), '缺少解析纯函数 notion_result_to_item');
 ok(daemonRs.includes('"notion" => sync_notion_pages'), 'cmd_sync_channel_data 应分发 notion');
-ok(daemonRs.includes('&& provider != "notion"'), '同步入口 provider 白名单应含 notion');
+ok(daemonRs.includes('"notion" | "todoist" | "linear"'), '同步入口 provider 白名单应含 notion');
 ok(/NOTION_SYNC_ITEM_LIMIT: usize = \d+/.test(daemonRs), '应有同步条目上限常量');
 ok(daemonRs.includes('"notion_{object_type}:{id}"'), 'remote_id 形态 notion_{type}:{id}');
 ok(/archived"\)\.and_then\(\|value\| value\.as_bool\(\)\) == Some\(true\)/.test(daemonRs),

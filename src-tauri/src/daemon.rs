@@ -573,7 +573,7 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
         CREATE TABLE IF NOT EXISTS channel_configs (
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
-            provider TEXT NOT NULL CHECK(provider IN ('feishu','wecom','slack')),
+            provider TEXT NOT NULL CHECK(provider IN ('feishu','wecom','slack','notion','todoist','linear')),
             account_id TEXT NOT NULL,
             credential_ref TEXT NOT NULL,
             space TEXT NOT NULL CHECK(space IN ('work','life')),
@@ -648,7 +648,9 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             status TEXT NOT NULL DEFAULT 'idle',
             last_success_at TEXT,
             last_error TEXT,
-            updated_at TEXT NOT NULL
+            updated_at TEXT NOT NULL,
+            truncated INTEGER NOT NULL DEFAULT 0,
+            sync_note TEXT
         );",
     )?;
     // Forward-only migrations for databases created by earlier builds.
@@ -706,6 +708,31 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
         "UPDATE settings SET value='work' WHERE key='workMode' AND value='focus'",
         [],
     )?;
+    // 第四块：channel_configs 旧 CHECK 只含 feishu/wecom/slack，Notion 保存会被
+    // 数据库拒绝（真 bug）；扩面 Todoist/Linear 一并重建表放行。存量数据原样搬。
+    let channel_sql: String = conn.query_row(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='channel_configs'", [], |r| r.get(0)).unwrap_or_default();
+    if !channel_sql.contains("'todoist'") {
+        let migration = conn.execute_batch(
+            "BEGIN IMMEDIATE;
+             CREATE TABLE channel_configs_v2 (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                provider TEXT NOT NULL CHECK(provider IN ('feishu','wecom','slack','notion','todoist','linear')),
+                account_id TEXT NOT NULL, credential_ref TEXT NOT NULL,
+                space TEXT NOT NULL CHECK(space IN ('work','life')),
+                enabled INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'not_tested',
+                last_tested_at TEXT, last_error TEXT, created_at TEXT NOT NULL);
+             INSERT INTO channel_configs_v2 SELECT * FROM channel_configs;
+             DROP TABLE channel_configs;
+             ALTER TABLE channel_configs_v2 RENAME TO channel_configs;
+             COMMIT;");
+        if let Err(error) = migration {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(error);
+        }
+    }
+    let _ = conn.execute("ALTER TABLE source_sync_state ADD COLUMN truncated INTEGER NOT NULL DEFAULT 0", []);
+    let _ = conn.execute("ALTER TABLE source_sync_state ADD COLUMN sync_note TEXT", []);
     // B12：CLI 任务终态曾写 completed，与 TaskStatus 枚举 done 不一致，
     // 导致列表回退 pending、统计漏计、不可删除。存量行统一归一为 done。
     let _ = conn.execute(
@@ -1430,13 +1457,28 @@ fn upsert_source_items(
 /// 50 条 conversations.history 入 source_items；游标记录最新消息 ts。
 /// 哲学⑪：只做真实能力；history scope 未开通时如实报错不编数据。
 /// 边界：最多同步 20 个频道，防止首次同步卡死或打爆限流。
+/// 同步结果（第四块 A11）：条目 + 新游标 + 是否截断 + 给用户看的诚实说明。
+/// 截断必须落库并在界面提示，不许把「只同步了一部分」说成全量。
+pub struct SyncOutcome {
+    pub items: Vec<SourceItemInput>,
+    pub cursor: Option<String>,
+    pub truncated: bool,
+    pub note: Option<String>,
+}
+impl SyncOutcome {
+    fn full(items: Vec<SourceItemInput>, cursor: Option<String>) -> Self {
+        Self { items, cursor, truncated: false, note: None }
+    }
+}
+
 const SLACK_SYNC_CHANNEL_LIMIT: usize = 20;
 const SLACK_SYNC_HISTORY_LIMIT: u32 = 50;
 
 async fn sync_slack_messages(
     client: &reqwest::Client,
     token: &str,
-) -> Result<(Vec<SourceItemInput>, Option<String>), String> {
+    since_cursor: Option<&str>,
+) -> Result<SyncOutcome, String> {
     let mut channel_cursor: Option<String> = None;
     let mut channels: Vec<(String, String)> = Vec::new();
     loop {
@@ -1486,13 +1528,19 @@ async fn sync_slack_messages(
         }
     }
     channels.truncate(SLACK_SYNC_CHANNEL_LIMIT);
+    let mut truncated = false;
     let mut all_items: Vec<SourceItemInput> = Vec::new();
     let mut newest_ts: Option<String> = None;
     for (slack_channel_id, channel_name) in &channels {
+        // 增量同步：有游标时只拉游标之后的消息（oldest），不再全量重拉。
+        let mut history_body = serde_json::json!({"channel": slack_channel_id, "limit": SLACK_SYNC_HISTORY_LIMIT});
+        if let Some(oldest) = since_cursor.filter(|v| !v.is_empty()) {
+            history_body["oldest"] = serde_json::Value::String(oldest.to_string());
+        }
         let history = client
             .post("https://slack.com/api/conversations.history")
             .bearer_auth(token)
-            .json(&serde_json::json!({"channel": slack_channel_id, "limit": SLACK_SYNC_HISTORY_LIMIT}))
+            .json(&history_body)
             .send()
             .await
             .map_err(|error| format!("无法连接 Slack：{error}"))?
@@ -1552,9 +1600,13 @@ async fn sync_slack_messages(
                 }
             }
         }
+        if items.len() >= SLACK_SYNC_HISTORY_LIMIT as usize { truncated = true; }
         all_items.extend(items);
     }
-    Ok((all_items, newest_ts))
+    if channels.len() >= SLACK_SYNC_CHANNEL_LIMIT { truncated = true; }
+    Ok(SyncOutcome { items: all_items, cursor: newest_ts.or_else(|| since_cursor.map(|v| v.to_string())),
+        truncated,
+        note: truncated.then(|| format!("频道或单频道消息达到上限（{} 个频道 / 每频道 {} 条），更早的消息本次未同步", SLACK_SYNC_CHANNEL_LIMIT, SLACK_SYNC_HISTORY_LIMIT)) })
 }
 
 /// 把拉取结果落库（在锁内执行，无 await）：upsert 条目 + 最终游标一次写入
@@ -1564,6 +1616,8 @@ fn persist_channel_source_items(
     channel_id: &str,
     items: &[SourceItemInput],
     newest_ts: Option<&str>,
+    truncated: bool,
+    note: Option<&str>,
 ) -> Result<u32, String> {
     let mut total: u32 = 0;
     if !items.is_empty() {
@@ -1571,9 +1625,9 @@ fn persist_channel_source_items(
     }
     let now = chrono::Utc::now().to_rfc3339();
     db.execute(
-        "INSERT INTO source_sync_state(source_id,cursor,status,last_success_at,last_error,updated_at) VALUES(?1,?2,'synced',?3,NULL,?3)
-         ON CONFLICT(source_id) DO UPDATE SET cursor=excluded.cursor,status='synced',last_success_at=excluded.last_success_at,last_error=NULL,updated_at=excluded.updated_at",
-        rusqlite::params![channel_id, newest_ts, now],
+        "INSERT INTO source_sync_state(source_id,cursor,status,last_success_at,last_error,updated_at,truncated,sync_note) VALUES(?1,?2,'synced',?3,NULL,?3,?4,?5)
+         ON CONFLICT(source_id) DO UPDATE SET cursor=excluded.cursor,status='synced',last_success_at=excluded.last_success_at,last_error=NULL,updated_at=excluded.updated_at,truncated=excluded.truncated,sync_note=excluded.sync_note",
+        rusqlite::params![channel_id, newest_ts, now, truncated as i64, note],
     ).map_err(|error| error.to_string())?;
     Ok(total)
 }
@@ -1588,7 +1642,8 @@ async fn sync_feishu_messages(
     client: &reqwest::Client,
     app_id: &str,
     app_secret: &str,
-) -> Result<(Vec<SourceItemInput>, Option<String>), String> {
+    since_cursor: Option<&str>,
+) -> Result<SyncOutcome, String> {
     let token: String = client
         .post("https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal")
         .json(&serde_json::json!({"app_id": app_id, "app_secret": app_secret}))
@@ -1654,18 +1709,24 @@ async fn sync_feishu_messages(
             break;
         }
     }
+    let feishu_truncated = chats.len() >= FEISHU_SYNC_CHANNEL_LIMIT;
     chats.truncate(FEISHU_SYNC_CHANNEL_LIMIT);
     let mut all_items: Vec<SourceItemInput> = Vec::new();
     let mut newest_time: Option<String> = None;
     for (chat_id, chat_name) in &chats {
+        // 增量：游标为最新 create_time（毫秒），换算秒作 start_time 只拉新消息。
+        let mut query: Vec<(String, String)> = vec![
+            ("container_id_type".into(), "chat".into()),
+            ("container_id".into(), chat_id.clone()),
+            ("page_size".into(), FEISHU_SYNC_MESSAGE_LIMIT.to_string()),
+            ("sort_type".into(), "ByCreateTimeDesc".into()),
+        ];
+        if let Some(ms) = since_cursor.and_then(|v| v.parse::<i64>().ok()) {
+            query.push(("start_time".into(), (ms / 1000).to_string()));
+        }
         let body: serde_json::Value = client
             .get("https://open.feishu.cn/open-apis/im/v1/messages")
-            .query(&[
-                ("container_id_type", "chat"),
-                ("container_id", chat_id.as_str()),
-                ("page_size", FEISHU_SYNC_MESSAGE_LIMIT.to_string().as_str()),
-                ("sort_type", "ByCreateTimeDesc"),
-            ])
+            .query(&query)
             .bearer_auth(&token)
             .send()
             .await
@@ -1734,7 +1795,10 @@ async fn sync_feishu_messages(
             all_items.extend(items);
         }
     }
-    Ok((all_items, newest_time))
+    Ok(SyncOutcome { items: all_items,
+        cursor: newest_time.or_else(|| since_cursor.map(|v| v.to_string())),
+        truncated: feishu_truncated,
+        note: feishu_truncated.then(|| format!("群数量达到上限（{} 个），其余群本次未同步", FEISHU_SYNC_CHANNEL_LIMIT)) })
 }
 
 /// 企微真实数据同步（第三段）：通讯录真实可同步面=部门+成员（gettoken →
@@ -1747,7 +1811,7 @@ async fn sync_wecom_contacts(
     client: &reqwest::Client,
     corpid: &str,
     corpsecret: &str,
-) -> Result<(Vec<SourceItemInput>, Option<String>), String> {
+) -> Result<SyncOutcome, String> {
     let token: String = client
         .get("https://qyapi.weixin.qq.com/cgi-bin/gettoken")
         .query(&[("corpid", corpid), ("corpsecret", corpsecret)])
@@ -1874,7 +1938,9 @@ async fn sync_wecom_contacts(
             all_items.extend(items);
         }
     }
-    Ok((all_items, newest_dept_id))
+    let truncated = dept_list.len() >= WECOM_SYNC_DEPARTMENT_LIMIT;
+    Ok(SyncOutcome { items: all_items, cursor: newest_dept_id, truncated,
+        note: truncated.then(|| format!("部门数量达到上限（{} 个），其余部门本次未同步", WECOM_SYNC_DEPARTMENT_LIMIT)) })
 }
 
 /// Notion 真实数据同步（第四段）：官方 Search API 只读拉取用户明确共享给该
@@ -1966,7 +2032,8 @@ fn notion_result_to_item(result: &serde_json::Value) -> Option<SourceItemInput> 
 async fn sync_notion_pages(
     client: &reqwest::Client,
     token: &str,
-) -> Result<(Vec<SourceItemInput>, Option<String>), String> {
+    since_cursor: Option<&str>,
+) -> Result<SyncOutcome, String> {
     let mut cursor: Option<String> = None;
     let mut items: Vec<SourceItemInput> = Vec::new();
     let mut newest_edit: Option<String> = None;
@@ -2022,7 +2089,116 @@ async fn sync_notion_pages(
             break;
         }
     }
-    Ok((items, newest_edit))
+    let truncated = items.len() >= NOTION_SYNC_ITEM_LIMIT;
+    // 增量：只保留游标（最新 last_edited）之后变更的页面落库。
+    let items: Vec<SourceItemInput> = match since_cursor.filter(|v| !v.is_empty()) {
+        Some(since) => items.into_iter().filter(|i| i.updated_at.as_str() > since).collect(),
+        None => items,
+    };
+    Ok(SyncOutcome { items,
+        cursor: newest_edit.or_else(|| since_cursor.map(|v| v.to_string())),
+        truncated,
+        note: truncated.then(|| format!("页面达到上限（{} 个），其余页面本次未同步", NOTION_SYNC_ITEM_LIMIT)) })
+}
+
+
+/// Todoist 真接入（第四块扩面）：官方 REST v2，个人令牌一段码粘贴即可。
+/// 只读同步任务入 source_items；增量按游标（最新 created_at）过滤。
+const TODOIST_SYNC_LIMIT: usize = 200;
+fn todoist_task_to_item(task: &serde_json::Value) -> Option<SourceItemInput> {
+    let id = task.get("id").and_then(|v| v.as_str()).filter(|v| !v.is_empty())?;
+    let content = task.get("content").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if content.is_empty() { return None; }
+    let due = task.get("due").and_then(|d| d.get("date")).and_then(|v| v.as_str()).unwrap_or("");
+    let created = task.get("created_at").and_then(|v| v.as_str()).unwrap_or("");
+    Some(SourceItemInput {
+        remote_id: format!("todoist_task:{id}"),
+        item_type: "todoist_task".into(),
+        title: content.to_string(),
+        content: if due.is_empty() { content.to_string() } else { format!("{content}（截止 {due}）") },
+        source_uri: task.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        version: created.to_string(),
+        updated_at: created.to_string(),
+        deleted: false,
+        metadata: serde_json::json!({"project_id": task.get("project_id"), "due": due}),
+    })
+}
+async fn sync_todoist_tasks(client: &reqwest::Client, token: &str, since_cursor: Option<&str>) -> Result<SyncOutcome, String> {
+    let body: serde_json::Value = client.get("https://api.todoist.com/rest/v2/tasks")
+        .bearer_auth(token).send().await
+        .map_err(|e| format!("无法连接 Todoist：{e}"))?
+        .json().await.map_err(|e| format!("Todoist 返回无法解析：{e}"))?;
+    let tasks = body.as_array().ok_or_else(|| "Todoist 认证失败：请核对令牌".to_string())?;
+    let truncated = tasks.len() > TODOIST_SYNC_LIMIT;
+    let mut newest: Option<String> = None;
+    let mut items: Vec<SourceItemInput> = Vec::new();
+    for task in tasks.iter().take(TODOIST_SYNC_LIMIT) {
+        if let Some(item) = todoist_task_to_item(task) {
+            if newest.as_deref().map_or(true, |b| item.updated_at.as_str() > b) {
+                newest = Some(item.updated_at.clone());
+            }
+            items.push(item);
+        }
+    }
+    let items: Vec<SourceItemInput> = match since_cursor.filter(|v| !v.is_empty()) {
+        Some(since) => items.into_iter().filter(|i| i.updated_at.as_str() > since).collect(),
+        None => items,
+    };
+    Ok(SyncOutcome { items, cursor: newest.or_else(|| since_cursor.map(|v| v.to_string())), truncated,
+        note: truncated.then(|| format!("任务超过上限（{} 条），其余本次未同步", TODOIST_SYNC_LIMIT)) })
+}
+
+/// Linear 真接入（第四块扩面）：官方 GraphQL，个人 API Key 一段码粘贴。
+/// 只读同步我负责的议题入 source_items；增量按游标（最新 updatedAt）过滤。
+const LINEAR_SYNC_LIMIT: usize = 100;
+fn linear_issue_to_item(issue: &serde_json::Value) -> Option<SourceItemInput> {
+    let id = issue.get("id").and_then(|v| v.as_str()).filter(|v| !v.is_empty())?;
+    let title = issue.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if title.is_empty() { return None; }
+    let updated = issue.get("updatedAt").and_then(|v| v.as_str()).unwrap_or("");
+    let state = issue.get("state").and_then(|s| s.get("name")).and_then(|v| v.as_str()).unwrap_or("");
+    Some(SourceItemInput {
+        remote_id: format!("linear_issue:{id}"),
+        item_type: "linear_issue".into(),
+        title: title.to_string(),
+        content: if state.is_empty() { title.to_string() } else { format!("{title}（状态：{state}）") },
+        source_uri: issue.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        version: updated.to_string(),
+        updated_at: updated.to_string(),
+        deleted: false,
+        metadata: serde_json::json!({"state": state, "identifier": issue.get("identifier")}),
+    })
+}
+async fn sync_linear_issues(client: &reqwest::Client, api_key: &str, since_cursor: Option<&str>) -> Result<SyncOutcome, String> {
+    let query = format!("{{ viewer {{ assignedIssues(first: {}) {{ nodes {{ id identifier title url updatedAt state {{ name }} }} }} }} }}", LINEAR_SYNC_LIMIT);
+    let body: serde_json::Value = client.post("https://api.linear.app/graphql")
+        .header("Authorization", api_key)
+        .json(&serde_json::json!({"query": query}))
+        .send().await.map_err(|e| format!("无法连接 Linear：{e}"))?
+        .json().await.map_err(|e| format!("Linear 返回无法解析：{e}"))?;
+    if let Some(errors) = body.get("errors").and_then(|v| v.as_array()).filter(|a| !a.is_empty()) {
+        let msg = errors[0].get("message").and_then(|v| v.as_str()).unwrap_or("请核对 API Key");
+        return Err(format!("Linear 同步失败：{msg}"));
+    }
+    let nodes = body["data"]["viewer"]["assignedIssues"]["nodes"].as_array()
+        .ok_or_else(|| "Linear 返回缺少议题列表，请核对 API Key 权限".to_string())?;
+    let truncated = nodes.len() >= LINEAR_SYNC_LIMIT;
+    let mut newest: Option<String> = None;
+    let mut items: Vec<SourceItemInput> = Vec::new();
+    for node in nodes {
+        if let Some(item) = linear_issue_to_item(node) {
+            if newest.as_deref().map_or(true, |b| item.updated_at.as_str() > b) {
+                newest = Some(item.updated_at.clone());
+            }
+            items.push(item);
+        }
+    }
+    let items: Vec<SourceItemInput> = match since_cursor.filter(|v| !v.is_empty()) {
+        Some(since) => items.into_iter().filter(|i| i.updated_at.as_str() > since).collect(),
+        None => items,
+    };
+    Ok(SyncOutcome { items, cursor: newest.or_else(|| since_cursor.map(|v| v.to_string())), truncated,
+        note: truncated.then(|| format!("议题达到上限（{} 条），其余本次未同步", LINEAR_SYNC_LIMIT)) })
 }
 
 /// 通道真实数据同步入口。Slack/飞书/企微通讯录/Notion 页面已接线；企微群消息会话存档是
@@ -2046,7 +2222,7 @@ pub async fn cmd_sync_channel_data(app: AppHandle, id: String) -> Result<u32, St
         )
         .map_err(|_| "通道不存在".to_string())?
     };
-    if provider != "slack" && provider != "feishu" && provider != "wecom" && provider != "notion" {
+    if !matches!(provider.as_str(), "slack" | "feishu" | "wecom" | "notion" | "todoist" | "linear") {
         return Err("此通道暂无可用同步路径；认证与权限检测仍有效".into());
     }
     if !enabled {
@@ -2058,6 +2234,13 @@ pub async fn cmd_sync_channel_data(app: AppHandle, id: String) -> Result<u32, St
         .timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(|error| error.to_string())?;
+    // 增量游标：上次同步落库的 cursor，本次只拉更新的（A11）。
+    let since_cursor: Option<String> = {
+        let daemon = app.state::<Daemon>();
+        let db = daemon.db.lock().unwrap();
+        db.query_row("SELECT cursor FROM source_sync_state WHERE source_id=?1", [&id],
+            |row| row.get::<_, Option<String>>(0)).ok().flatten()
+    };
     // 标记同步进行中（断开范围声明依赖 source_sync_state，别留脏进度）。
     {
         let daemon = app.state::<Daemon>();
@@ -2072,16 +2255,18 @@ pub async fn cmd_sync_channel_data(app: AppHandle, id: String) -> Result<u32, St
     let daemon = app.state::<Daemon>();
     // 先拉取（锁外，无 await 持锁）再落库（锁内）。
     let fetched = match provider.as_str() {
-        "slack" => sync_slack_messages(&client, &secret).await,
-        "feishu" => sync_feishu_messages(&client, &account_id, &secret).await,
+        "slack" => sync_slack_messages(&client, &secret, since_cursor.as_deref()).await,
+        "feishu" => sync_feishu_messages(&client, &account_id, &secret, since_cursor.as_deref()).await,
         "wecom" => sync_wecom_contacts(&client, &account_id, &secret).await,
-        "notion" => sync_notion_pages(&client, &secret).await,
+        "notion" => sync_notion_pages(&client, &secret, since_cursor.as_deref()).await,
+        "todoist" => sync_todoist_tasks(&client, &secret, since_cursor.as_deref()).await,
+        "linear" => sync_linear_issues(&client, &secret, since_cursor.as_deref()).await,
         _ => unreachable!("入口已过滤 provider"),
     };
     let outcome = match fetched {
-        Ok((items, newest_ts)) => {
+        Ok(sync) => {
             let db = daemon.db.lock().unwrap();
-            persist_channel_source_items(&db, &id, &items, newest_ts.as_deref())
+            persist_channel_source_items(&db, &id, &sync.items, sync.cursor.as_deref(), sync.truncated, sync.note.as_deref())
         }
         Err(error) => Err(error),
     };
@@ -2121,6 +2306,8 @@ pub struct ChannelSyncSummary {
     pub last_error: Option<String>,
     pub active_items: i64,
     pub deleted_items: i64,
+    pub truncated: bool,
+    pub sync_note: Option<String>,
 }
 
 #[tauri::command]
@@ -2130,15 +2317,15 @@ pub async fn cmd_get_channel_sync_summary(
 ) -> Result<ChannelSyncSummary, String> {
     let daemon = app.state::<Daemon>();
     let db = daemon.db.lock().unwrap();
-    let (cursor, status, last_success_at, last_error) = db
+    let (cursor, status, last_success_at, last_error, truncated, sync_note) = db
         .query_row(
-            "SELECT cursor,status,last_success_at,last_error FROM source_sync_state WHERE source_id=?1",
+            "SELECT cursor,status,last_success_at,last_error,truncated,sync_note FROM source_sync_state WHERE source_id=?1",
             [&id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get::<_, i64>(4)? != 0, row.get(5)?)),
         )
         .optional()
         .map_err(|error| error.to_string())?
-        .unwrap_or((None, "not_synced".into(), None, None));
+        .unwrap_or((None, "not_synced".into(), None, None, false, None));
     let (active_items, deleted_items) = db
         .query_row(
             "SELECT COUNT(*) FILTER (WHERE deleted=0),COUNT(*) FILTER (WHERE deleted=1) FROM source_items WHERE source_id=?1",
@@ -2154,6 +2341,8 @@ pub async fn cmd_get_channel_sync_summary(
         last_error,
         active_items,
         deleted_items,
+        truncated,
+        sync_note,
     })
 }
 
@@ -2196,12 +2385,17 @@ pub async fn cmd_save_channel_config(
 ) -> Result<ChannelConfig, String> {
     input.name = input.name.trim().to_string();
     input.account_id = input.account_id.trim().to_string();
+    // 令牌型通道（Notion/Todoist/Linear）只需粘贴令牌一段码，应用标识可空，
+    // 系统自动填默认，不让傻瓜用户手输无意义的标识（哲学⑧）。
+    if matches!(input.provider.as_str(), "notion" | "todoist" | "linear") && input.account_id.is_empty() {
+        input.account_id = "default".into();
+    }
     if input.name.is_empty() || input.account_id.is_empty() {
         return Err("请填写通道名称和应用标识".into());
     }
     if !matches!(
         input.provider.as_str(),
-        "feishu" | "wecom" | "slack" | "notion"
+        "feishu" | "wecom" | "slack" | "notion" | "todoist" | "linear"
     ) {
         return Err("暂不支持此通道".into());
     }
@@ -2294,6 +2488,15 @@ async fn test_channel(
                 .send()
                 .await
         }
+        "todoist" => {
+            client.get("https://api.todoist.com/rest/v2/projects").bearer_auth(secret).send().await
+        }
+        "linear" => {
+            client.post("https://api.linear.app/graphql")
+                .header("Authorization", secret)
+                .json(&serde_json::json!({"query": "{ viewer { id name } }"}))
+                .send().await
+        }
         _ => {
             return Err(ChannelTestError {
                 kind: crate::connection::ChannelFailureKind::AuthRejected,
@@ -2316,6 +2519,8 @@ async fn test_channel(
         "slack" => body.get("ok").and_then(|value| value.as_bool()) == Some(true),
         // Notion：成功返回 object=user；失败返回 object=error（401/403 等）。
         "notion" => body.get("object").and_then(|value| value.as_str()) == Some("user"),
+        "todoist" => body.is_array(),
+        "linear" => body["data"]["viewer"]["id"].is_string(),
         _ => false,
     };
     if !success {
@@ -3348,6 +3553,8 @@ fn connector_console_url(platform: &str) -> Option<&'static str> {
         "wecom" => Some("https://work.weixin.qq.com/wework_admin/frame#apps"),
         "slack" => Some("https://api.slack.com/apps"),
         "notion" => Some("https://www.notion.so/my-integrations"),
+        "todoist" => Some("https://todoist.com/app/settings/integrations/developer"),
+        "linear" => Some("https://linear.app/settings/api"),
         _ => None,
     }
 }
@@ -13230,6 +13437,33 @@ pub async fn cmd_vacuum_database(app: AppHandle) -> Result<serde_json::Value, St
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+
+#[cfg(test)]
+mod block4_connector_tests {
+    use super::{linear_issue_to_item, todoist_task_to_item};
+    #[test]
+    fn todoist_task_parses_due_and_url() {
+        let item = todoist_task_to_item(&serde_json::json!({
+            "id":"123","content":"交周报","created_at":"2026-12-20T00:00:00Z",
+            "due":{"date":"2026-12-25"},"url":"https://todoist.com/showTask?id=123","project_id":"p1"
+        })).expect("应解析");
+        assert_eq!(item.remote_id, "todoist_task:123");
+        assert!(item.content.contains("截止 2026-12-25"));
+        assert!(todoist_task_to_item(&serde_json::json!({"id":"1","content":"  "})).is_none());
+        assert!(todoist_task_to_item(&serde_json::json!({"content":"x"})).is_none());
+    }
+    #[test]
+    fn linear_issue_parses_state_and_url() {
+        let item = linear_issue_to_item(&serde_json::json!({
+            "id":"abc","identifier":"ENG-1","title":"修登录","url":"https://linear.app/x/issue/ENG-1",
+            "updatedAt":"2026-12-20T00:00:00Z","state":{"name":"In Progress"}
+        })).expect("应解析");
+        assert_eq!(item.remote_id, "linear_issue:abc");
+        assert!(item.content.contains("In Progress"));
+        assert!(linear_issue_to_item(&serde_json::json!({"id":"a","title":""})).is_none());
+    }
 }
 
 #[cfg(test)]

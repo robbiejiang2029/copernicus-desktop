@@ -863,6 +863,33 @@ pub fn purge(
 
 // ── 查询 ─────────────────────────────────────────────────────────────────────
 
+/// AI 理由防编造（审查必改 #5）：理由里出现的数字必须能在实测字段里找到
+/// （字节数或其 MB/GB 换算），且不许断言「未访问/从未使用」这类测不到的事。
+/// 校验不过的理由不展示给用户，界面只显示实测事实。
+pub fn reason_is_grounded(reason: &str, bytes: i64) -> bool {
+    if reason.contains("未访问") || reason.contains("从未使用") || reason.contains("没人用") {
+        return false;
+    }
+    let allowed: Vec<String> = vec![
+        bytes.to_string(),
+        format!("{:.1}", bytes as f64 / 1_000_000.0),
+        format!("{:.2}", bytes as f64 / 1_000_000_000.0),
+        format!("{}", bytes / 1_000_000),
+    ];
+    let mut num = String::new();
+    let mut nums: Vec<String> = Vec::new();
+    for ch in reason.chars() {
+        if ch.is_ascii_digit() || ch == '.' { num.push(ch); }
+        else if !num.is_empty() { nums.push(std::mem::take(&mut num)); }
+    }
+    if !num.is_empty() { nums.push(num); }
+    // 天数等小数字（<=3650）视为时间口径放行；大数字必须是实测字节或换算。
+    nums.iter().all(|n| {
+        n.parse::<f64>().map(|v| v <= 3650.0).unwrap_or(false)
+            || allowed.iter().any(|a| a == n)
+    })
+}
+
 pub fn list_candidates(db: &Connection) -> Result<serde_json::Value, String> {
     let mut stmt = db
         .prepare(
@@ -882,6 +909,8 @@ pub fn list_candidates(db: &Connection) -> Result<serde_json::Value, String> {
                 "origin": r.get::<_, String>(5)?,
                 "risk": r.get::<_, String>(6)?,
                 "reason": r.get::<_, String>(7)?,
+                "reason_grounded": reason_is_grounded(&r.get::<_, String>(7)?, r.get::<_, i64>(3)?),
+                "measured": {"bytes": r.get::<_, i64>(3)?, "mtime": r.get::<_, String>(4)?, "rule_hit": r.get::<_, String>(2)?},
                 "checked": r.get::<_, i64>(8)? != 0,
                 "status": r.get::<_, String>(9)?,
             }))
@@ -1037,8 +1066,17 @@ pub fn cleaner_status(db: &Connection, trash_root: &Path) -> Result<serde_json::
             if at < cutoff { expired_bytes += bytes; expired_count += 1; }
         }
     }
+    // 水位提醒分级：隔离区占满磁盘也是垃圾，超阈值主动提醒用户回收/真删。
+    let (alert_level, alert_note) = if total >= 5_000_000_000 {
+        ("high", "隔离区已占用超过 5 GB，建议回收到期文件或真删安全类释放空间")
+    } else if total >= 1_000_000_000 {
+        ("warn", "隔离区已占用超过 1 GB，到期后记得回收释放空间")
+    } else if expired_count > 0 {
+        ("info", "有文件已超过 30 天，可回收释放空间")
+    } else { ("none", "") };
     Ok(serde_json::json!({"quarantine_bytes":total,"expired_bytes":expired_bytes,
         "expired_count":expired_count,"retention_days":30,
+        "alert_level":alert_level,"alert_note":alert_note,
         "honest_note":"隔离区占用仍在磁盘上；到期回收真删后才释放空间"}))
 }
 
@@ -1409,5 +1447,12 @@ mod tests {
         assert_eq!(items[0]["risk"], "needs_confirm");
         assert!(items[0]["path"].as_str().unwrap().ends_with("dist"));
         std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn reason_grounding_rejects_fabricated_numbers_and_unmeasured_claims() {
+        assert!(reason_is_grounded("临时文件 5000000 字节，最后修改 40 天前", 5_000_000));
+        assert!(!reason_is_grounded("占了 999999999 字节", 5_000_000), "编造字节数应拒绝");
+        assert!(!reason_is_grounded("长期未访问，可以删", 5_000_000), "未访问断言应拒绝");
     }
 }

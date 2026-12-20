@@ -94,12 +94,12 @@
       description: text('只读同步设计稿与评论，把设计决定和后续待办整理成资料。', '唯讀同步設計稿與評論，把設計決定和後續待辦整理成資料。', 'Read design files and comments to organize design decisions and follow-up actions.', 'デザインファイルとコメントを読み取り、決定事項とタスクを整理します。', '디자인 파일과 댓글을 읽어 결정 사항과 후속 할 일을 정리합니다.', 'Designdateien und Kommentare lesen, um Designentscheidungen und Aufgaben zu ordnen.', 'Lisez fichiers de design et commentaires pour organiser décisions et actions à suivre.', 'Lee archivos de diseño y comentarios para organizar decisiones y tareas de seguimiento.')
     },
     {
-      id: 'todoist', category: 'global_productivity', status: 'planned', configMode: 'oauth',
+      id: 'todoist', category: 'global_productivity', status: 'authentication_ready', configMode: 'app_credentials',
       name: text('Todoist', 'Todoist', 'Todoist', 'Todoist', 'Todoist', 'Todoist', 'Todoist', 'Todoist'),
       description: text('同步任务与截止日期（先只读），把收到的承诺落到可核对的待办。', '同步任務與截止日期（先唯讀），把收到的承諾落到可核對的待辦。', 'Sync tasks and due dates (read-only first) to turn received commitments into trackable actions.', 'タスクと期限を同期し（最初は読み取り専用）、受けた約束を追跡可能なタスクにします。', '작업과 마감일을 동기화하고(우선 읽기 전용) 받은 약속을 확인 가능한 할 일로 만듭니다.', 'Aufgaben und Fristen synchronisieren (zunächst nur lesend) und Zusagen in überprüfbare Aufgaben überführen.', 'Synchronisez tâches et échéances (lecture seule d’abord) pour rendre les engagements traçables.', 'Sincroniza tareas y plazos (solo lectura primero) para hacer seguibles los compromisos recibidos.')
     },
     {
-      id: 'linear', category: 'global_collaboration', status: 'planned', configMode: 'oauth',
+      id: 'linear', category: 'global_collaboration', status: 'authentication_ready', configMode: 'app_credentials',
       name: text('Linear', 'Linear', 'Linear', 'Linear', 'Linear', 'Linear', 'Linear', 'Linear'),
       description: text('只读同步事项与项目进展，把团队承诺整理成可追踪的事项。', '唯讀同步事項與專案進展，把團隊承諾整理成可追蹤的事項。', 'Read issues and project progress to turn team commitments into trackable items.', '課題とプロジェクトの進捗を読み取り、チームの約束を追跡可能な項目にします。', '이슈와 프로젝트 진행 상황을 읽어 팀의 약속을 추적 가능한 항목으로 정리합니다.', 'Issues und Projektfortschritt lesen, um Team-Zusagen in nachverfolgbare Punkte zu ordnen.', 'Lisez tickets et avancement des projets pour suivre les engagements de l’équipe.', 'Lee incidencias y avances de proyectos para convertir compromisos del equipo en elementos rastreables.')
     },
