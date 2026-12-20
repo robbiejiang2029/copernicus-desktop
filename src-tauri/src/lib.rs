@@ -1,3 +1,4 @@
+pub mod block5_memory;
 pub mod autoscan;
 pub mod brain;
 pub mod channel_ontology;
@@ -283,6 +284,8 @@ pub fn run() {
             brain::cmd_merge_ontology_node,
             brain::cmd_undo_ontology_merge,
             brain::cmd_list_ontology_edges,
+            block5_memory::cmd_update_ontology_memory,
+            block5_memory::cmd_delete_ontology_memory,
             brain::cmd_get_ontology_relation_evidence,
             brain::cmd_confirm_ontology_relation,
             brain::cmd_get_ontology_evidence,
