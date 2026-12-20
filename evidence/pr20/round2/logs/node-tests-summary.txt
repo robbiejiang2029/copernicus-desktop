@@ -1,0 +1,84 @@
+=== node 全部 test-*.cjs ===
+2026-12-20T21:58:08Z
+commit: ffb5942bf0ac3956984dab0f96692ddc8fd644b1
+
+--- test-agent-objects.cjs ---
+PASS test-agent-objects.cjs
+--- test-carryover.cjs ---
+PASS test-carryover.cjs
+--- test-channel-config.cjs ---
+PASS test-channel-config.cjs
+--- test-channel-ontology.cjs ---
+PASS test-channel-ontology.cjs
+--- test-chat-space.cjs ---
+PASS test-chat-space.cjs
+--- test-cloud-presets.cjs ---
+PASS test-cloud-presets.cjs
+--- test-connection-flow.cjs ---
+PASS test-connection-flow.cjs
+--- test-connection-overview.cjs ---
+PASS test-connection-overview.cjs
+--- test-connector-insights.cjs ---
+PASS test-connector-insights.cjs
+--- test-connector-presets.cjs ---
+PASS test-connector-presets.cjs
+--- test-deep-links.cjs ---
+PASS test-deep-links.cjs
+--- test-dev-config.cjs ---
+PASS test-dev-config.cjs
+--- test-devices.cjs ---
+PASS test-devices.cjs
+--- test-disk-cleaner.cjs ---
+PASS test-disk-cleaner.cjs
+--- test-execution-overlay.cjs ---
+PASS test-execution-overlay.cjs
+--- test-external-links.cjs ---
+PASS test-external-links.cjs
+--- test-group-chat-v2.cjs ---
+PASS test-group-chat-v2.cjs
+--- test-library.cjs ---
+PASS test-library.cjs
+--- test-morning-report.cjs ---
+PASS test-morning-report.cjs
+--- test-multi-agent.cjs ---
+PASS test-multi-agent.cjs
+--- test-nightly.cjs ---
+PASS test-nightly.cjs
+--- test-notion-sync.cjs ---
+PASS test-notion-sync.cjs
+--- test-ollama-cli.cjs ---
+PASS test-ollama-cli.cjs
+--- test-ontology-facts.cjs ---
+PASS test-ontology-facts.cjs
+--- test-permission-capabilities.cjs ---
+PASS test-permission-capabilities.cjs
+--- test-relation-evidence.cjs ---
+PASS test-relation-evidence.cjs
+--- test-source-items.cjs ---
+PASS test-source-items.cjs
+--- test-source-scan.cjs ---
+PASS test-source-scan.cjs
+--- test-storage-ops.cjs ---
+PASS test-storage-ops.cjs
+--- test-storage-volume.cjs ---
+PASS test-storage-volume.cjs
+--- test-sync-honesty.cjs ---
+PASS test-sync-honesty.cjs
+--- test-task-history.cjs ---
+PASS test-task-history.cjs
+--- test-task-loop.cjs ---
+PASS test-task-loop.cjs
+--- test-today.cjs ---
+PASS test-today.cjs
+--- test-updater.cjs ---
+PASS test-updater.cjs
+--- test-ux-autotest.cjs ---
+PASS test-ux-autotest.cjs
+--- test-version-gate.cjs ---
+PASS test-version-gate.cjs
+--- test-video-verify.cjs ---
+PASS test-video-verify.cjs
+--- test-writing-export.cjs ---
+PASS test-writing-export.cjs
+
+summary: pass=39 fail=0 failed:[]
