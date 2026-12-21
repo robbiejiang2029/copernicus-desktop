@@ -1,6 +1,6 @@
+pub mod autoscan;
 pub mod block5_memory;
 pub mod block6_orca;
-pub mod autoscan;
 pub mod brain;
 pub mod channel_ontology;
 pub mod cloud_presets;
