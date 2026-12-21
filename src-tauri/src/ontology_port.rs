@@ -108,7 +108,7 @@ pub fn profession_templates() -> Vec<ProfessionTemplate> {
                 ("users", "反馈给", "products"),
                 ("competitors", "对比", "products"),
             ],
-            suggested_questions: vec["最近拍了哪些产品决策？", "竞品这周有什么新动向？"],
+            suggested_questions: vec!["最近拍了哪些产品决策？", "竞品这周有什么新动向？"],
         },
         ProfessionTemplate {
             id: "engineer",
@@ -125,7 +125,7 @@ pub fn profession_templates() -> Vec<ProfessionTemplate> {
                 ("decisions", "属于", "projects"),
                 ("docs", "说明", "projects"),
             ],
-            suggested_questions: vec["这个项目上次故障怎么处理的？", "哪些 Agent 垃圾可以清？"],
+            suggested_questions: vec!["这个项目上次故障怎么处理的？", "哪些 Agent 垃圾可以清？"],
         },
         ProfessionTemplate {
             id: "designer",
@@ -142,7 +142,7 @@ pub fn profession_templates() -> Vec<ProfessionTemplate> {
                 ("works", "使用", "assets"),
                 ("works", "遵循", "guidelines"),
             ],
-            suggested_questions: vec["这个客户的源文件在哪？", "哪些大素材长期没用？"],
+            suggested_questions: vec!["这个客户的源文件在哪？", "哪些大素材长期没用？"],
         },
         ProfessionTemplate {
             id: "founder",
@@ -159,7 +159,7 @@ pub fn profession_templates() -> Vec<ProfessionTemplate> {
                 ("customers", "使用", "company"),
                 ("promises", "属于", "company"),
             ],
-            suggested_questions: vec["融资材料还缺什么？", "我对外答应了哪些事没兑现？"],
+            suggested_questions: vec!["融资材料还缺什么？", "我对外答应了哪些事没兑现？"],
         },
     ]
 }
