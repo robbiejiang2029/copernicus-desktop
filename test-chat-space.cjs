@@ -4,7 +4,7 @@ const vm = require('node:vm');
 
 const html = fs.readFileSync(`${__dirname}/src/index.html`, 'utf8');
 const code = [
-  html.slice(html.indexOf('async function loadMessages()'), html.indexOf('// ── Provider keys prefill')),
+  html.slice(html.indexOf('let optimisticMessages'), html.indexOf('// ── Provider keys prefill')),
   html.slice(html.indexOf('async function sendChat('), html.indexOf("document.getElementById('chat-send').addEventListener"))
 ].join('\n');
 const bubble = {};
@@ -30,7 +30,9 @@ const context = vm.createContext({
     createElement: () => ({ ...element(), querySelector: () => bubble }),
     addEventListener() {}
   },
-  appendMessage: (...args) => rendered.push(args),
+  appendMessage: (...args) => { rendered.push(args); return {}; },
+  setInterval: () => 0,
+  clearInterval() {},
   showToast() {},
   esc: s => s,
   invoke: cmd => new Promise(resolve => pending.set(cmd, resolve))
@@ -43,15 +45,19 @@ vm.runInContext(code, context);
   pending.get('cmd_get_messages')([{ role: 'user', content: '旧空间' }]);
   pending.get('cmd_chat')('旧空间回复');
   await Promise.all([oldHistory, oldReply]);
-  assert.equal(rendered.length, 1); // Only the original, pre-switch user bubble.
+  assert.equal(rendered.length, 2); // Pre-switch user echo in both chat containers (PR #22 P2).
   assert.equal(bubble.innerHTML, undefined);
   const current = context.loadMessages();
   const ts = '2026-12-14T08:09:00Z';
   pending.get('cmd_get_messages')([{ role: 'user', content: '生活资料', ts }]);
   await current;
-  assert.deepEqual(rendered.slice(1), [
+  // History plus the still-pending optimistic echo re-appended (PR #22 P2):
+  // switching views must not wipe the just-submitted user text.
+  assert.deepEqual(rendered.slice(2), [
     ['chat-messages', 'user', '生活资料', ts],
-    ['fs-chat-messages', 'user', '生活资料', ts]
+    ['chat-messages', 'user', '工作资料'],
+    ['fs-chat-messages', 'user', '生活资料', ts],
+    ['fs-chat-messages', 'user', '工作资料']
   ]);
   const outdated = context.toggleLegacyChatArchive(true);
   const outdatedResolve = pending.get('cmd_list_legacy_messages');

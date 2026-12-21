@@ -181,12 +181,62 @@ struct OllamaChatRequest<'a> {
 #[derive(Deserialize)]
 struct OllamaChatResponse {
     message: OpenAIMessage,
+    // Ollama 真实计数；旧版本/异常响应可能缺失，缺失记未采集不估算。
+    prompt_eval_count: Option<i64>,
+    eval_count: Option<i64>,
+}
+
+/// 一次模型调用的真实 token 用量（服务商/Ollama 响应里返回的 usage）。
+/// 任一字段缺失保持 None；整体拿不到时上层记未采集，绝不按字数估算。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct TokenUsage {
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+}
+
+impl TokenUsage {
+    fn from_parts(input: Option<i64>, output: Option<i64>) -> Option<Self> {
+        let clean = |v: Option<i64>| v.filter(|n| *n >= 0);
+        let (input_tokens, output_tokens) = (clean(input), clean(output));
+        if input_tokens.is_none() && output_tokens.is_none() {
+            None
+        } else {
+            Some(TokenUsage {
+                input_tokens,
+                output_tokens,
+            })
+        }
+    }
+}
+
+/// 解析云端响应 usage：OpenAI 兼容走 prompt/completion_tokens，
+/// Anthropic 走 input/output_tokens。没有 usage 返回 None。
+pub fn parse_cloud_usage(reply: &serde_json::Value, anthropic: bool) -> Option<TokenUsage> {
+    let usage = reply.get("usage")?;
+    let get = |key: &str| usage.get(key).and_then(|v| v.as_i64());
+    if anthropic {
+        TokenUsage::from_parts(get("input_tokens"), get("output_tokens"))
+    } else {
+        TokenUsage::from_parts(get("prompt_tokens"), get("completion_tokens"))
+    }
 }
 
 #[derive(Serialize, Deserialize)]
 struct OpenAIMessage {
     role: String,
     content: String,
+}
+
+/// 已安装模型清单是否含目标模型：精确匹配，或目标未带标签时同名任意标签
+/// （Ollama 清单里是 qwen2.5:latest 这类带标签名，配置可能只写 qwen2.5）。
+fn local_model_installed(installed: &[String], wanted: &str) -> bool {
+    let wanted = wanted.trim();
+    if wanted.is_empty() {
+        return false;
+    }
+    installed.iter().any(|name| {
+        name == wanted || (!wanted.contains(':') && name.split(':').next() == Some(wanted))
+    })
 }
 
 impl Router {
@@ -204,6 +254,101 @@ impl Router {
         self.active.clone()
     }
 
+    /// 派活/对话前置检查（PR #22 P1）：无可用模型时立即诚实报错落终态，
+    /// 不进 running 无限转圈。本机路由查 /api/tags 真实模型清单（默认地址
+    /// 未启动时先代为拉起，与 call_ollama 同口径）；云路由查配置与密钥。
+    /// 只做可用性判定，不发推理请求、不计费。
+    pub async fn ensure_model_available(
+        &self,
+        history: &[(String, String)],
+        risk: &str,
+    ) -> Result<(), String> {
+        if self.route_for(history, risk) == "cloud" {
+            let provider = self
+                .providers
+                .iter()
+                .find(|p| p.name == self.active)
+                .ok_or_else(|| {
+                    "还没连接 AI 模型：当前云模型配置不存在。先在设置里连接一个模型，再派活。"
+                        .to_string()
+                })?;
+            if provider.api_key.trim().is_empty() || provider.model.trim().is_empty() {
+                return Err(
+                    "还没连接 AI 模型：云模型还没填好。先在设置里连接一个模型，再派活。"
+                        .to_string(),
+                );
+            }
+            return Ok(());
+        }
+        let base = self.local_url.trim_end_matches('/');
+        let models = match self.fetch_local_model_names(base).await {
+            Some(models) => models,
+            None => {
+                // 默认本机地址且端口未监听：代为拉起已安装的 Ollama 再查一次；
+                // 未安装/拉不起/自定义地址不可达，一律诚实报未连接，不假装在生成。
+                let started = base == "http://127.0.0.1:11434"
+                    && std::net::TcpStream::connect_timeout(
+                        &"127.0.0.1:11434".parse().unwrap(),
+                        std::time::Duration::from_millis(300),
+                    )
+                    .is_err()
+                    && start_installed_ollama().is_ok();
+                let mut found = None;
+                if started {
+                    for _ in 0..12 {
+                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                        if let Some(models) = self.fetch_local_model_names(base).await {
+                            found = Some(models);
+                            break;
+                        }
+                    }
+                }
+                found.ok_or_else(|| {
+                    "还没连接 AI 模型：本机 AI 没有在运行。先在设置里连接云模型，或安装并打开本机 AI，再派活。"
+                        .to_string()
+                })?
+            }
+        };
+        if local_model_installed(&models, &self.local_model) {
+            Ok(())
+        } else {
+            Err(format!(
+                "还没连接 AI 模型：本机 AI 里没有模型 {}（已安装：{}）。先在设置里连接云模型，或给本机 AI 装上这个模型，再派活。",
+                self.local_model,
+                if models.is_empty() {
+                    "无".to_string()
+                } else {
+                    models.join("、")
+                }
+            ))
+        }
+    }
+
+    async fn fetch_local_model_names(&self, base: &str) -> Option<Vec<String>> {
+        let client = ollama_client(base)
+            .timeout(std::time::Duration::from_secs(3))
+            .build()
+            .ok()?;
+        let tags = client
+            .get(format!("{base}/api/tags"))
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?
+            .json::<serde_json::Value>()
+            .await
+            .ok()?;
+        Some(
+            tags["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| entry["name"].as_str().map(str::to_string))
+                .collect(),
+        )
+    }
+
     pub async fn chat(&self, prompt: &str) -> Result<String, String> {
         self.chat_with_history(&[("user".into(), prompt.to_string())])
             .await
@@ -216,14 +361,23 @@ impl Router {
         history: &[(String, String)],
         risk: &str,
     ) -> Result<String, String> {
+        Ok(self.chat_with_risk_with_usage(history, risk).await?.0)
+    }
+
+    /// 同 chat_with_risk，另带本次真实 token 用量（拿不到为 None）。
+    pub async fn chat_with_risk_with_usage(
+        &self,
+        history: &[(String, String)],
+        risk: &str,
+    ) -> Result<(String, Option<TokenUsage>), String> {
         let force_local = self.route_for(history, risk) == "local";
         if force_local {
             return self
-                .call_ollama(history)
+                .call_ollama_with_usage(history)
                 .await
                 .map_err(|e| format!("本地模型不可用，敏感内容未发送到云端: {e}"));
         }
-        self.chat_with_history(history).await
+        self.chat_with_history_with_usage(history).await
     }
 
     /// 按画像名调用指定云端模型（多智能体群聊按智能体各自的模型路由用）。
@@ -233,12 +387,24 @@ impl Router {
         name: Option<&str>,
         history: &[(String, String)],
     ) -> Result<String, String> {
+        Ok(self
+            .chat_with_named_provider_with_usage(name, history)
+            .await?
+            .0)
+    }
+
+    /// 同 chat_with_named_provider，另带本次真实 token 用量（拿不到为 None）。
+    pub async fn chat_with_named_provider_with_usage(
+        &self,
+        name: Option<&str>,
+        history: &[(String, String)],
+    ) -> Result<(String, Option<TokenUsage>), String> {
         if history.is_empty() {
             return Err("No messages provided".into());
         }
         let cloud = name.filter(|n| !n.is_empty() && *n != "local");
         match cloud {
-            None => self.call_ollama(history).await,
+            None => self.call_ollama_with_usage(history).await,
             Some(name) => {
                 let p = self
                     .providers
@@ -249,25 +415,34 @@ impl Router {
                     return Err(format!("模型配置 {name} 缺少密钥，请先在设置里填写"));
                 }
                 let protected = privacy::redact(history);
-                let reply = Self::call_cloud(p, &protected.messages).await?;
-                Ok(protected.restore(reply))
+                let (reply, usage) = Self::call_cloud_with_usage(p, &protected.messages).await?;
+                Ok((protected.restore(reply), usage))
             }
         }
     }
 
     pub async fn chat_with_history(&self, history: &[(String, String)]) -> Result<String, String> {
+        Ok(self.chat_with_history_with_usage(history).await?.0)
+    }
+
+    /// 同 chat_with_history，另带本次真实 token 用量（拿不到为 None）。
+    pub async fn chat_with_history_with_usage(
+        &self,
+        history: &[(String, String)],
+    ) -> Result<(String, Option<TokenUsage>), String> {
         if history.is_empty() {
             return Err("No messages provided".into());
         }
         if self.active == "local" || privacy::requires_local(history) {
-            self.call_ollama(history).await
+            self.call_ollama_with_usage(history).await
         } else {
             let p = self.providers.iter().find(|p| p.name == self.active);
             match p {
                 Some(p) => {
                     let protected = privacy::redact(history);
-                    let reply = Self::call_cloud(p, &protected.messages).await?;
-                    Ok(protected.restore(reply))
+                    let (reply, usage) =
+                        Self::call_cloud_with_usage(p, &protected.messages).await?;
+                    Ok((protected.restore(reply), usage))
                 }
                 None => Err(format!("Unknown provider: {}", self.active)),
             }
@@ -275,6 +450,13 @@ impl Router {
     }
 
     async fn call_ollama(&self, history: &[(String, String)]) -> Result<String, String> {
+        Ok(self.call_ollama_with_usage(history).await?.0)
+    }
+
+    async fn call_ollama_with_usage(
+        &self,
+        history: &[(String, String)],
+    ) -> Result<(String, Option<TokenUsage>), String> {
         if history.is_empty() {
             return Err("No messages provided".into());
         }
@@ -330,13 +512,21 @@ impl Router {
             .error_for_status()
             .map_err(|e| format!("Ollama HTTP error: {e}"))?;
         let parsed: OllamaChatResponse = res.json().await.map_err(|e| e.to_string())?;
-        Ok(parsed.message.content)
+        let usage = TokenUsage::from_parts(parsed.prompt_eval_count, parsed.eval_count);
+        Ok((parsed.message.content, usage))
     }
 
     async fn call_cloud(
         provider: &ProviderConfig,
         history: &[(String, String)],
     ) -> Result<String, String> {
+        Ok(Self::call_cloud_with_usage(provider, history).await?.0)
+    }
+
+    async fn call_cloud_with_usage(
+        provider: &ProviderConfig,
+        history: &[(String, String)],
+    ) -> Result<(String, Option<TokenUsage>), String> {
         if provider.api_key.is_empty() {
             return Err("API key required".into());
         }
@@ -396,13 +586,14 @@ impl Router {
         if text.trim().is_empty() {
             return Err("Empty response".into());
         }
-        Ok(text)
+        let usage = parse_cloud_usage(&reply, provider.anthropic);
+        Ok((text, usage))
     }
 }
 
 #[cfg(test)]
 mod local_chat_tests {
-    use super::{resolve_ollama_candidate, Router};
+    use super::{local_model_installed, resolve_ollama_candidate, Router};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -420,6 +611,55 @@ mod local_chat_tests {
             Some(first)
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn parse_cloud_usage_reads_real_reported_tokens_only() {
+        let openai = serde_json::json!({
+            "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}
+        });
+        assert_eq!(
+            super::parse_cloud_usage(&openai, false),
+            Some(super::TokenUsage {
+                input_tokens: Some(11),
+                output_tokens: Some(7)
+            })
+        );
+        let anthropic = serde_json::json!({"usage": {"input_tokens": 3, "output_tokens": 5}});
+        assert_eq!(
+            super::parse_cloud_usage(&anthropic, true),
+            Some(super::TokenUsage {
+                input_tokens: Some(3),
+                output_tokens: Some(5)
+            })
+        );
+        // 没返回 usage / 负数脏数据：一律未采集，不估算。
+        assert_eq!(super::parse_cloud_usage(&serde_json::json!({}), false), None);
+        let dirty = serde_json::json!({"usage": {"prompt_tokens": -1}});
+        assert_eq!(super::parse_cloud_usage(&dirty, false), None);
+    }
+
+    #[test]
+    fn local_model_installed_matches_exact_and_untagged_names() {
+        let installed = vec!["qwen2.5:3b".to_string(), "llama3:latest".to_string()];
+        assert!(local_model_installed(&installed, "qwen2.5:3b"));
+        assert!(local_model_installed(&installed, "llama3"));
+        assert!(!local_model_installed(&installed, "qwen2.5:7b"));
+        assert!(!local_model_installed(&installed, "mistral"));
+        assert!(!local_model_installed(&[], "qwen2.5:3b"));
+        assert!(!local_model_installed(&installed, ""));
+    }
+
+    #[tokio::test]
+    async fn ensure_model_available_rejects_cloud_without_key() {
+        // 默认 active=deepseek 且无密钥：前置检查应立即诚实报错，不发请求。
+        let router = Router::default();
+        let history = vec![("user".into(), "整理下载文件夹".into())];
+        let error = router
+            .ensure_model_available(&history, "L0")
+            .await
+            .unwrap_err();
+        assert!(error.contains("还没连接 AI 模型"), "{error}");
     }
 
     #[tokio::test]

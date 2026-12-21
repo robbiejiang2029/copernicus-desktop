@@ -14,7 +14,7 @@ assert.match(html, /cmd_mark_connector_synced/);
 assert.match(html, /cmd_delete_connector_config/);
 
 // First channel providers and their official authentication endpoints.
-assert.match(backend, /provider IN \('feishu','wecom','slack'\)/);
+assert.match(backend, /provider IN \('feishu','wecom','slack','notion','todoist','linear'\)/);
 assert.match(backend, /https:\/\/open\.feishu\.cn\/open-apis\/auth\/v3\/tenant_access_token\/internal/);
 assert.match(backend, /https:\/\/qyapi\.weixin\.qq\.com\/cgi-bin\/gettoken/);
 assert.match(backend, /https:\/\/slack\.com\/api\/auth\.test/);
@@ -100,7 +100,7 @@ assert.match(backend, /tenant_access_token/);
 assert.match(backend, /department\/simplelist/);
 assert.match(backend, /user\/simplelist/);
 // 三通道真实面：Slack/飞书=消息，企微=通讯录（群消息存档是企业付费接口，如实不做）
-assert.match(backend, /provider != "slack" && provider != "feishu" && provider != "wecom"/);
+assert.match(backend, /"slack" \| "feishu" \| "wecom" \| "notion" \| "todoist" \| "linear"/);
 assert.match(html, /同步通讯录/);
 assert.match(backend, /'channel_synced'/);
 assert.match(commands, /daemon::cmd_sync_channel_data/);

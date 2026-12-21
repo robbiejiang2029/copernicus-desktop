@@ -1,3 +1,6 @@
+pub mod block5_memory;
+pub mod block6_orca;
+pub mod block8;
 pub mod autoscan;
 pub mod brain;
 pub mod channel_ontology;
@@ -9,8 +12,10 @@ pub mod disk_cleaner;
 pub mod document_parser;
 pub mod employees;
 pub mod external_links;
+pub mod mobile_sync;
 pub mod multi_agent;
 pub mod nightly;
+pub mod ontology_port;
 pub mod ollama_install;
 pub mod permissions;
 pub mod privacy;
@@ -49,7 +54,14 @@ pub fn run() {
 
             // Init daemon state
             let d = daemon::Daemon::new(&handle);
+            // 派活无终态修复：清扫上次退出遗留的 running 任务。
+            block8::sweep_orphan_running_tasks(&d.db.lock().unwrap());
+            // 审批超时默认拒绝：软件没开着期间到期的，启动第一件事清扫
+            // 落为「没答应，不做了」，审批箱汇总告知，绝不默认同意。
+            daemon::sweep_expired_approvals(&d.db.lock().unwrap(), &chrono::Utc::now());
             app.manage(d);
+            // 运行期间每分钟清扫过期审批。
+            daemon::spawn_approval_timeout_sweep(handle.clone());
 
             // 启动后自动补跑增量语义索引（延迟 45s 给本机 AI 自动唤醒留时间；
             // 无待索引文档时静默退出，Embedding 不可用时如实发事件）。
@@ -137,6 +149,8 @@ pub fn run() {
             daemon::cmd_get_pending_approvals,
             daemon::cmd_get_audit_logs,
             daemon::cmd_resolve_approval,
+            daemon::cmd_get_timed_out_approvals,
+            daemon::cmd_reapply_approval,
             daemon::cmd_request_action,
             daemon::cmd_register_cli_adapter,
             daemon::cmd_list_cli_adapters,
@@ -155,6 +169,7 @@ pub fn run() {
             daemon::cmd_list_secretary_drafts,
             daemon::cmd_review_secretary_draft,
             daemon::cmd_list_secretary_draft_reviews,
+            block8::cmd_send_secretary_draft,
             daemon::cmd_connector_insights,
             daemon::cmd_list_connector_configs,
             daemon::cmd_save_connector_config,
@@ -254,6 +269,7 @@ pub fn run() {
             brain::cmd_search_document_text,
             semantic::cmd_build_semantic_index,
             semantic::cmd_semantic_search,
+            updater::cmd_get_app_version,
             updater::cmd_check_update,
             updater::cmd_install_update,
             version_gate::cmd_get_version_gate,
@@ -283,6 +299,16 @@ pub fn run() {
             brain::cmd_merge_ontology_node,
             brain::cmd_undo_ontology_merge,
             brain::cmd_list_ontology_edges,
+            block5_memory::cmd_update_ontology_memory,
+            block5_memory::cmd_delete_ontology_memory,
+            block6_orca::cmd_get_approval_inbox,
+            block6_orca::cmd_ensure_task_workspace,
+            block6_orca::cmd_annotate_task,
+            block6_orca::cmd_list_task_annotations,
+            block6_orca::cmd_get_quota_gauge,
+            block6_orca::cmd_create_pairing_code,
+            block6_orca::cmd_revoke_pairing_code,
+            block6_orca::cmd_get_pairing_status,
             brain::cmd_get_ontology_relation_evidence,
             brain::cmd_confirm_ontology_relation,
             brain::cmd_get_ontology_evidence,
@@ -295,6 +321,16 @@ pub fn run() {
             brain::cmd_ontology_stats,
             brain::cmd_export_ontology,
             brain::cmd_import_ontology,
+            ontology_port::cmd_pick_ontology_export_destination,
+            ontology_port::cmd_pick_ontology_import_source,
+            ontology_port::cmd_list_profession_templates,
+            ontology_port::cmd_apply_profession_template,
+            mobile_sync::cmd_preview_mobile_bundle,
+            mobile_sync::cmd_import_mobile_bundle,
+            mobile_sync::cmd_export_mobile_share_bundle,
+            mobile_sync::cmd_list_mobile_items,
+            mobile_sync::cmd_pick_mobile_bundle_source,
+            mobile_sync::cmd_pick_mobile_bundle_destination,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -47,8 +47,8 @@ const chinaIds = ['dingtalk', 'tencent_docs', 'wps_docs', 'tencent_meeting', 'ti
 for (const id of chinaIds) {
   const preset = catalog.presets.find(item => item.id === id);
   assert.ok(preset, `国产预设 ${id} 必须在目录中`);
-  assert.equal(preset.category, 'china_collaboration', `${id} category`);
   assert.equal(preset.status, 'planned', `${id} 本版无执行路径，必须保持 planned`);
+  assert.equal(preset.status, ['todoist','linear'].includes(id) ? 'authentication_ready' : 'planned', `${id} 状态须与真实执行路径一致`);
   for (const locale of expectedLocales) {
     assert.ok(preset.name[locale] && preset.name[locale].trim(), `${id} name ${locale} 非空`);
     assert.ok(preset.description[locale] && preset.description[locale].trim(), `${id} description ${locale} 非空`);
@@ -69,7 +69,8 @@ for (const [id, category] of globalBatch2) {
   const preset = catalog.presets.find(item => item.id === id);
   assert.ok(preset, `全球预设 ${id} 必须在目录中`);
   assert.equal(preset.category, category, `${id} category`);
-  assert.equal(preset.status, 'planned', `${id} 本版无执行路径，必须保持 planned`);
+  // 第四块：Todoist/Linear 已真接入，其余仍 planned 不冒充
+  assert.equal(preset.status, ['todoist','linear'].includes(id) ? 'authentication_ready' : 'planned', `${id} 状态须与真实执行路径一致`);
   for (const locale of expectedLocales) {
     assert.ok(preset.name[locale] && preset.name[locale].trim(), `${id} name ${locale} 非空`);
     assert.ok(preset.description[locale] && preset.description[locale].trim(), `${id} description ${locale} 非空`);

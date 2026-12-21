@@ -1,0 +1,10 @@
+const fs=require('fs'),assert=require('assert');
+const css=fs.readFileSync('src/ui-fix.css','utf8'),html=fs.readFileSync('src/index.html','utf8'),pref=fs.readFileSync('src/preferences.js','utf8');
+assert(css.includes('#execution-overlay')&&css.includes('bottom:18px'),'execution overlay moved off topbar');
+assert(css.includes('#toast')&&css.includes('top:122px'),'toast moved off folder area');
+assert(css.includes('padding-bottom:190px'),'content bottom clearance for FABs');
+assert(css.includes('.form-row{display:grid'),'form rows grid no overlap');
+assert(html.includes('id="index-path" readonly'),'folder path readonly pick-only');
+assert(!html.includes('输入文件夹位置'),'no manual folder typing copy');
+assert(pref.includes('ui-fix.css'),'loader wired');
+console.log('ui-overlap-fix ok');

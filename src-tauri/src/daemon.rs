@@ -1,7 +1,7 @@
 use crate::brain::Brain;
 use crate::document_parser;
 use crate::employees::{employee_system_prompt, route_intent, TaskItem, TaskStatus};
-use crate::router::{load_provider_key, store_provider_key, Router};
+use crate::router::{load_provider_key, store_provider_key, Router, TokenUsage};
 use crate::ShellMode;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -179,6 +179,305 @@ pub struct ApprovalRequest {
     pub risk: String,
     pub created_at: String,
     pub needs_double_confirm: bool,
+    /// 截止时间（RFC3339）：到点没答应 = 不做，绝不默认同意。
+    pub expires_at: Option<String>,
+    pub decision: Option<String>,
+    pub resolved_at: Option<String>,
+}
+
+/// 审批超时默认拒绝（竞品 P0-2）：时长按风险写死，不进设置。
+/// L3 不可逆操作 2 小时，L2 24 小时，L1 及以下 72 小时。
+pub(crate) fn approval_ttl_hours(risk: &str) -> i64 {
+    match risk.to_uppercase().as_str() {
+        "L3" => 2,
+        "L2" => 24,
+        _ => 72,
+    }
+}
+
+/// 由创建时间算截止时间；创建时间解析不了时以当前时间为起点，
+/// 保证每条审批都有截止时间，不存在无限期挂着的审批。
+pub(crate) fn approval_expires_at(risk: &str, created_at: &str) -> String {
+    let base = chrono::DateTime::parse_from_rfc3339(created_at)
+        .map(|d| d.with_timezone(&chrono::Utc))
+        .unwrap_or_else(|_| chrono::Utc::now());
+    (base + chrono::Duration::hours(approval_ttl_hours(risk))).to_rfc3339()
+}
+
+/// 清扫已过期的待审批：原子落为 rejected_timeout（没答应 = 不做），
+/// 写审计，关联任务挂起（paused=1，不失败、不继续执行不可逆步骤）。
+/// 与用户恰好同时点批准的竞态靠 resolved=0 条件裁决，先到者胜。
+/// 返回本轮清扫掉的审批 id。启动时、定时、读审批列表前都调它，
+/// 软件没开着期间到期的，启动第一件事就清扫，不静默消失。
+pub(crate) fn sweep_expired_approvals(
+    db: &Connection,
+    now: &chrono::DateTime<chrono::Utc>,
+) -> Vec<String> {
+    let now_text = now.to_rfc3339();
+    let rows: Vec<(String, String, Option<String>, String, String)> = {
+        let Ok(mut stmt) = db.prepare(
+            "SELECT id,risk,task_id,space,expires_at FROM approvals              WHERE resolved=0 AND expires_at IS NOT NULL",
+        ) else {
+            return Vec::new();
+        };
+        let Ok(mapped) = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        }) else {
+            return Vec::new();
+        };
+        mapped.filter_map(|r| r.ok()).collect()
+    };
+    let mut swept = Vec::new();
+    for (id, risk, task_id, space, expires_at) in rows {
+        let expired = chrono::DateTime::parse_from_rfc3339(&expires_at)
+            .map(|d| d.with_timezone(&chrono::Utc) <= *now)
+            .unwrap_or(false);
+        if !expired {
+            continue;
+        }
+        let changed = db
+            .execute(
+                "UPDATE approvals SET resolved=1,decision='rejected_timeout',resolved_at=?1                  WHERE id=?2 AND resolved=0",
+                rusqlite::params![now_text, id],
+            )
+            .unwrap_or(0);
+        if changed != 1 {
+            continue; // 用户抢先批准/拒绝了，以先到者为准。
+        }
+        write_audit(
+            db,
+            "approval_timeout_rejected",
+            &format!("approval_id={id}; 你没答应，这件事没做"),
+            &RiskLevel::from_str(&risk),
+        );
+        if let Some(task_id) = task_id {
+            let _ = db.execute(
+                "UPDATE tasks SET paused=1,result='你没答应，这件事没做。可以重新申请。',updated_at=?1                  WHERE id=?2 AND space=?3 AND status IN ('pending','running','wait_approval')",
+                rusqlite::params![now_text, task_id, space],
+            );
+        }
+        swept.push(id);
+    }
+    swept
+}
+
+/// 重新申请：只允许对超时落态的审批生成一条新审批（新截止时间），
+/// 旧记录保留可查，不复活旧审批。关联任务解除挂起、回到等拍板。
+pub(crate) fn reapply_approval_in_space(
+    db: &Connection,
+    old_id: &str,
+    space: &str,
+    new_id: &str,
+    now: &str,
+) -> Result<String, String> {
+    let (assistant_mode, employee, action, detail, risk, task_id, payload, decision) = db
+        .query_row(
+            "SELECT assistant_mode,employee,action,detail,risk,task_id,payload,decision              FROM approvals WHERE id=?1 AND space=?2",
+            rusqlite::params![old_id, space],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                    r.get::<_, Option<String>>(6)?,
+                    r.get::<_, Option<String>>(7)?,
+                ))
+            },
+        )
+        .map_err(|_| "审批记录不存在".to_string())?;
+    if decision.as_deref() != Some("rejected_timeout") {
+        return Err("只有超时没做的事才能重新申请".into());
+    }
+    let expires_at = approval_expires_at(&risk, now);
+    db.execute(
+        "INSERT INTO approvals(id,space,assistant_mode,employee,action,detail,risk,resolved,task_id,payload,created_at,expires_at)          VALUES(?1,?2,?3,?4,?5,?6,?7,0,?8,?9,?10,?11)",
+        rusqlite::params![
+            new_id,
+            space,
+            assistant_mode,
+            employee,
+            action,
+            detail,
+            risk,
+            task_id,
+            payload,
+            now,
+            expires_at
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    if let Some(task_id) = &task_id {
+        let _ = db.execute(
+            "UPDATE tasks SET paused=0,status='wait_approval',updated_at=?1              WHERE id=?2 AND space=?3 AND status IN ('pending','running','wait_approval')",
+            rusqlite::params![now, task_id, space],
+        );
+    }
+    write_audit(
+        db,
+        "approval_reapplied",
+        &format!("approval_id={new_id}; reapplied_from={old_id}"),
+        &RiskLevel::from_str(&risk),
+    );
+    Ok(expires_at)
+}
+
+/// 定时清扫过期审批（每分钟）：没人答应就落为不做，并通知界面刷新。
+pub fn spawn_approval_timeout_sweep(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            let swept = {
+                let daemon = app.state::<Daemon>();
+                let db = daemon.db.lock().unwrap();
+                sweep_expired_approvals(&db, &chrono::Utc::now())
+            };
+            if !swept.is_empty() {
+                app.emit(
+                    "approval-timeout",
+                    serde_json::json!({ "count": swept.len() }),
+                )
+                .ok();
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod approval_timeout_tests {
+    use super::{
+        approval_expires_at, approval_ttl_hours, init_schema, reapply_approval_in_space,
+        sweep_expired_approvals,
+    };
+    use rusqlite::Connection;
+
+    fn at(text: &str) -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::parse_from_rfc3339(text)
+            .unwrap()
+            .with_timezone(&chrono::Utc)
+    }
+
+    #[test]
+    fn ttl_is_fixed_by_risk() {
+        assert_eq!(approval_ttl_hours("L3"), 2);
+        assert_eq!(approval_ttl_hours("L2"), 24);
+        assert_eq!(approval_ttl_hours("L1"), 72);
+        assert_eq!(
+            approval_expires_at("L3", "2026-12-22T10:00:00+00:00"),
+            "2026-12-22T12:00:00+00:00"
+        );
+        assert_eq!(
+            approval_expires_at("L2", "2026-12-22T10:00:00+00:00"),
+            "2026-12-23T10:00:00+00:00"
+        );
+        // 创建时间解析不了也必须有截止时间，不无限期挂着。
+        assert!(!approval_expires_at("L2", "now").is_empty());
+    }
+
+    fn db_with_approvals() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        db.execute(
+            "INSERT INTO tasks(id,space,title,employee,status,created_at,updated_at)              VALUES('task-1','work','删一批文件','it','wait_approval','2026-12-22T10:00:00+00:00','2026-12-22T10:00:00+00:00')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO approvals(id,space,employee,action,detail,risk,resolved,task_id,created_at,expires_at) VALUES              ('expired','work','it','删除文件','一批','L3',0,'task-1','2026-12-22T10:00:00+00:00','2026-12-22T12:00:00+00:00'),              ('fresh','work','it','发送邮件','给客户','L2',0,NULL,'2026-12-22T10:00:00+00:00','2026-12-23T10:00:00+00:00'),              ('approved','work','it','删除文件','已批准','L3',1,NULL,'2026-12-22T10:00:00+00:00','2026-12-22T12:00:00+00:00')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE approvals SET decision='approved' WHERE id='approved'",
+            [],
+        )
+        .unwrap();
+        db
+    }
+
+    #[test]
+    fn sweep_rejects_expired_by_default_and_hangs_task() {
+        let db = db_with_approvals();
+        let swept = sweep_expired_approvals(&db, &at("2026-12-22T12:00:01+00:00"));
+        assert_eq!(swept, vec!["expired".to_string()]);
+        let (resolved, decision): (i64, Option<String>) = db
+            .query_row(
+                "SELECT resolved,decision FROM approvals WHERE id='expired'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((resolved, decision.as_deref()), (1, Some("rejected_timeout")));
+        // 未到期与已批准的不受影响；重复清扫不重复落态。
+        let fresh: i64 = db
+            .query_row("SELECT resolved FROM approvals WHERE id='fresh'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(fresh, 0);
+        assert!(sweep_expired_approvals(&db, &at("2026-12-22T12:00:02+00:00")).is_empty());
+        // 任务挂起不失败，审计留痕。
+        let (status, paused): (String, i64) = db
+            .query_row("SELECT status,paused FROM tasks WHERE id='task-1'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((status.as_str(), paused), ("wait_approval", 1));
+        let audits: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM audit_logs WHERE event='approval_timeout_rejected'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(audits, 1);
+    }
+
+    #[test]
+    fn reapply_creates_new_approval_and_keeps_old_record() {
+        let db = db_with_approvals();
+        sweep_expired_approvals(&db, &at("2026-12-22T12:00:01+00:00"));
+        let expires = reapply_approval_in_space(
+            &db,
+            "expired",
+            "work",
+            "expired-2",
+            "2026-12-22T13:00:00+00:00",
+        )
+        .unwrap();
+        assert_eq!(expires, "2026-12-22T15:00:00+00:00");
+        let (old_decision, new_resolved, new_expires): (Option<String>, i64, Option<String>) = db
+            .query_row(
+                "SELECT (SELECT decision FROM approvals WHERE id='expired'),                         (SELECT resolved FROM approvals WHERE id='expired-2'),                         (SELECT expires_at FROM approvals WHERE id='expired-2')",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(old_decision.as_deref(), Some("rejected_timeout"));
+        assert_eq!(new_resolved, 0);
+        assert_eq!(new_expires.as_deref(), Some("2026-12-22T15:00:00+00:00"));
+        let paused: i64 = db
+            .query_row("SELECT paused FROM tasks WHERE id='task-1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(paused, 0);
+        // 没超时的不能走重新申请。
+        assert!(reapply_approval_in_space(
+            &db,
+            "fresh",
+            "work",
+            "fresh-2",
+            "2026-12-22T13:00:00+00:00"
+        )
+        .is_err());
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -308,7 +607,8 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             decision TEXT,
             payload TEXT,
             resolved_at TEXT,
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            expires_at TEXT
         );
         CREATE TABLE IF NOT EXISTS messages (
             id TEXT PRIMARY KEY,
@@ -573,7 +873,7 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
         CREATE TABLE IF NOT EXISTS channel_configs (
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
-            provider TEXT NOT NULL CHECK(provider IN ('feishu','wecom','slack')),
+            provider TEXT NOT NULL CHECK(provider IN ('feishu','wecom','slack','notion','todoist','linear')),
             account_id TEXT NOT NULL,
             credential_ref TEXT NOT NULL,
             space TEXT NOT NULL CHECK(space IN ('work','life')),
@@ -648,7 +948,9 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             status TEXT NOT NULL DEFAULT 'idle',
             last_success_at TEXT,
             last_error TEXT,
-            updated_at TEXT NOT NULL
+            updated_at TEXT NOT NULL,
+            truncated INTEGER NOT NULL DEFAULT 0,
+            sync_note TEXT
         );",
     )?;
     // Forward-only migrations for databases created by earlier builds.
@@ -706,6 +1008,31 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
         "UPDATE settings SET value='work' WHERE key='workMode' AND value='focus'",
         [],
     )?;
+    // 第四块：channel_configs 旧 CHECK 只含 feishu/wecom/slack，Notion 保存会被
+    // 数据库拒绝（真 bug）；扩面 Todoist/Linear 一并重建表放行。存量数据原样搬。
+    let channel_sql: String = conn.query_row(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='channel_configs'", [], |r| r.get(0)).unwrap_or_default();
+    if !channel_sql.contains("'todoist'") {
+        let migration = conn.execute_batch(
+            "BEGIN IMMEDIATE;
+             CREATE TABLE channel_configs_v2 (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                provider TEXT NOT NULL CHECK(provider IN ('feishu','wecom','slack','notion','todoist','linear')),
+                account_id TEXT NOT NULL, credential_ref TEXT NOT NULL,
+                space TEXT NOT NULL CHECK(space IN ('work','life')),
+                enabled INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'not_tested',
+                last_tested_at TEXT, last_error TEXT, created_at TEXT NOT NULL);
+             INSERT INTO channel_configs_v2 SELECT * FROM channel_configs;
+             DROP TABLE channel_configs;
+             ALTER TABLE channel_configs_v2 RENAME TO channel_configs;
+             COMMIT;");
+        if let Err(error) = migration {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(error);
+        }
+    }
+    let _ = conn.execute("ALTER TABLE source_sync_state ADD COLUMN truncated INTEGER NOT NULL DEFAULT 0", []);
+    let _ = conn.execute("ALTER TABLE source_sync_state ADD COLUMN sync_note TEXT", []);
     // B12：CLI 任务终态曾写 completed，与 TaskStatus 枚举 done 不一致，
     // 导致列表回退 pending、统计漏计、不可删除。存量行统一归一为 done。
     let _ = conn.execute(
@@ -716,6 +1043,31 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
     let _ = conn.execute("ALTER TABLE approvals ADD COLUMN decision TEXT", []);
     let _ = conn.execute("ALTER TABLE approvals ADD COLUMN payload TEXT", []);
     let _ = conn.execute("ALTER TABLE approvals ADD COLUMN resolved_at TEXT", []);
+    let _ = conn.execute("ALTER TABLE approvals ADD COLUMN expires_at TEXT", []);
+    // 老审批回填截止时间（created_at + 对应风险时长）；已超期的由启动清扫
+    // 落超时态并在审批箱汇总告知，不静默消失，也不无限期挂着。
+    let backfill: Vec<(String, String, String)> = (|| {
+        let mut stmt = conn
+            .prepare("SELECT id,risk,created_at FROM approvals WHERE expires_at IS NULL")
+            .ok()?;
+        let mapped = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .ok()?;
+        Some(mapped.filter_map(|r| r.ok()).collect())
+    })()
+    .unwrap_or_default();
+    for (id, risk, created_at) in backfill {
+        let _ = conn.execute(
+            "UPDATE approvals SET expires_at=?1 WHERE id=?2 AND expires_at IS NULL",
+            rusqlite::params![approval_expires_at(&risk, &created_at), id],
+        );
+    }
     let _ = conn.execute(
         "ALTER TABLE index_scan_results ADD COLUMN skipped INTEGER NOT NULL DEFAULT 0",
         [],
@@ -737,6 +1089,12 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
         "ALTER TABLE group_chats ADD COLUMN last_merge TEXT",
         "ALTER TABLE group_chat_messages ADD COLUMN sources TEXT NOT NULL DEFAULT '[]'",
         "ALTER TABLE index_scan_results ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0",
+        // token 计量（2026-12-22）：只记服务商真实返回的 usage；
+        // 存量行与未返回 usage 的调用保持 NULL = 未采集，不估算。
+        "ALTER TABLE model_calls ADD COLUMN provider TEXT",
+        "ALTER TABLE model_calls ADD COLUMN model TEXT",
+        "ALTER TABLE model_calls ADD COLUMN input_tokens INTEGER",
+        "ALTER TABLE model_calls ADD COLUMN output_tokens INTEGER",
     ] {
         let _ = conn.execute(migration, []);
     }
@@ -875,7 +1233,7 @@ pub async fn cmd_create_secretary_draft(
     } else {
         "根据用户要求生成日程建议，列出时间、事项、地点或会议方式及待确认项。仅生成建议，绝不声称已创建日历事件。"
     };
-    let (route, content) = {
+    let content = {
         let daemon = app.state::<Daemon>();
         let router = daemon.router.lock().await;
         let history = [
@@ -890,14 +1248,22 @@ pub async fn cmd_create_secretary_draft(
             ("user".into(), request.to_string()),
         ];
         let route = router.route_for(&history, "L0").to_string();
-        (route, router.chat_with_risk(&history, "L0").await)
+        let (provider, model) = provider_model_for_route(&router, &route);
+        let result = router.chat_with_risk_with_usage(&history, "L0").await;
+        (route, provider, model, result)
     };
+    let (route, provider, model, content) = content;
+    let usage = content.as_ref().ok().and_then(|(_, usage)| *usage);
+    let content = content.map(|(text, _)| text);
     let daemon = app.state::<Daemon>();
-    record_model_call(
+    record_model_call_with_usage(
         &daemon.db.lock().unwrap(),
         "secretary",
         &route,
         content.is_ok(),
+        Some(&provider),
+        Some(&model),
+        usage,
     );
     let content = content.map_err(|e| format!("草稿生成失败：{e}"))?;
     let draft = SecretaryDraft {
@@ -1430,13 +1796,28 @@ fn upsert_source_items(
 /// 50 条 conversations.history 入 source_items；游标记录最新消息 ts。
 /// 哲学⑪：只做真实能力；history scope 未开通时如实报错不编数据。
 /// 边界：最多同步 20 个频道，防止首次同步卡死或打爆限流。
+/// 同步结果（第四块 A11）：条目 + 新游标 + 是否截断 + 给用户看的诚实说明。
+/// 截断必须落库并在界面提示，不许把「只同步了一部分」说成全量。
+pub struct SyncOutcome {
+    pub items: Vec<SourceItemInput>,
+    pub cursor: Option<String>,
+    pub truncated: bool,
+    pub note: Option<String>,
+}
+impl SyncOutcome {
+    fn full(items: Vec<SourceItemInput>, cursor: Option<String>) -> Self {
+        Self { items, cursor, truncated: false, note: None }
+    }
+}
+
 const SLACK_SYNC_CHANNEL_LIMIT: usize = 20;
 const SLACK_SYNC_HISTORY_LIMIT: u32 = 50;
 
 async fn sync_slack_messages(
     client: &reqwest::Client,
     token: &str,
-) -> Result<(Vec<SourceItemInput>, Option<String>), String> {
+    since_cursor: Option<&str>,
+) -> Result<SyncOutcome, String> {
     let mut channel_cursor: Option<String> = None;
     let mut channels: Vec<(String, String)> = Vec::new();
     loop {
@@ -1486,13 +1867,19 @@ async fn sync_slack_messages(
         }
     }
     channels.truncate(SLACK_SYNC_CHANNEL_LIMIT);
+    let mut truncated = false;
     let mut all_items: Vec<SourceItemInput> = Vec::new();
     let mut newest_ts: Option<String> = None;
     for (slack_channel_id, channel_name) in &channels {
+        // 增量同步：有游标时只拉游标之后的消息（oldest），不再全量重拉。
+        let mut history_body = serde_json::json!({"channel": slack_channel_id, "limit": SLACK_SYNC_HISTORY_LIMIT});
+        if let Some(oldest) = since_cursor.filter(|v| !v.is_empty()) {
+            history_body["oldest"] = serde_json::Value::String(oldest.to_string());
+        }
         let history = client
             .post("https://slack.com/api/conversations.history")
             .bearer_auth(token)
-            .json(&serde_json::json!({"channel": slack_channel_id, "limit": SLACK_SYNC_HISTORY_LIMIT}))
+            .json(&history_body)
             .send()
             .await
             .map_err(|error| format!("无法连接 Slack：{error}"))?
@@ -1552,9 +1939,13 @@ async fn sync_slack_messages(
                 }
             }
         }
+        if items.len() >= SLACK_SYNC_HISTORY_LIMIT as usize { truncated = true; }
         all_items.extend(items);
     }
-    Ok((all_items, newest_ts))
+    if channels.len() >= SLACK_SYNC_CHANNEL_LIMIT { truncated = true; }
+    Ok(SyncOutcome { items: all_items, cursor: newest_ts.or_else(|| since_cursor.map(|v| v.to_string())),
+        truncated,
+        note: truncated.then(|| format!("频道或单频道消息达到上限（{} 个频道 / 每频道 {} 条），更早的消息本次未同步", SLACK_SYNC_CHANNEL_LIMIT, SLACK_SYNC_HISTORY_LIMIT)) })
 }
 
 /// 把拉取结果落库（在锁内执行，无 await）：upsert 条目 + 最终游标一次写入
@@ -1564,6 +1955,8 @@ fn persist_channel_source_items(
     channel_id: &str,
     items: &[SourceItemInput],
     newest_ts: Option<&str>,
+    truncated: bool,
+    note: Option<&str>,
 ) -> Result<u32, String> {
     let mut total: u32 = 0;
     if !items.is_empty() {
@@ -1571,9 +1964,9 @@ fn persist_channel_source_items(
     }
     let now = chrono::Utc::now().to_rfc3339();
     db.execute(
-        "INSERT INTO source_sync_state(source_id,cursor,status,last_success_at,last_error,updated_at) VALUES(?1,?2,'synced',?3,NULL,?3)
-         ON CONFLICT(source_id) DO UPDATE SET cursor=excluded.cursor,status='synced',last_success_at=excluded.last_success_at,last_error=NULL,updated_at=excluded.updated_at",
-        rusqlite::params![channel_id, newest_ts, now],
+        "INSERT INTO source_sync_state(source_id,cursor,status,last_success_at,last_error,updated_at,truncated,sync_note) VALUES(?1,?2,'synced',?3,NULL,?3,?4,?5)
+         ON CONFLICT(source_id) DO UPDATE SET cursor=excluded.cursor,status='synced',last_success_at=excluded.last_success_at,last_error=NULL,updated_at=excluded.updated_at,truncated=excluded.truncated,sync_note=excluded.sync_note",
+        rusqlite::params![channel_id, newest_ts, now, truncated as i64, note],
     ).map_err(|error| error.to_string())?;
     Ok(total)
 }
@@ -1588,7 +1981,8 @@ async fn sync_feishu_messages(
     client: &reqwest::Client,
     app_id: &str,
     app_secret: &str,
-) -> Result<(Vec<SourceItemInput>, Option<String>), String> {
+    since_cursor: Option<&str>,
+) -> Result<SyncOutcome, String> {
     let token: String = client
         .post("https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal")
         .json(&serde_json::json!({"app_id": app_id, "app_secret": app_secret}))
@@ -1654,18 +2048,24 @@ async fn sync_feishu_messages(
             break;
         }
     }
+    let feishu_truncated = chats.len() >= FEISHU_SYNC_CHANNEL_LIMIT;
     chats.truncate(FEISHU_SYNC_CHANNEL_LIMIT);
     let mut all_items: Vec<SourceItemInput> = Vec::new();
     let mut newest_time: Option<String> = None;
     for (chat_id, chat_name) in &chats {
+        // 增量：游标为最新 create_time（毫秒），换算秒作 start_time 只拉新消息。
+        let mut query: Vec<(String, String)> = vec![
+            ("container_id_type".into(), "chat".into()),
+            ("container_id".into(), chat_id.clone()),
+            ("page_size".into(), FEISHU_SYNC_MESSAGE_LIMIT.to_string()),
+            ("sort_type".into(), "ByCreateTimeDesc".into()),
+        ];
+        if let Some(ms) = since_cursor.and_then(|v| v.parse::<i64>().ok()) {
+            query.push(("start_time".into(), (ms / 1000).to_string()));
+        }
         let body: serde_json::Value = client
             .get("https://open.feishu.cn/open-apis/im/v1/messages")
-            .query(&[
-                ("container_id_type", "chat"),
-                ("container_id", chat_id.as_str()),
-                ("page_size", FEISHU_SYNC_MESSAGE_LIMIT.to_string().as_str()),
-                ("sort_type", "ByCreateTimeDesc"),
-            ])
+            .query(&query)
             .bearer_auth(&token)
             .send()
             .await
@@ -1734,7 +2134,10 @@ async fn sync_feishu_messages(
             all_items.extend(items);
         }
     }
-    Ok((all_items, newest_time))
+    Ok(SyncOutcome { items: all_items,
+        cursor: newest_time.or_else(|| since_cursor.map(|v| v.to_string())),
+        truncated: feishu_truncated,
+        note: feishu_truncated.then(|| format!("群数量达到上限（{} 个），其余群本次未同步", FEISHU_SYNC_CHANNEL_LIMIT)) })
 }
 
 /// 企微真实数据同步（第三段）：通讯录真实可同步面=部门+成员（gettoken →
@@ -1747,7 +2150,7 @@ async fn sync_wecom_contacts(
     client: &reqwest::Client,
     corpid: &str,
     corpsecret: &str,
-) -> Result<(Vec<SourceItemInput>, Option<String>), String> {
+) -> Result<SyncOutcome, String> {
     let token: String = client
         .get("https://qyapi.weixin.qq.com/cgi-bin/gettoken")
         .query(&[("corpid", corpid), ("corpsecret", corpsecret)])
@@ -1874,7 +2277,9 @@ async fn sync_wecom_contacts(
             all_items.extend(items);
         }
     }
-    Ok((all_items, newest_dept_id))
+    let truncated = dept_list.len() >= WECOM_SYNC_DEPARTMENT_LIMIT;
+    Ok(SyncOutcome { items: all_items, cursor: newest_dept_id, truncated,
+        note: truncated.then(|| format!("部门数量达到上限（{} 个），其余部门本次未同步", WECOM_SYNC_DEPARTMENT_LIMIT)) })
 }
 
 /// Notion 真实数据同步（第四段）：官方 Search API 只读拉取用户明确共享给该
@@ -1966,7 +2371,8 @@ fn notion_result_to_item(result: &serde_json::Value) -> Option<SourceItemInput> 
 async fn sync_notion_pages(
     client: &reqwest::Client,
     token: &str,
-) -> Result<(Vec<SourceItemInput>, Option<String>), String> {
+    since_cursor: Option<&str>,
+) -> Result<SyncOutcome, String> {
     let mut cursor: Option<String> = None;
     let mut items: Vec<SourceItemInput> = Vec::new();
     let mut newest_edit: Option<String> = None;
@@ -2022,7 +2428,116 @@ async fn sync_notion_pages(
             break;
         }
     }
-    Ok((items, newest_edit))
+    let truncated = items.len() >= NOTION_SYNC_ITEM_LIMIT;
+    // 增量：只保留游标（最新 last_edited）之后变更的页面落库。
+    let items: Vec<SourceItemInput> = match since_cursor.filter(|v| !v.is_empty()) {
+        Some(since) => items.into_iter().filter(|i| i.updated_at.as_str() > since).collect(),
+        None => items,
+    };
+    Ok(SyncOutcome { items,
+        cursor: newest_edit.or_else(|| since_cursor.map(|v| v.to_string())),
+        truncated,
+        note: truncated.then(|| format!("页面达到上限（{} 个），其余页面本次未同步", NOTION_SYNC_ITEM_LIMIT)) })
+}
+
+
+/// Todoist 真接入（第四块扩面）：官方 REST v2，个人令牌一段码粘贴即可。
+/// 只读同步任务入 source_items；增量按游标（最新 created_at）过滤。
+const TODOIST_SYNC_LIMIT: usize = 200;
+fn todoist_task_to_item(task: &serde_json::Value) -> Option<SourceItemInput> {
+    let id = task.get("id").and_then(|v| v.as_str()).filter(|v| !v.is_empty())?;
+    let content = task.get("content").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if content.is_empty() { return None; }
+    let due = task.get("due").and_then(|d| d.get("date")).and_then(|v| v.as_str()).unwrap_or("");
+    let created = task.get("created_at").and_then(|v| v.as_str()).unwrap_or("");
+    Some(SourceItemInput {
+        remote_id: format!("todoist_task:{id}"),
+        item_type: "todoist_task".into(),
+        title: content.to_string(),
+        content: if due.is_empty() { content.to_string() } else { format!("{content}（截止 {due}）") },
+        source_uri: task.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        version: created.to_string(),
+        updated_at: created.to_string(),
+        deleted: false,
+        metadata: serde_json::json!({"project_id": task.get("project_id"), "due": due}),
+    })
+}
+async fn sync_todoist_tasks(client: &reqwest::Client, token: &str, since_cursor: Option<&str>) -> Result<SyncOutcome, String> {
+    let body: serde_json::Value = client.get("https://api.todoist.com/rest/v2/tasks")
+        .bearer_auth(token).send().await
+        .map_err(|e| format!("无法连接 Todoist：{e}"))?
+        .json().await.map_err(|e| format!("Todoist 返回无法解析：{e}"))?;
+    let tasks = body.as_array().ok_or_else(|| "Todoist 认证失败：请核对令牌".to_string())?;
+    let truncated = tasks.len() > TODOIST_SYNC_LIMIT;
+    let mut newest: Option<String> = None;
+    let mut items: Vec<SourceItemInput> = Vec::new();
+    for task in tasks.iter().take(TODOIST_SYNC_LIMIT) {
+        if let Some(item) = todoist_task_to_item(task) {
+            if newest.as_deref().map_or(true, |b| item.updated_at.as_str() > b) {
+                newest = Some(item.updated_at.clone());
+            }
+            items.push(item);
+        }
+    }
+    let items: Vec<SourceItemInput> = match since_cursor.filter(|v| !v.is_empty()) {
+        Some(since) => items.into_iter().filter(|i| i.updated_at.as_str() > since).collect(),
+        None => items,
+    };
+    Ok(SyncOutcome { items, cursor: newest.or_else(|| since_cursor.map(|v| v.to_string())), truncated,
+        note: truncated.then(|| format!("任务超过上限（{} 条），其余本次未同步", TODOIST_SYNC_LIMIT)) })
+}
+
+/// Linear 真接入（第四块扩面）：官方 GraphQL，个人 API Key 一段码粘贴。
+/// 只读同步我负责的议题入 source_items；增量按游标（最新 updatedAt）过滤。
+const LINEAR_SYNC_LIMIT: usize = 100;
+fn linear_issue_to_item(issue: &serde_json::Value) -> Option<SourceItemInput> {
+    let id = issue.get("id").and_then(|v| v.as_str()).filter(|v| !v.is_empty())?;
+    let title = issue.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if title.is_empty() { return None; }
+    let updated = issue.get("updatedAt").and_then(|v| v.as_str()).unwrap_or("");
+    let state = issue.get("state").and_then(|s| s.get("name")).and_then(|v| v.as_str()).unwrap_or("");
+    Some(SourceItemInput {
+        remote_id: format!("linear_issue:{id}"),
+        item_type: "linear_issue".into(),
+        title: title.to_string(),
+        content: if state.is_empty() { title.to_string() } else { format!("{title}（状态：{state}）") },
+        source_uri: issue.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        version: updated.to_string(),
+        updated_at: updated.to_string(),
+        deleted: false,
+        metadata: serde_json::json!({"state": state, "identifier": issue.get("identifier")}),
+    })
+}
+async fn sync_linear_issues(client: &reqwest::Client, api_key: &str, since_cursor: Option<&str>) -> Result<SyncOutcome, String> {
+    let query = format!("{{ viewer {{ assignedIssues(first: {}) {{ nodes {{ id identifier title url updatedAt state {{ name }} }} }} }} }}", LINEAR_SYNC_LIMIT);
+    let body: serde_json::Value = client.post("https://api.linear.app/graphql")
+        .header("Authorization", api_key)
+        .json(&serde_json::json!({"query": query}))
+        .send().await.map_err(|e| format!("无法连接 Linear：{e}"))?
+        .json().await.map_err(|e| format!("Linear 返回无法解析：{e}"))?;
+    if let Some(errors) = body.get("errors").and_then(|v| v.as_array()).filter(|a| !a.is_empty()) {
+        let msg = errors[0].get("message").and_then(|v| v.as_str()).unwrap_or("请核对 API Key");
+        return Err(format!("Linear 同步失败：{msg}"));
+    }
+    let nodes = body["data"]["viewer"]["assignedIssues"]["nodes"].as_array()
+        .ok_or_else(|| "Linear 返回缺少议题列表，请核对 API Key 权限".to_string())?;
+    let truncated = nodes.len() >= LINEAR_SYNC_LIMIT;
+    let mut newest: Option<String> = None;
+    let mut items: Vec<SourceItemInput> = Vec::new();
+    for node in nodes {
+        if let Some(item) = linear_issue_to_item(node) {
+            if newest.as_deref().map_or(true, |b| item.updated_at.as_str() > b) {
+                newest = Some(item.updated_at.clone());
+            }
+            items.push(item);
+        }
+    }
+    let items: Vec<SourceItemInput> = match since_cursor.filter(|v| !v.is_empty()) {
+        Some(since) => items.into_iter().filter(|i| i.updated_at.as_str() > since).collect(),
+        None => items,
+    };
+    Ok(SyncOutcome { items, cursor: newest.or_else(|| since_cursor.map(|v| v.to_string())), truncated,
+        note: truncated.then(|| format!("议题达到上限（{} 条），其余本次未同步", LINEAR_SYNC_LIMIT)) })
 }
 
 /// 通道真实数据同步入口。Slack/飞书/企微通讯录/Notion 页面已接线；企微群消息会话存档是
@@ -2046,7 +2561,7 @@ pub async fn cmd_sync_channel_data(app: AppHandle, id: String) -> Result<u32, St
         )
         .map_err(|_| "通道不存在".to_string())?
     };
-    if provider != "slack" && provider != "feishu" && provider != "wecom" && provider != "notion" {
+    if !matches!(provider.as_str(), "slack" | "feishu" | "wecom" | "notion" | "todoist" | "linear") {
         return Err("此通道暂无可用同步路径；认证与权限检测仍有效".into());
     }
     if !enabled {
@@ -2058,6 +2573,13 @@ pub async fn cmd_sync_channel_data(app: AppHandle, id: String) -> Result<u32, St
         .timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(|error| error.to_string())?;
+    // 增量游标：上次同步落库的 cursor，本次只拉更新的（A11）。
+    let since_cursor: Option<String> = {
+        let daemon = app.state::<Daemon>();
+        let db = daemon.db.lock().unwrap();
+        db.query_row("SELECT cursor FROM source_sync_state WHERE source_id=?1", [&id],
+            |row| row.get::<_, Option<String>>(0)).ok().flatten()
+    };
     // 标记同步进行中（断开范围声明依赖 source_sync_state，别留脏进度）。
     {
         let daemon = app.state::<Daemon>();
@@ -2072,16 +2594,18 @@ pub async fn cmd_sync_channel_data(app: AppHandle, id: String) -> Result<u32, St
     let daemon = app.state::<Daemon>();
     // 先拉取（锁外，无 await 持锁）再落库（锁内）。
     let fetched = match provider.as_str() {
-        "slack" => sync_slack_messages(&client, &secret).await,
-        "feishu" => sync_feishu_messages(&client, &account_id, &secret).await,
+        "slack" => sync_slack_messages(&client, &secret, since_cursor.as_deref()).await,
+        "feishu" => sync_feishu_messages(&client, &account_id, &secret, since_cursor.as_deref()).await,
         "wecom" => sync_wecom_contacts(&client, &account_id, &secret).await,
-        "notion" => sync_notion_pages(&client, &secret).await,
+        "notion" => sync_notion_pages(&client, &secret, since_cursor.as_deref()).await,
+        "todoist" => sync_todoist_tasks(&client, &secret, since_cursor.as_deref()).await,
+        "linear" => sync_linear_issues(&client, &secret, since_cursor.as_deref()).await,
         _ => unreachable!("入口已过滤 provider"),
     };
     let outcome = match fetched {
-        Ok((items, newest_ts)) => {
+        Ok(sync) => {
             let db = daemon.db.lock().unwrap();
-            persist_channel_source_items(&db, &id, &items, newest_ts.as_deref())
+            persist_channel_source_items(&db, &id, &sync.items, sync.cursor.as_deref(), sync.truncated, sync.note.as_deref())
         }
         Err(error) => Err(error),
     };
@@ -2121,6 +2645,8 @@ pub struct ChannelSyncSummary {
     pub last_error: Option<String>,
     pub active_items: i64,
     pub deleted_items: i64,
+    pub truncated: bool,
+    pub sync_note: Option<String>,
 }
 
 #[tauri::command]
@@ -2130,15 +2656,15 @@ pub async fn cmd_get_channel_sync_summary(
 ) -> Result<ChannelSyncSummary, String> {
     let daemon = app.state::<Daemon>();
     let db = daemon.db.lock().unwrap();
-    let (cursor, status, last_success_at, last_error) = db
+    let (cursor, status, last_success_at, last_error, truncated, sync_note) = db
         .query_row(
-            "SELECT cursor,status,last_success_at,last_error FROM source_sync_state WHERE source_id=?1",
+            "SELECT cursor,status,last_success_at,last_error,truncated,sync_note FROM source_sync_state WHERE source_id=?1",
             [&id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get::<_, i64>(4)? != 0, row.get(5)?)),
         )
         .optional()
         .map_err(|error| error.to_string())?
-        .unwrap_or((None, "not_synced".into(), None, None));
+        .unwrap_or((None, "not_synced".into(), None, None, false, None));
     let (active_items, deleted_items) = db
         .query_row(
             "SELECT COUNT(*) FILTER (WHERE deleted=0),COUNT(*) FILTER (WHERE deleted=1) FROM source_items WHERE source_id=?1",
@@ -2154,6 +2680,8 @@ pub async fn cmd_get_channel_sync_summary(
         last_error,
         active_items,
         deleted_items,
+        truncated,
+        sync_note,
     })
 }
 
@@ -2196,12 +2724,17 @@ pub async fn cmd_save_channel_config(
 ) -> Result<ChannelConfig, String> {
     input.name = input.name.trim().to_string();
     input.account_id = input.account_id.trim().to_string();
+    // 令牌型通道（Notion/Todoist/Linear）只需粘贴令牌一段码，应用标识可空，
+    // 系统自动填默认，不让傻瓜用户手输无意义的标识（哲学⑧）。
+    if matches!(input.provider.as_str(), "notion" | "todoist" | "linear") && input.account_id.is_empty() {
+        input.account_id = "default".into();
+    }
     if input.name.is_empty() || input.account_id.is_empty() {
         return Err("请填写通道名称和应用标识".into());
     }
     if !matches!(
         input.provider.as_str(),
-        "feishu" | "wecom" | "slack" | "notion"
+        "feishu" | "wecom" | "slack" | "notion" | "todoist" | "linear"
     ) {
         return Err("暂不支持此通道".into());
     }
@@ -2294,6 +2827,15 @@ async fn test_channel(
                 .send()
                 .await
         }
+        "todoist" => {
+            client.get("https://api.todoist.com/rest/v2/projects").bearer_auth(secret).send().await
+        }
+        "linear" => {
+            client.post("https://api.linear.app/graphql")
+                .header("Authorization", secret)
+                .json(&serde_json::json!({"query": "{ viewer { id name } }"}))
+                .send().await
+        }
         _ => {
             return Err(ChannelTestError {
                 kind: crate::connection::ChannelFailureKind::AuthRejected,
@@ -2316,6 +2858,8 @@ async fn test_channel(
         "slack" => body.get("ok").and_then(|value| value.as_bool()) == Some(true),
         // Notion：成功返回 object=user；失败返回 object=error（401/403 等）。
         "notion" => body.get("object").and_then(|value| value.as_str()) == Some("user"),
+        "todoist" => body.is_array(),
+        "linear" => body["data"]["viewer"]["id"].is_string(),
         _ => false,
     };
     if !success {
@@ -3343,6 +3887,8 @@ fn connector_console_url(platform: &str) -> Option<&'static str> {
         "wecom" => Some("https://work.weixin.qq.com/wework_admin/frame#apps"),
         "slack" => Some("https://api.slack.com/apps"),
         "notion" => Some("https://www.notion.so/my-integrations"),
+        "todoist" => Some("https://todoist.com/app/settings/integrations/developer"),
+        "linear" => Some("https://linear.app/settings/api"),
         _ => None,
     }
 }
@@ -4914,6 +5460,14 @@ async fn run_task_model_step(
         };
         tokio::select! {
             finished = execution => return TaskModelStep::Done(finished.0, finished.1),
+            // 派活无终态修复：单步模型调用 10 分钟无响应即判失败落终态，
+            // 不让任务永久挂在 running。
+            _ = tokio::time::sleep(std::time::Duration::from_secs(600)) => {
+                return TaskModelStep::Done(
+                    "timeout".to_string(),
+                    Err("单步执行超过 10 分钟无响应，已判失败，可重新派活".to_string()),
+                );
+            }
             gate = wait_task_interrupted(app.clone(), task_id.to_string(), space.to_string(), true) => {
                 let daemon = app.state::<Daemon>();
                 let db = daemon.db.lock().unwrap();
@@ -4930,6 +5484,51 @@ async fn run_task_model_step(
                 continue;
             }
         }
+    }
+}
+
+/// 无模型前置检查（PR #22 P1）：提交派活与真正执行前各查一次（审批等待
+/// 期间模型可能被断开）。无可用模型立即报错，不让任务挂在 running 转圈。
+async fn check_model_available(
+    app: &AppHandle,
+    input: &str,
+    risk: &RiskLevel,
+) -> Result<(), String> {
+    let daemon = app.state::<Daemon>();
+    let router = daemon.router.lock().await;
+    let history = [("user".to_string(), input.to_string())];
+    router.ensure_model_available(&history, risk.as_str()).await
+}
+
+/// 任务落 failed 终态并通知界面（无模型等前置拒绝共用）：只改未终态任务，
+/// 不覆盖用户已停止/已完成的任务；审计与 task-updated 事件齐全。
+fn mark_task_failed_terminal(
+    app: &AppHandle,
+    task_id: &str,
+    space: &str,
+    result: &str,
+    audit_action: &str,
+    risk: &RiskLevel,
+) {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    let updated = db.execute(
+        "UPDATE tasks SET status='failed',result=?1,updated_at=?2 \
+         WHERE id=?3 AND space=?4 AND status IN ('running','wait_approval','pending')",
+        rusqlite::params![result, chrono::Utc::now().to_rfc3339(), task_id, space],
+    );
+    if matches!(updated, Ok(1)) {
+        write_audit(
+            &db,
+            audit_action,
+            &format!("task_id={task_id}; {result}"),
+            risk,
+        );
+        app.emit(
+            "task-updated",
+            serde_json::json!({"id": task_id, "status": "failed", "space": space, "deferred": false}),
+        )
+        .ok();
     }
 }
 
@@ -4972,6 +5571,12 @@ fn spawn_task_execution(
                 .ok();
                 return;
             }
+        }
+        // 无模型前置检查（PR #22 P1）：审批等待后真正执行前再查一次，
+        // 无可用模型直接落 failed 终态并诚实说明，不进计划/步骤转圈。
+        if let Err(error) = check_model_available(&app, &input, &risk).await {
+            mark_task_failed_terminal(&app, &task_id, &space, &error, "task_no_model", &risk);
+            return;
         }
         // ① 计划拆解：模型拆计划；模型不可用/格式不可解析时确定性兜底，
         // 来源写审计并在结果中如实标注，不冒充模型计划。
@@ -5269,8 +5874,8 @@ fn record_action_approval(
     now: &str,
 ) -> rusqlite::Result<()> {
     db.execute(
-        "INSERT INTO approvals(id,space,assistant_mode,employee,action,detail,risk,resolved,payload,created_at)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,0,?8,?9)",
+        "INSERT INTO approvals(id,space,assistant_mode,employee,action,detail,risk,resolved,payload,created_at,expires_at)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,0,?8,?9,?10)",
         rusqlite::params![
             id,
             space,
@@ -5280,7 +5885,8 @@ fn record_action_approval(
             detail,
             risk,
             payload,
-            now
+            now,
+            approval_expires_at(risk, now)
         ],
     )?;
     Ok(())
@@ -5387,6 +5993,13 @@ pub async fn cmd_submit_intent(app: AppHandle, input: String) -> Result<String, 
             "INSERT INTO tasks(id,title,employee,status,created_at,updated_at,space,assistant_mode) VALUES(?1,?2,?3,?4,?5,?5,?6,?7)",
             rusqlite::params![task_id, input, assigned_employee, status, now, space, assistant_mode],
         ).map_err(|e| e.to_string())?;
+        // 派活原文落对话历史（PR #22 P2）：切页/重开后回显仍在，
+        // 不只靠前端乐观气泡（loadMessages 全量重绘会抹掉它）。
+        db.execute(
+            "INSERT INTO messages(id,role,content,ts,space) VALUES(?1,'user',?2,?3,?4)",
+            rusqlite::params![Uuid::new_v4().to_string(), input, now, space],
+        )
+        .map_err(|e| e.to_string())?;
         (space, assistant_mode)
     };
     app.emit("task-created", &task_id).ok();
@@ -5394,13 +6007,29 @@ pub async fn cmd_submit_intent(app: AppHandle, input: String) -> Result<String, 
         w.hide().ok();
     }
 
+    // 无模型前置检查（PR #22 P1）：还没连接模型就不建审批、不进 running，
+    // 任务直接落 failed 终态，原因同时落对话历史，前端如实展示并给连接入口。
+    if let Err(error) = check_model_available(&app, &input, &risk).await {
+        mark_task_failed_terminal(&app, &task_id, &space, &error, "task_no_model", &risk);
+        let daemon = app.state::<Daemon>();
+        let _ = daemon.db.lock().unwrap().execute(
+            "INSERT INTO messages(id,role,content,ts,space) VALUES(?1,'assistant',?2,?3,?4)",
+            rusqlite::params![
+                Uuid::new_v4().to_string(),
+                error,
+                chrono::Utc::now().to_rfc3339(),
+                space
+            ],
+        );
+        return Err(error);
+    }
     if risk.needs_pre_approval() {
         let approval_id = Uuid::new_v4().to_string();
         {
             let daemon = app.state::<Daemon>();
             daemon.db.lock().unwrap().execute(
-                "INSERT INTO approvals(id,employee,action,detail,risk,resolved,task_id,created_at,space,assistant_mode) VALUES(?1,?2,?3,?4,?5,0,?6,?7,?8,?9)",
-                rusqlite::params![approval_id, assigned_employee, "执行用户指令", input, risk.as_str(), task_id, now, space, assistant_mode],
+                "INSERT INTO approvals(id,employee,action,detail,risk,resolved,task_id,created_at,space,assistant_mode,expires_at) VALUES(?1,?2,?3,?4,?5,0,?6,?7,?8,?9,?10)",
+                rusqlite::params![approval_id, assigned_employee, "执行用户指令", input, risk.as_str(), task_id, now, space, assistant_mode, approval_expires_at(risk.as_str(), &now)],
             ).map_err(|e| e.to_string())?;
             write_audit(
                 &daemon.db.lock().unwrap(),
@@ -5513,6 +6142,13 @@ pub async fn cmd_chat(
     };
     let mut conversation = vec![("system".to_string(), mode_prompt)];
     conversation.extend(history);
+    // 无模型前置检查（PR #22 P1）：首页发送与派活同口径。用户原文已落库
+    // （回显不丢、可重试），无模型立即诚实报错，不进「正在生成结果」转圈。
+    {
+        let daemon = app.state::<Daemon>();
+        let router = daemon.router.lock().await;
+        router.ensure_model_available(&conversation, "L0").await?;
+    }
     let execution = async {
         let daemon = app.state::<Daemon>();
         let router = daemon.router.lock().await;
@@ -5583,16 +6219,43 @@ pub async fn cmd_chat(
                     "本机索引没有找到与当前问题相关的资料。请明确告知用户未找到，勿编造文件内容。".into()));
             }
         }
-        (route, router.chat_with_risk(&conversation, "L0").await)
+        let (provider, model) = provider_model_for_route(&router, &route);
+        let result = router.chat_with_risk_with_usage(&conversation, "L0").await;
+        (route, provider, model, result)
     };
-    let (route, reply) = tokio::select! {
+    let (route, provider, model, reply) = tokio::select! {
         result = execution => result,
         _ = wait_for_chat_cancel(chat_cancel_requested) => {
-            ("cancelled".into(), Err("已停止当前任务".into()))
+            (
+                "cancelled".into(),
+                String::new(),
+                String::new(),
+                Err("已停止当前任务".into()),
+            )
+        }
+        // 总超时终态（PR #22 P1）：单请求已有本机 180s/云 90s 超时，
+        // 这里再兜住语义检索等环节，任何路径都不无限转圈。
+        _ = tokio::time::sleep(std::time::Duration::from_secs(240)) => {
+            (
+                "timeout".into(),
+                String::new(),
+                String::new(),
+                Err("模型超过 4 分钟无响应，已停止等待。可以重试，或在设置里换一个模型。".into()),
+            )
         }
     };
+    let usage = reply.as_ref().ok().and_then(|(_, usage)| *usage);
+    let reply = reply.map(|(text, _)| text);
     let daemon = app.state::<Daemon>();
-    record_model_call(&daemon.db.lock().unwrap(), "chat", &route, reply.is_ok());
+    record_model_call_with_usage(
+        &daemon.db.lock().unwrap(),
+        "chat",
+        &route,
+        reply.is_ok(),
+        if provider.is_empty() { None } else { Some(&provider) },
+        if model.is_empty() { None } else { Some(&model) },
+        usage,
+    );
     let reply = match reply {
         Err(error) if error == "已停止当前任务" => {
             let db = daemon.db.lock().unwrap();
@@ -5603,7 +6266,13 @@ pub async fn cmd_chat(
             .map_err(|db_error| db_error.to_string())?;
             return Err(error);
         }
-        result => result.map_err(|e| format!("模型暂不可用：{e}"))?,
+        result => result.map_err(|e| {
+            if e.starts_with("还没连接 AI 模型") || e.starts_with("模型超过") {
+                e
+            } else {
+                format!("模型暂不可用：{e}")
+            }
+        })?,
     };
 
     // Save assistant reply
@@ -6101,6 +6770,11 @@ pub struct UsageMetrics {
     pub completed_tasks_7: u32,
     pub local_calls_30: u32,
     pub cloud_calls_30: u32,
+    // 近 30 天真实 token 汇总（只加服务商返回了 usage 的成功调用）；
+    // token_calls_30 是有真实 usage 的次数，前端据此报覆盖率，不冒充全量。
+    pub input_tokens_30: i64,
+    pub output_tokens_30: i64,
+    pub token_calls_30: u32,
 }
 
 #[derive(Serialize)]
@@ -6146,24 +6820,63 @@ fn usage_metrics(db: &Connection, today: chrono::NaiveDate) -> Result<UsageMetri
         "SELECT COUNT(*) FILTER (WHERE route='local'), COUNT(*) FILTER (WHERE route='cloud') FROM model_calls WHERE success=1 AND substr(created_at,1,10) BETWEEN ?1 AND ?2",
         rusqlite::params![month_start, week_end], |row| Ok((row.get(0)?, row.get(1)?)),
     ).map_err(|e| e.to_string())?;
+    let (input_tokens_30, output_tokens_30, token_calls_30): (i64, i64, u32) = db.query_row(
+        "SELECT COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COUNT(*) FILTER (WHERE input_tokens IS NOT NULL OR output_tokens IS NOT NULL) FROM model_calls WHERE success=1 AND substr(created_at,1,10) BETWEEN ?1 AND ?2",
+        rusqlite::params![month_start, week_end], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    ).map_err(|e| e.to_string())?;
     Ok(UsageMetrics {
         active_days_14: active_days,
         daily_interactions: daily,
         completed_tasks_7,
         local_calls_30,
         cloud_calls_30,
+        input_tokens_30,
+        output_tokens_30,
+        token_calls_30,
     })
 }
 
+/// 按路由取本次调用的服务商与模型名（记账用；本地记 ollama + 本地模型名）。
+fn provider_model_for_route(router: &Router, route: &str) -> (String, String) {
+    if route == "local" {
+        ("ollama".to_string(), router.local_model.clone())
+    } else {
+        let model = router
+            .providers
+            .iter()
+            .find(|p| p.name == router.active)
+            .map(|p| p.model.clone())
+            .unwrap_or_default();
+        (router.active.clone(), model)
+    }
+}
+
 fn record_model_call(db: &Connection, source: &str, route: &str, success: bool) {
+    record_model_call_with_usage(db, source, route, success, None, None, None);
+}
+
+/// 记一次模型调用；usage 只接受服务商真实返回的值，None = 未采集。
+fn record_model_call_with_usage(
+    db: &Connection,
+    source: &str,
+    route: &str,
+    success: bool,
+    provider: Option<&str>,
+    model: Option<&str>,
+    usage: Option<TokenUsage>,
+) {
     let _ = db.execute(
-        "INSERT INTO model_calls(id,source,route,success,created_at) VALUES(?1,?2,?3,?4,?5)",
+        "INSERT INTO model_calls(id,source,route,success,created_at,provider,model,input_tokens,output_tokens) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
         rusqlite::params![
             Uuid::new_v4().to_string(),
             source,
             route,
             success as i32,
-            chrono::Utc::now().to_rfc3339()
+            chrono::Utc::now().to_rfc3339(),
+            provider,
+            model,
+            usage.and_then(|u| u.input_tokens),
+            usage.and_then(|u| u.output_tokens)
         ],
     );
 }
@@ -6191,11 +6904,32 @@ mod usage_metrics_tests {
         assert_eq!(metrics.daily_interactions.last().unwrap().count, 0);
         assert_eq!(metrics.daily_interactions[12].count, 2);
         assert_eq!(metrics.local_calls_30, 0);
-        db.execute("INSERT INTO model_calls VALUES('l','chat','local',1,'2026-12-06T01:00:00Z'),('c','chat','cloud',0,'2026-12-06T01:00:00Z')", []).unwrap();
+        db.execute("INSERT INTO model_calls(id,source,route,success,created_at) VALUES('l','chat','local',1,'2026-12-06T01:00:00Z'),('c','chat','cloud',0,'2026-12-06T01:00:00Z')", []).unwrap();
         let metrics =
             super::usage_metrics(&db, chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap())
                 .unwrap();
         assert_eq!((metrics.local_calls_30, metrics.cloud_calls_30), (1, 0));
+        // 无 usage 的存量行不进 token 汇总；有真实 usage 的才计。
+        assert_eq!(
+            (
+                metrics.input_tokens_30,
+                metrics.output_tokens_30,
+                metrics.token_calls_30
+            ),
+            (0, 0, 0)
+        );
+        db.execute("INSERT INTO model_calls(id,source,route,success,created_at,provider,model,input_tokens,output_tokens) VALUES('t','chat','cloud',1,'2026-12-06T02:00:00Z','deepseek','deepseek-chat',11,7)", []).unwrap();
+        let metrics =
+            super::usage_metrics(&db, chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap())
+                .unwrap();
+        assert_eq!(
+            (
+                metrics.input_tokens_30,
+                metrics.output_tokens_30,
+                metrics.token_calls_30
+            ),
+            (11, 7, 1)
+        );
     }
 }
 
@@ -6306,8 +7040,8 @@ mod delete_task_tests {
         )
         .unwrap();
         db.execute(
-            "INSERT INTO approvals(id,space,employee,action,detail,risk,resolved,task_id,created_at)
-             VALUES('approval','work','it','旧操作','详情','L2',1,'failed','now')",
+            "INSERT INTO approvals(id,space,employee,action,detail,risk,resolved,task_id,created_at,expires_at)
+             VALUES('approval','work','it','旧操作','详情','L2',1,'failed','now','later')",
             [],
         )
         .unwrap();
@@ -7742,8 +8476,10 @@ pub async fn cmd_get_pending_approvals(app: AppHandle) -> Result<Vec<ApprovalReq
 }
 
 fn approvals_in_space(db: &Connection, space: &str) -> Result<Vec<ApprovalRequest>, String> {
+    // 读列表前先清扫：过期审批绝不以「待拍板」姿态出现，更不默认同意。
+    sweep_expired_approvals(db, &chrono::Utc::now());
     let mut stmt = db.prepare(
-        "SELECT id,employee,action,detail,risk,created_at FROM approvals WHERE resolved=0 AND space=?1 ORDER BY created_at DESC",
+        "SELECT id,employee,action,detail,risk,created_at,expires_at,decision,resolved_at FROM approvals WHERE resolved=0 AND space=?1 ORDER BY created_at DESC",
     ).map_err(|e| e.to_string())?;
     let items = stmt
         .query_map([space], |r| {
@@ -7755,12 +8491,70 @@ fn approvals_in_space(db: &Connection, space: &str) -> Result<Vec<ApprovalReques
                 risk: r.get(4)?,
                 created_at: r.get(5)?,
                 needs_double_confirm: r.get::<_, String>(4)? == "L3",
+                expires_at: r.get(6)?,
+                decision: r.get(7)?,
+                resolved_at: r.get(8)?,
             })
         })
         .map_err(|e| e.to_string())?
         .filter_map(|r| r.ok())
         .collect();
     Ok(items)
+}
+
+/// 超时没做的事（最近 20 条）：审批箱与简报可见，可一键重新申请。
+#[tauri::command]
+pub async fn cmd_get_timed_out_approvals(
+    app: AppHandle,
+) -> Result<Vec<ApprovalRequest>, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    sweep_expired_approvals(&db, &chrono::Utc::now());
+    let space = crate::brain::selected_ontology_space(&db);
+    let mut stmt = db
+        .prepare(
+            "SELECT id,employee,action,detail,risk,created_at,expires_at,decision,resolved_at              FROM approvals WHERE resolved=1 AND decision='rejected_timeout' AND space=?1              ORDER BY resolved_at DESC LIMIT 20",
+        )
+        .map_err(|e| e.to_string())?;
+    let items = stmt
+        .query_map([space], |r| {
+            Ok(ApprovalRequest {
+                id: r.get(0)?,
+                employee: r.get(1)?,
+                action: r.get(2)?,
+                detail: r.get(3)?,
+                risk: r.get(4)?,
+                created_at: r.get(5)?,
+                needs_double_confirm: r.get::<_, String>(4)? == "L3",
+                expires_at: r.get(6)?,
+                decision: r.get(7)?,
+                resolved_at: r.get(8)?,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(items)
+}
+
+/// 重新申请一条超时没做的事：生成新审批（新截止时间），旧记录保留。
+#[tauri::command]
+pub async fn cmd_reapply_approval(
+    app: AppHandle,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    sweep_expired_approvals(&db, &chrono::Utc::now());
+    let space = crate::brain::selected_ontology_space(&db);
+    let new_id = Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let expires_at = reapply_approval_in_space(&db, &id, &space, &new_id, &now)?;
+    Ok(serde_json::json!({
+        "approval_id": new_id,
+        "expires_at": expires_at,
+        "message": "已重新申请，等你拍板。超时不答应，还是不做。",
+    }))
 }
 
 #[tauri::command]
@@ -7797,6 +8591,8 @@ pub async fn cmd_resolve_approval(
     let (risk, task_id, already_resolved, approval_payload, employee, space) = {
         let daemon = app.state::<Daemon>();
         let db = daemon.db.lock().unwrap();
+        // 过期瞬间点批准也算没答应：先清扫落超时态，绝不默认同意。
+        sweep_expired_approvals(&db, &chrono::Utc::now());
         let current_space = crate::brain::selected_ontology_space(&db);
         db.query_row(
             "SELECT risk,task_id,resolved,payload,employee,space FROM approvals WHERE id=?1 AND space=?2",
@@ -7815,7 +8611,7 @@ pub async fn cmd_resolve_approval(
         .map_err(|_| "审批记录不存在".to_string())?
     };
     if already_resolved {
-        return Err("审批已经处理，不能重复操作".into());
+        return Err("这件事已经处理过了。超时没答应的不会做，可以在审批箱重新申请。".into());
     }
     if RiskLevel::from_str(&risk).needs_double_confirm() && approved && confirmed != Some(true) {
         return Err("L3 操作需要二次确认".into());
@@ -8923,7 +9719,8 @@ fn agent_execution_risk(tier: &str, base: RiskLevel) -> RiskLevel {
 }
 
 /// 预算闸门：已设置上限且已用尽时拒绝执行。
-/// model_calls 只记录来源/路由/成败，没有 token 计量；预算按真实可核对的执行次数计。
+/// 预算闸门仍按真实可核对的执行次数计；token 计量已接通采集（model_calls
+/// 记服务商真实 usage），但 CLI Agent 执行不产生模型 usage，不混入次数预算。
 fn ensure_budget_available(budget_used: i64, budget_calls: Option<i64>) -> Result<(), String> {
     if let Some(limit) = budget_calls {
         if budget_used >= limit {
@@ -13225,6 +14022,33 @@ pub async fn cmd_vacuum_database(app: AppHandle) -> Result<serde_json::Value, St
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+
+#[cfg(test)]
+mod block4_connector_tests {
+    use super::{linear_issue_to_item, todoist_task_to_item};
+    #[test]
+    fn todoist_task_parses_due_and_url() {
+        let item = todoist_task_to_item(&serde_json::json!({
+            "id":"123","content":"交周报","created_at":"2026-12-20T00:00:00Z",
+            "due":{"date":"2026-12-25"},"url":"https://todoist.com/showTask?id=123","project_id":"p1"
+        })).expect("应解析");
+        assert_eq!(item.remote_id, "todoist_task:123");
+        assert!(item.content.contains("截止 2026-12-25"));
+        assert!(todoist_task_to_item(&serde_json::json!({"id":"1","content":"  "})).is_none());
+        assert!(todoist_task_to_item(&serde_json::json!({"content":"x"})).is_none());
+    }
+    #[test]
+    fn linear_issue_parses_state_and_url() {
+        let item = linear_issue_to_item(&serde_json::json!({
+            "id":"abc","identifier":"ENG-1","title":"修登录","url":"https://linear.app/x/issue/ENG-1",
+            "updatedAt":"2026-12-20T00:00:00Z","state":{"name":"In Progress"}
+        })).expect("应解析");
+        assert_eq!(item.remote_id, "linear_issue:abc");
+        assert!(item.content.contains("In Progress"));
+        assert!(linear_issue_to_item(&serde_json::json!({"id":"a","title":""})).is_none());
+    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,345 @@
+/* Copernicus 设计系统 v1（2026-12-21 UX 统一提升）
+   目标：整齐统一、大厂感。黑白灰；8pt 间距；字号阶梯；圆角三档；
+   扁平描边代替拟物阴影；按钮三级层级；卡片等高对齐。
+   本文件最后加载，覆盖 appearance/ui-fix/block* 的不一致。 */
+:root[data-theme],:root[data-theme="silver"]{
+  --bg:#f5f5f6; --surface:#fff; --surface2:#f0f0f1; --border:#e3e3e6; --border2:#d2d2d7;
+  --text:#111113; --text2:#3f3f46; --muted:#6e6e76; --faint:#a1a1aa;
+  --accent:#111113; --accent2:#27272a; --accent-bg:#ececee; --ring:#111113;
+  --cast:0 1px 2px rgba(17,17,19,.05);
+  --well:none;
+  --key:#111113; --accent-grad:#111113;
+  --radius:14px; --radius-sm:10px;
+  --ds-1:4px; --ds-2:8px; --ds-3:12px; --ds-4:16px; --ds-5:20px; --ds-6:24px; --ds-8:32px;
+  --ds-shadow:0 1px 2px rgba(17,17,19,.05),0 4px 16px rgba(17,17,19,.04);
+}
+body{font-size:14px;line-height:1.55;color:var(--text);
+  font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased;letter-spacing:0}
+h1{font-size:24px;line-height:1.3;font-weight:700;letter-spacing:-.01em}
+h2,.section-title{font-size:16px;line-height:1.4;font-weight:650}
+h3{font-size:14px;font-weight:650}
+small,.hint,.task-meta{font-size:12px;color:var(--muted);line-height:1.5}
+p{line-height:1.65}
+
+/* ── 卡片：统一描边+微影+14圆角+20内边距，间距16 ── */
+.settings-section,.card,.source-card,.shell-card,#day-compose,#panel-sidebar,
+#fs-left,#fs-right,#progress-dialog,#task-modal>div,.msg-assistant .msg-bubble{
+  background:var(--surface)!important;border:1px solid var(--border)!important;
+  border-radius:var(--radius)!important;box-shadow:var(--ds-shadow)!important}
+.settings-section{padding:var(--ds-5)!important;margin:0 0 var(--ds-4)!important}
+.settings-section>.section-title,.settings-section>h2,.settings-section>h3{margin:0 0 var(--ds-3)}
+#settings-body,.library-body{max-width:880px!important;margin:0 auto}
+.preset-card{border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);
+  padding:var(--ds-4);box-shadow:none;height:100%}
+.preset-catalog{gap:var(--ds-3)!important;align-items:stretch}
+.preset-card .btn{margin-top:auto;align-self:flex-start}
+.preset-badge{border-radius:999px;padding:2px 8px;font-size:11px;font-weight:600;
+  background:var(--surface2);color:var(--muted)}
+
+/* ── 按钮三级：主=黑底白字 / 次=白底描边 / 幽灵=无边 ── */
+.btn,.settings-btn,button{font:inherit;font-size:13px;font-weight:600;border-radius:var(--radius-sm);
+  min-height:34px;padding:7px 14px;box-shadow:none!important;transition:background .12s,border-color .12s}
+.btn:not(.btn-primary),.settings-btn,.day-tools button:not(#day-send){
+  background:var(--surface)!important;color:var(--text)!important;border:1px solid var(--border2)!important}
+.btn:not(.btn-primary):hover,.settings-btn:hover{background:var(--surface2)!important;transform:none}
+.btn-primary,#day-send,.send-btn{background:#111113!important;color:#fff!important;border:1px solid #111113!important}
+.btn-primary:hover{background:#27272a!important;transform:none}
+.btn-ghost{background:transparent!important;border-color:transparent!important;color:var(--text2)!important}
+.btn-ghost:hover{background:var(--surface2)!important}
+button:not(:disabled):hover{transform:none;filter:none}
+button:not(:disabled):active{transform:none;box-shadow:none!important}
+button:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+button:disabled{opacity:.45;filter:none}
+
+/* ── 输入：白底描边，聚焦黑框，无凹陷阴影 ── */
+input:not([type=checkbox]),textarea,select,#chat-input,#day-input,#input,#settings-language{
+  background:var(--surface)!important;border:1px solid var(--border2)!important;
+  border-radius:var(--radius-sm)!important;box-shadow:none!important;
+  font-size:14px;padding:9px 12px;color:var(--text)!important}
+input:focus,textarea:focus,select:focus,#chat-input:focus,#day-input:focus{
+  outline:none;border-color:#111113!important;box-shadow:0 0 0 3px rgba(17,17,19,.08)!important}
+::placeholder{color:var(--faint)}
+.form-label,label{font-size:13px;font-weight:600;color:var(--text2)}
+.form-row{gap:var(--ds-2)}
+
+/* ── 顶栏：白底细线，导航分段控件 ── */
+#topbar{background:rgba(255,255,255,.86)!important;border-bottom:1px solid var(--border);
+  min-height:56px;padding:8px 20px;backdrop-filter:blur(10px)}
+.logo{font-size:13px;font-weight:750;letter-spacing:.14em}
+#topbar .mode-pill{background:var(--surface2);box-shadow:none;border:1px solid var(--border);
+  border-radius:999px;padding:3px;gap:2px}
+#topbar .mode-pill button{border-radius:999px;padding:6px 16px;font-size:13px;color:var(--muted);border:0;background:transparent;min-height:30px}
+#topbar .mode-pill button.active{background:#111113;color:#fff;box-shadow:none}
+#language,#theme-flip,.settings-btn{box-shadow:none!important}
+#theme-flip{border:1px solid var(--border2);background:var(--surface)}
+
+/* ── 今天页：去网格底，留白与阶梯 ── */
+#view-today{background:var(--bg)!important;background-image:none!important}
+.day-content{width:min(720px,92%);padding-top:56px}
+.skyline{height:88px}
+.skyline::before{top:8px;width:40px;height:40px;border-width:5px;box-shadow:none}
+.skyline::after{top:0;width:64px;height:64px;opacity:.35}
+#day-date{font-size:12px;letter-spacing:.08em}
+#day-greeting{font-size:32px;font-weight:700;margin:6px 0 24px}
+#day-compose{padding:var(--ds-4)}
+#day-input{height:76px;border:0!important;padding:6px 4px;font-size:15px}
+#day-input:focus{box-shadow:none!important}
+#day-items>button{background:var(--surface);border:1px solid var(--border);box-shadow:none;
+  border-radius:var(--radius);padding:14px 16px;margin:0 0 var(--ds-2);width:100%;text-align:left}
+#day-items>button:hover{background:var(--surface2);padding-left:16px}
+.day-list{margin-top:var(--ds-6)}
+
+/* ── 对话页侧栏：分组标题统一，卡片内距 ── */
+#panel-sidebar{margin:12px;padding:16px}
+#panel-sidebar details.panel-fold{border-top:1px solid var(--border);padding:10px 0}
+#panel-sidebar details.panel-fold:first-of-type{border-top:0}
+#panel-sidebar details.panel-fold summary{font-size:12px;font-weight:700;letter-spacing:.06em;
+  color:var(--muted);padding:4px 0;text-transform:none}
+#chat-input-row{gap:var(--ds-2);align-items:center}
+.msg-bubble{border-radius:var(--radius);padding:10px 14px;box-shadow:none!important}
+.approval-item{border:1px solid var(--border);border-radius:var(--radius);padding:14px;background:var(--surface2)}
+.approval-btns .btn{flex:1}
+
+/* ── 主题/打开方式卡：选中=黑框，不整块变黑 ── */
+.theme-choice{background:var(--surface)!important;color:var(--text)!important;
+  border:1px solid var(--border2)!important;border-radius:var(--radius);padding:14px 16px;box-shadow:none!important}
+.theme-choice[aria-pressed="true"]{background:var(--surface)!important;color:var(--text)!important;
+  border-color:#111113!important;outline:none;box-shadow:inset 0 0 0 1px #111113!important}
+.shell-card{padding:18px 14px;text-align:center}
+.shell-card.selected{outline:none;border-color:#111113!important;box-shadow:inset 0 0 0 1px #111113!important}
+.shell-icon{font-size:22px;filter:grayscale(1);opacity:.75}
+.shell-name{font-size:14px;font-weight:650;margin-top:6px}
+.shell-desc{font-size:12px;color:var(--muted)}
+
+/* ── 底部 dock：浅色分段，不再三颗黑药丸 ── */
+#fab-dock{background:rgba(255,255,255,.92);border:1px solid var(--border2);
+  box-shadow:0 8px 24px rgba(17,17,19,.10);padding:4px;gap:2px;border-radius:999px}
+#fab-dock #b5-fab,#fab-dock #b6-fab,#fab-dock #b7-fab{
+  background:transparent!important;color:var(--text2)!important;border:0!important;
+  border-radius:999px;padding:7px 14px!important;font-size:12.5px;opacity:1}
+#fab-dock #b5-fab:hover,#fab-dock #b6-fab:hover,#fab-dock #b7-fab:hover{background:var(--surface2)!important;color:var(--text)!important}
+
+/* ── block 面板/看板统一 ── */
+#b5-panel,#b6-panel,#b7-panel{background:var(--bg)!important;border-radius:18px;
+  box-shadow:0 24px 64px rgba(17,17,19,.18)}
+.b5-card,.b6-card,.b7-card,.b5-grid>*,.b6-grid>*,.b7-grid>*{
+  background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+  box-shadow:none;padding:var(--ds-4)}
+.tag{border-radius:999px;padding:2px 8px;font-size:11px;font-weight:600;background:var(--surface2);color:var(--muted)}
+#toast{border-radius:var(--radius-sm);box-shadow:0 8px 24px rgba(17,17,19,.14)}
+#execution-overlay{border:1px solid var(--border2);border-radius:var(--radius);box-shadow:0 12px 32px rgba(17,17,19,.12)}
+details.panel-fold summary::marker{color:var(--faint)}
+@media(max-width:720px){
+  h1{font-size:20px}#day-greeting{font-size:26px}
+  .settings-section{padding:16px!important}
+  #topbar{padding:8px 12px}
+}
+
+/* 迭代1（截图复核）：侧栏标题去大写字距、语言下拉去凹陷、侧栏加宽 */
+#panel-sidebar details.panel-fold summary{text-transform:none;letter-spacing:0;font-size:13px;color:var(--text)}
+#language{box-shadow:none!important;background:var(--surface)!important;border:1px solid var(--border2)!important;border-radius:var(--radius-sm);padding:7px 10px;min-height:34px}
+#panel-sidebar{width:320px;flex:none}
+@media(max-width:900px){#panel-sidebar{width:280px}}
+#panel-sidebar .btn{width:auto}
+#panel-sidebar textarea{min-height:64px;resize:vertical}
+
+/* 迭代2：分组标题不大写、筛选片矮一档、空状态弱化 */
+.section-title{text-transform:none!important;letter-spacing:0!important}
+.library-body .btn,.chip{min-height:30px;padding:5px 12px;font-size:12.5px}
+.empty-state{color:var(--faint);font-size:12.5px;padding:20px 0;text-align:center}
+
+/* ── 第二轮：统一线性图标（24px / 1.8 线宽 / 黑白灰），替代 emoji ── */
+.ui-icon{width:24px;height:24px;flex:none;color:var(--text2)}
+.shell-icon{display:flex;justify-content:center;margin-bottom:8px;filter:none;opacity:1}
+.shell-card.selected .ui-icon{color:var(--text)}
+#pill-settings{display:inline-flex;align-items:center;justify-content:center;padding:6px 9px}
+#pill-settings .ui-icon{width:18px;height:18px}
+
+/* ── Today 引导区：四卡网格填下半屏，dock 不压内容 ── */
+.day-content{padding-bottom:104px}
+#day-guide{margin-top:var(--ds-8)}
+#day-guide>h2{font-size:16px;font-weight:650;margin:0 0 var(--ds-3)}
+.guide-grid{display:grid;grid-template-columns:1fr 1fr;gap:var(--ds-3)}
+.guide-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+  box-shadow:var(--ds-shadow);padding:var(--ds-5);display:flex;flex-direction:column;gap:var(--ds-2)}
+.guide-head{display:flex;align-items:center;gap:10px}
+.guide-head .ui-icon{width:20px;height:20px}
+.guide-head h3{margin:0;font-size:14px;font-weight:650;line-height:1.4}
+.guide-card p{margin:0;font-size:13px;color:var(--muted);line-height:1.6;flex:1}
+.guide-card .btn{align-self:flex-start;margin-top:var(--ds-2)}
+#settings-body{padding-bottom:104px}
+@media(max-width:720px){
+  .guide-grid{grid-template-columns:1fr}
+  #fab-dock{max-width:calc(100vw - 16px);flex-wrap:nowrap;overflow-x:auto}
+  #fab-dock #b5-fab,#fab-dock #b6-fab,#fab-dock #b7-fab{padding:6px 9px!important;font-size:11.5px}
+}
+
+/* ── 第四轮细节（2026-12-21）：dock 收全入口 / 设置折叠统一 / 语义色灰阶 ── */
+/* 语义色只用灰阶深浅+文字标签区分，不再红绿黄蓝（黑白灰设计系统） */
+:root[data-theme]{--danger:#111113;--danger-bg:#ececee;--warn:#3f3f46;--warn-bg:#f0f0f1;
+  --ok:#111113;--ok-bg:#ececee;--info:#3f3f46;--info-bg:#f0f0f1}
+.tag-l0{background:#f0f0f1;color:var(--muted)}
+.tag-l1{background:#ececee;color:var(--text2)}
+.tag-l2{background:#d9d9de;color:var(--text);font-weight:700}
+.tag-l3{background:#111113;color:#fff;font-weight:700}
+.tag-running{background:#ececee;color:var(--text)}
+.tag-waiting{background:#f0f0f1;color:var(--text2)}
+.tag-error{background:#111113;color:#fff}
+.btn.btn-approve{background:#111113!important;color:#fff!important;border:1px solid #111113!important}
+.btn.btn-approve:hover{background:#27272a!important}
+.btn.btn-danger{background:#111113!important;color:#fff!important;border:1px solid #111113!important}
+.status-dot{width:8px;height:8px;border-radius:999px;flex:none}
+.dot-ok{background:#111113;box-shadow:0 0 0 3px #ececee;animation:none}
+.dot-off{background:#fff;border:1.5px solid var(--faint);box-shadow:none}
+#lbl-provider{font-size:12px!important;color:var(--muted)}
+.b9-alert{border-color:#111113!important;color:var(--text)!important;background:#f5f5f6}
+.b9-agent-warning{border-color:var(--faint)!important}
+.b9-agent-exhausted{border-color:#111113!important;box-shadow:inset 0 0 0 1px #111113}
+.b9-status-warning{color:var(--text2)!important}
+.b9-status-exhausted{color:#111113!important}
+.b9-fill-warning{background:#a1a1aa!important}
+.b9-fill-exhausted{background:#111113!important}
+input[type=checkbox]{accent-color:#111113;width:16px;height:16px}
+::selection{background:#111113;color:#fff}
+
+/* dock 收全部 8 个入口：统一幽灵药丸，窄屏自动换行居中，不压内容 */
+#fab-dock{display:flex;flex-wrap:wrap;justify-content:center;width:max-content;max-width:min(1100px,calc(100vw - 16px));
+  border-radius:18px}
+#fab-dock>button{position:static!important;background:transparent!important;color:var(--text2)!important;
+  border:0!important;border-radius:999px;padding:7px 12px!important;font-size:12.5px;min-height:32px;
+  white-space:nowrap;box-shadow:none!important}
+#fab-dock>button:hover{background:var(--surface2)!important;color:var(--text)!important}
+.day-content,#settings-body,.library-body{padding-bottom:124px!important}
+@media(max-width:720px){
+  #fab-dock>button{padding:6px 9px!important;font-size:11.5px;min-height:30px}
+  .day-content,#settings-body,.library-body{padding-bottom:148px!important}
+}
+
+/* 设置页折叠组与高级组统一成白卡，展开后内层去卡中卡 */
+#settings-body>details.panel-fold{background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--radius);box-shadow:var(--ds-shadow);padding:4px var(--ds-5);margin:0 0 var(--ds-4)}
+#settings-body>details>summary{list-style:none;cursor:pointer;font-size:14px;font-weight:650;
+  color:var(--text);padding:14px 0;display:flex;align-items:center;justify-content:space-between;gap:12px}
+#settings-body>details>summary::-webkit-details-marker{display:none}
+#settings-body>details>summary::after{content:'›';color:var(--faint);font-size:18px;line-height:1;
+  transition:transform .15s}
+#settings-body>details[open]>summary::after{transform:rotate(90deg)}
+#settings-body>details.panel-fold .settings-section{background:transparent!important;border:0!important;
+  box-shadow:none!important;border-radius:0!important;padding:var(--ds-2) 0 var(--ds-4)!important;
+  margin:0!important;border-top:1px solid var(--border)!important}
+#settings-body>details.panel-fold .settings-section:first-of-type{border-top:0!important}
+summary{cursor:pointer}
+summary:focus-visible,a:focus-visible,select:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+a{color:var(--text);text-underline-offset:3px}
+
+/* 对话侧栏：分组标题去竖条、字号归位；窄屏侧栏全宽（此前被 320px 顶掉） */
+#panel-sidebar .section-title{font-size:13px;font-weight:650;color:var(--text);letter-spacing:0;
+  text-transform:none;margin:18px 0 8px}
+#panel-sidebar .section-title:first-child{margin-top:0}
+#panel-sidebar .section-title::before{display:none}
+.approval-item{background:var(--surface)}
+.approval-action{font-weight:650;line-height:1.45}
+@media(max-width:760px){
+  #panel-sidebar{width:auto!important;margin:12px}
+  #chat-input-row{padding-bottom:16px!important}
+}
+
+/* 资料页统计行进卡，与个人本体卡对齐；引导卡收紧内距 */
+#library-stats{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+  box-shadow:var(--ds-shadow);padding:8px var(--ds-5);margin:var(--ds-3) 0 var(--ds-4)!important}
+#library-stats .info-row{padding:8px 0}
+.guide-card{padding:var(--ds-4)}
+
+/* block 面板按钮层级：关闭=描边、其余=主按钮，圆角与系统一致 */
+#b8-panel button,#b9-panel button,#b9s-panel button,#b9r-panel button,#op-panel button{border-radius:var(--radius-sm)}
+#b8-close,#b9-close,#b9s-close,#b9r-close,#op-close{background:var(--surface)!important;
+  color:var(--text)!important;border:1px solid var(--border2)!important}
+#op-panel{border:1px solid var(--border)!important;border-radius:var(--radius)!important}
+
+/* 滚动条全局细灰，与侧栏一致 */
+*::-webkit-scrollbar{width:6px;height:6px}
+*::-webkit-scrollbar-thumb{background:var(--border2);border-radius:3px}
+*::-webkit-scrollbar-thumb:hover{background:var(--faint)}
+*::-webkit-scrollbar-track{background:transparent}
+
+#b5-panel button,#b6-panel button,#b7-panel button{background:var(--surface)!important;color:var(--text)!important;
+  border:1px solid var(--border2)!important;border-radius:var(--radius-sm)}
+#b5-panel button[data-ok]{background:#111113!important;color:#fff!important;border-color:#111113!important}
+
+/* ── 第五轮（2026-12-22）：空状态说人话 / 字号下限 / 窄屏顶栏均分 / 对话空屏引导 ── */
+/* 空状态：去掉无意义的「—」，改虚线浅卡；字号 13、颜色 muted（此前 faint 对比度不足） */
+.empty-state{border:1px dashed var(--border2);border-radius:var(--radius);
+  background:var(--surface);color:var(--muted);font-size:13px;line-height:1.65;
+  padding:20px 16px;text-align:center;overflow-wrap:anywhere}
+.empty-state::before{content:none}
+/* 字号下限：内联 10/11px 是工程版痕迹，普通用户看不清；统一抬到可读档 */
+[style*="font-size:11px"]{font-size:12.5px!important}
+[style*="font-size:10px"]{font-size:12px!important}
+.task-meta,.approval-detail,.emp-task,.source-status{font-size:12px}
+.agent-role,.group-member-chip{font-size:11.5px;padding:2px 8px}
+.msg-actions button{font-size:12.5px;min-height:28px;padding:4px 2px}
+.task-item .btn{min-height:30px;padding:5px 10px!important}
+::placeholder{color:var(--muted)}
+/* 分组标题去竖条（此前只在对话侧栏去掉了，资料页还留着） */
+.section-title{font-size:14px;font-weight:650;color:var(--text)}
+.section-title::before{display:none}
+/* 对话空屏：一句话引导居中显示，有消息后自动消失（清空后回来） */
+#panel-chat{position:relative}
+#chat-empty{position:absolute;inset:0 0 84px;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:8px;padding:24px;text-align:center;
+  pointer-events:none}
+#panel-chat:has(#chat-messages .msg) #chat-empty{display:none}
+.chat-empty-title{font-size:20px;font-weight:700;color:var(--text);margin:0}
+.chat-empty-hint{font-size:13.5px;color:var(--muted);line-height:1.65;margin:0;max-width:420px}
+/* 资料页统计条没数据时不留一条空白药丸 */
+#library-stats:empty{display:none}
+/* 窄屏顶栏：导航三等分居中，不再拉伸得东一块西一块 */
+@media(max-width:900px){
+  #topbar .mode-pill{flex:1 1 100%;order:3}
+  #topbar .mode-pill button{flex:1;text-align:center;padding-left:6px;padding-right:6px}
+}
+/* dock 触达面积：每颗至少 36px 高 */
+#fab-dock>button{min-height:36px}
+/* block 面板行：长文案断行、按钮不被挤扁；标题字号与系统一致 */
+.b5-row,.b6-row,.b7-row,.b8-row,.b9-row,.b9r-row,.op-row{min-width:0;overflow-wrap:anywhere}
+.b5-row button,.b6-row button,.b7-row button,.b8-row button,.b9-row button,.b9r-row button,.op-row button{flex:none}
+#b8-panel h2,#b9-panel h2,#b9s-panel h2,#b9r-panel h2,#op-panel h2{font-size:16px}
+.b5-muted,.b6-muted,.b7-muted{color:var(--muted);font-size:12.5px;line-height:1.6}
+/* 键盘焦点全覆盖 + 减少动态偏好 */
+[tabindex]:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+}
+
+/* ── 第六轮（2026-12-22）：dock 遮挡与窄屏（G1/I4）──
+   根因：dock 英文/窄屏换两行变高，写死留白不够，对话页输入行没留白。
+   修法：preferences.js 实测 dock 高度写 --dock-h，各滚动区与输入行按实测留白；
+   窄屏 dock 改单行横滚（不再两行吃屏高），按钮不缩。 */
+:root{--dock-h:56px}
+.day-content,#settings-body,.library-body{padding-bottom:calc(var(--dock-h) + 36px)!important}
+#panel-sidebar{padding-bottom:calc(var(--dock-h) + 28px)}
+#chat-input-row{padding-bottom:calc(var(--dock-h) + 26px)!important}
+#chat-messages{padding-bottom:24px}
+@media(max-width:900px){
+  #fab-dock{flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;
+    width:auto;max-width:calc(100vw - 16px);scrollbar-width:none}
+  #fab-dock::-webkit-scrollbar{display:none}
+  #fab-dock>button{flex:none}
+}
+@media(max-width:760px){
+  /* 窄屏对话页：侧栏在输入行下方，dock 留白同样按实测，不再写死 16px */
+  #chat-input-row{padding-bottom:calc(var(--dock-h) + 26px)!important}
+  #panel-sidebar{max-height:38%}
+}
+
+/* ── 顶栏正中版本号徽标（2026-12-22）──
+   绝对居中于顶栏第一行，不参与 flex 排布，左右控件增减都不挤它；
+   窄屏导航折到第二行时徽标仍在第一行正中。纯展示，不可点。 */
+#topbar{position:relative}
+#app-version{position:absolute;left:50%;top:28px;transform:translate(-50%,-50%);
+  font-size:12px;font-weight:650;letter-spacing:.04em;color:var(--muted);
+  background:var(--surface2);border:1px solid var(--border);border-radius:999px;
+  padding:3px 10px;white-space:nowrap;pointer-events:none;z-index:1}
+#app-version[hidden]{display:none}
+@media(max-width:720px){#app-version{font-size:11.5px;padding:2px 8px}}

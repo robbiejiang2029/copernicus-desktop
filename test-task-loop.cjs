@@ -31,6 +31,7 @@ const tasks = [
 
 const context = vm.createContext({
   uiText: key => key,
+  humanError: e => String((e && e.message) || e), // 六轮：真函数在 preferences.js，这里透传保断言口径
   ontologySpaceRefreshSeq: 0,
   document: {
     getElementById(id) {
