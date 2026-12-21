@@ -1,4 +1,3 @@
-   Compiling copernicus v0.6.1 (D:\copernicus\Copernicus_AI_Shell_v0.2\src-tauri)
 warning: unused import: `GrantRecord`
     --> src\daemon.rs:6400:55
      |
@@ -14,29 +13,29 @@ warning: unused import: `detect_installed_agents_in_dirs`
      |                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 warning: unused import: `std::os::windows::fs::FileTimesExt`
-    --> src\disk_cleaner.rs:1140:17
+    --> src\disk_cleaner.rs:1224:17
      |
-1140 |             use std::os::windows::fs::FileTimesExt;
+1224 |             use std::os::windows::fs::FileTimesExt;
      |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 warning: unused variable: `secs`
-    --> src\disk_cleaner.rs:1134:13
+    --> src\disk_cleaner.rs:1221:13
      |
-1134 |         let secs = t
+1221 |         let secs = t.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs() as i64;
      |             ^^^^ help: if this is intentional, prefix it with an underscore: `_secs`
      |
      = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
 
 warning: unused variable: `summary`
-    --> src\disk_cleaner.rs:1374:13
+    --> src\disk_cleaner.rs:1546:13
      |
-1374 |         let summary = scan(&mut g, &home, &home.join("copernicus.db"), &trash).unwrap();
+1546 |         let summary = scan(&mut g, &home, &home.join("copernicus.db"), &trash).unwrap();
      |             ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_summary`
 
 warning: unused variable: `paths`
-    --> src\disk_cleaner.rs:1376:13
+    --> src\disk_cleaner.rs:1548:13
      |
-1376 |         let paths: Vec<String> = list["items"]
+1548 |         let paths: Vec<String> = list["items"]
      |             ^^^^^ help: if this is intentional, prefix it with an underscore: `_paths`
 
 warning: variable does not need to be mutable
@@ -92,7 +91,7 @@ warning: variable `nodeId` should have a snake case name
     |     ^^^^^^ help: convert the identifier to snake case: `node_id`
 
 warning: `copernicus` (lib test) generated 13 warnings (run `cargo fix --lib -p copernicus --tests` to apply 8 suggestions)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 20.60s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.34s
      Running unittests src\lib.rs (target\debug\build\copernicus/63d4951b4ad7e233\out\copernicus_lib-63d4951b4ad7e233.exe)
 
 running 316 tests
@@ -102,57 +101,57 @@ test brain::tests::fact_prop_correction_rejects_document_and_directory_nodes ...
 test brain::tests::fact_prop_correction_rejects_governed_keys_and_other_spaces ... ok
 test brain::tests::imports_valid_nodes_and_skips_dangling_edges ... ok
 test brain::tests::links_document_to_mentioned_entity_without_duplicates ... ok
-test brain::tests::fact_prop_correction_can_add_and_remove_absent_props ... ok
 test brain::tests::evidence_points_to_source_path_and_text ... ok
-test brain::tests::fact_prop_correction_is_audited_and_undoable ... ok
-test brain::tests::real_local_model_answers_indexed_fact_when_enabled ... ok
 test brain::tests::document_text_is_hidden_across_spaces_until_its_document_node_is_shared ... ok
-test brain::tests::chat_evidence_is_deduplicated_and_disappears_with_message ... ok
+test brain::tests::fact_prop_correction_is_audited_and_undoable ... ok
+test brain::tests::fact_prop_correction_can_add_and_remove_absent_props ... ok
 test brain::tests::keeps_same_named_files_separate_and_restores_document_text ... ok
+test brain::tests::real_local_model_answers_indexed_fact_when_enabled ... ok
 test brain::tests::correction_keeps_identity_blocks_old_auto_extraction_and_can_undo ... ok
-test brain::tests::ontology_review_defaults_are_stable_and_manual_review_survives_upsert ... ok
+test brain::tests::chat_evidence_is_deduplicated_and_disappears_with_message ... ok
 test brain::tests::merge_moves_relationships_and_grants_and_undo_restores_them ... ok
+test brain::tests::ontology_review_defaults_are_stable_and_manual_review_survives_upsert ... ok
 test brain::tests::corrected_name_keeps_original_evidence_and_local_question_context ... ok
 test brain::tests::channel_source_items_are_searchable_in_their_space_only ... ok
-test brain::tests::extracts_dated_event_and_links_source_document ... ok
 test brain::tests::rejects_unknown_import_format ... ok
-test brain::tests::rejection_is_scoped_to_the_node_space ... ok
 test brain::tests::rejected_entity_stays_out_of_future_automatic_extraction ... ok
 test brain::tests::question_context_only_uses_matching_local_sources ... ok
-test brain::tests::shared_object_does_not_expose_source_evidence_in_other_space ... ok
+test brain::tests::extracts_dated_event_and_links_source_document ... ok
 test brain::tests::ontology_search_does_not_use_hidden_related_object_label ... ok
+test brain::tests::rejection_is_scoped_to_the_node_space ... ok
+test brain::tests::shared_entity_does_not_pull_private_document_into_other_space_context ... ok
 test cloud_presets::tests::catalog_accepts_valid_and_counts_rejected ... ok
 test cloud_presets::tests::catalog_empty_presets_array_is_valid ... ok
 test cloud_presets::tests::catalog_rejects_duplicate_ids ... ok
 test cloud_presets::tests::catalog_rejects_non_json_and_bad_structure ... ok
 test cloud_presets::tests::entry_accepts_valid_preset ... ok
+test brain::tests::shared_object_does_not_expose_source_evidence_in_other_space ... ok
 test cloud_presets::tests::entry_downgrades_unknown_id_claiming_available ... ok
-test brain::tests::shared_entity_does_not_pull_private_document_into_other_space_context ... ok
 test cloud_presets::tests::entry_rejects_bad_enums ... ok
 test cloud_presets::tests::entry_keeps_status_for_locally_executable_id ... ok
 test cloud_presets::tests::entry_rejects_bad_i18n ... ok
 test cloud_presets::tests::entry_rejects_bad_id_and_non_object ... ok
 test cloud_presets::tests::preset_id_whitelist_format ... ok
 test brain::tests::searches_related_files_and_treats_sql_wildcards_literally ... ok
-test brain::tests::undo_rejection_allows_future_automatic_extraction ... ok
-test brain::tests::undo_rejection_restores_node_and_live_relationships ... ok
 test brain::tests::revoking_space_grant_removes_visibility_and_writes_audit_atomically ... ok
-test connection::tests::channel_failure_classification_separates_credentials_from_transient ... ok
-test connection::tests::derive_state_resolves_high_priority_signals_first ... ok
-test connection::tests::device_offline_requires_a_device_that_is_offline ... ok
+test brain::tests::undo_rejection_allows_future_automatic_extraction ... ok
 test brain::tests::relation_provenance_only_returns_the_selected_file_in_its_own_space ... ok
+test connection::tests::derive_state_resolves_high_priority_signals_first ... ok
+test connection::tests::channel_failure_classification_separates_credentials_from_transient ... ok
+test channel_ontology::tests::confirm_rejects_foreign_or_missing_items_and_bad_facts ... ok
+test brain::tests::undo_rejection_restores_node_and_live_relationships ... ok
+test connection::tests::device_offline_requires_a_device_that_is_offline ... ok
+test channel_ontology::tests::confirm_writes_ontology_with_manual_review_and_backfills ... ok
 test connection::tests::every_state_has_stable_key_and_one_recovery_action ... ok
 test connection::tests::illegal_transitions_are_rejected ... ok
-test connection::tests::legal_transitions_are_accepted ... ok
-test channel_ontology::tests::confirm_rejects_foreign_or_missing_items_and_bad_facts ... ok
 test connection::tests::kinds_and_states_round_trip_through_serde ... ok
-test channel_ontology::tests::confirm_writes_ontology_with_manual_review_and_backfills ... ok
-test connection::tests::redaction_replaces_known_secret_values_and_skips_short ... ok
-test connection::tests::temporarily_failed_can_reveal_expired_credentials_on_retry ... ok
+test connection::tests::legal_transitions_are_accepted ... ok
 test channel_ontology::tests::pending_lists_real_items_with_confirmed_flag ... ok
 test channel_ontology::tests::cross_source_same_label_is_conflict_not_overwrite ... ok
-test channel_ontology::tests::conflicts_listed_and_resolved_both_ways_with_audit ... ok
+test connection::tests::redaction_replaces_known_secret_values_and_skips_short ... ok
+test connection::tests::temporarily_failed_can_reveal_expired_credentials_on_retry ... ok
 test brain::tests::work_and_life_entities_are_separate_and_only_explicit_share_crosses_spaces ... ok
+test channel_ontology::tests::conflicts_listed_and_resolved_both_ways_with_audit ... ok
 test cloud_presets::tests::refresh_bad_structure_is_fail_open_with_tag ... ok
 test cloud_presets::tests::refresh_not_json_is_fail_open_with_tag ... ok
 test cloud_presets::tests::refresh_accepts_valid_catalog_from_first_endpoint ... ok
@@ -163,10 +162,10 @@ test daemon::agent_tier_tests::path_containment_is_component_wise ... ok
 test daemon::agent_tier_tests::read_only_and_revoked_agents_reject_execution ... ok
 test daemon::agent_tier_tests::agent_detection_misses_directories_and_unknown_names ... ok
 test daemon::agent_tier_tests::detects_installed_agent_by_filename_probe_only ... ok
-test daemon::agent_tier_tests::agent_detection_reports_each_candidate_once ... ok
 test daemon::agent_tier_tests::client_detection_hits_known_layouts_only ... ok
-test daemon::agent_tier_tests::workspace_tier_allows_targets_inside_directory_and_non_paths ... ok
+test daemon::agent_tier_tests::agent_detection_reports_each_candidate_once ... ok
 test connection::tests::redaction_combined_is_the_storage_entrypoint ... ok
+test daemon::agent_tier_tests::workspace_tier_allows_targets_inside_directory_and_non_paths ... ok
 test daemon::chat_history_compaction_keeps_recent_context_within_budget ... ok
 test daemon::agent_tier_tests::workspace_tier_rejects_targets_outside_directory ... ok
 test daemon::cli_adapter_tests::detects_common_test_entries_without_running_them ... ok
@@ -179,59 +178,59 @@ test daemon::connection_object_tests::channel_object_keeps_provider_as_preset_an
 test daemon::connection_object_tests::channel_object_maps_connected_to_authenticated_only ... ok
 test daemon::connection_object_tests::channel_signals_follow_secret_and_test_status ... ok
 test daemon::agent_tier_tests::revocation_stops_unfinished_tasks_and_keeps_history ... ok
-test daemon::agent_tier_tests::tier_change_stops_unfinished_tasks_and_requires_directory_for_workspace ... ok
+test daemon::connection_object_tests::connector_object_maps_preset_state_and_empty_detail ... ok
 test daemon::connection_object_tests::connector_signals_follow_test_status_and_directory ... ok
 test daemon::connector_console_tests::rejects_unknown_platforms_fail_closed ... ok
-test daemon::connection_object_tests::connector_object_maps_preset_state_and_empty_detail ... ok
 test daemon::connector_console_tests::whitelist_returns_known_consoles ... ok
-test daemon::agent_tier_tests::agent_view_derives_states_from_real_signals ... ok
+test daemon::agent_tier_tests::tier_change_stops_unfinished_tasks_and_requires_directory_for_workspace ... ok
 test daemon::business_flow_tests::journey_user_mistakes_fail_honestly ... ok
+test daemon::agent_tier_tests::agent_view_derives_states_from_real_signals ... ok
 test daemon::chat_history_excludes_other_spaces_and_untagged_legacy_messages ... ok
 test daemon::business_flow_tests::journey_fresh_install_to_deliverable ... ok
 test daemon::cli_approval_deadlock_tests::approved_replay_executes_instead_of_re_requesting_approval ... ok
 test daemon::database_backup_tests::backup_is_consistent_and_contains_full_application_state ... ok
 test daemon::deferred_tests::life_mode_defers_completed_results_but_other_modes_do_not ... ok
-test daemon::cli_adapter_tests::discovered_git_can_execute_and_read_the_current_repository ... ok
-test daemon::cli_adapter_tests::rejects_a_folder_that_is_not_a_git_repository ... ok
 test daemon::cli_approval_deadlock_tests::replay_still_enforces_all_gates ... ok
+test daemon::cli_adapter_tests::discovered_git_can_execute_and_read_the_current_repository ... ok
 test daemon::database_backup_tests::rejects_non_copernicus_database_without_touching_source ... ok
 test daemon::connection_object_tests::connection_objects_reads_both_tables ... ok
+test daemon::cli_adapter_tests::rejects_a_folder_that_is_not_a_git_repository ... ok
 test daemon::chat_cancel_tests::cancellation_signal_ends_the_wait_promptly ... ok
 test daemon::deferred_space_tests::listing_and_clearing_deferred_updates_are_space_scoped ... ok
 test brain::tests::project_progress_reopens_in_its_own_space ... ok
 test daemon::delete_task_tests::deletion_is_limited_to_current_space_and_inactive_history ... ok
-test daemon::device_tests::dispatch_gate_rejects_offline_but_allows_online ... ok
 test daemon::delete_task_tests::failed_history_can_be_removed_without_erasing_audit_or_approval_history ... ok
-test daemon::device_tests::identity_lost_is_flagged_and_kept_apart_from_offline ... ok
 test daemon::device_tests::dispatch_gate_rejects_removed_device ... ok
-test daemon::index_tests::disk_root_requires_explicit_confirmation ... ok
 test daemon::device_tests::dispatch_gate_rejects_unknown_device ... ok
-test daemon::index_tests::failed_rescan_keeps_last_good_document_content ... ok
+test daemon::index_tests::disk_root_requires_explicit_confirmation ... ok
+test daemon::device_tests::dispatch_gate_rejects_offline_but_allows_online ... ok
+test daemon::device_tests::identity_lost_is_flagged_and_kept_apart_from_offline ... ok
 test daemon::agent_tier_tests::migration_backfills_tier_columns_on_legacy_databases ... ok
 test daemon::device_tests::local_device_registers_connected_with_real_platform_and_capabilities ... ok
-test daemon::index_tests::incremental_manifest_prunes_deleted_file_only_after_clean_scan ... ok
-test daemon::index_tests::complete_rescan_prunes_deleted_document_and_vectors ... ok
+test daemon::index_tests::failed_rescan_keeps_last_good_document_content ... ok
 test daemon::index_tests::malformed_document_reports_its_path_and_reason ... ok
+test daemon::index_tests::complete_rescan_prunes_deleted_document_and_vectors ... ok
+test daemon::index_tests::incremental_manifest_prunes_deleted_file_only_after_clean_scan ... ok
 test daemon::index_tests::oversized_document_keeps_file_information_without_reading_its_contents ... ok
-test daemon::device_tests::remote_device_offline_after_heartbeat_window ... ok
-test daemon::index_tests::recursive_scan_cursor_resumes_without_repeating_or_skipping_paths ... ok
-test daemon::device_tests::remote_device_removed_is_disconnected ... ok
 test daemon::index_tests::reports_documents_waiting_for_semantic_index ... ok
-test daemon::device_tests::remove_device_rejects_local_and_audits_remote_removal ... ok
+test daemon::device_tests::remote_device_offline_after_heartbeat_window ... ok
+test daemon::device_tests::remote_device_removed_is_disconnected ... ok
 test daemon::index_tests::incremental_scan_detects_same_size_content_replacement_with_preserved_timestamp ... ok
+test daemon::index_tests::recursive_scan_cursor_resumes_without_repeating_or_skipping_paths ... ok
+test daemon::device_tests::remove_device_rejects_local_and_audits_remote_removal ... ok
 test daemon::index_tests::incremental_scan_skips_unchanged_content_and_reindexes_changes ... ok
 test daemon::index_tests::revoking_folder_removes_only_derived_data_and_nested_grants ... ok
-test daemon::index_tests::unreadable_scan_target_is_reported_with_path ... ok
-test daemon::database_backup_tests::failed_schema_upgrade_restores_previous_database ... ok
+test daemon::index_tests::scans_nested_folders_and_skips_hidden_generated_and_symlink_entries ... ok
+test daemon::index_tests::indexes_content_and_persists_mentions ... ok
 test daemon::notion_sync_tests::notion_archived_and_trashed_entries_are_skipped_honestly ... ok
-test daemon::index_tests::revoking_missing_source_cleans_registered_data ... ok
 test daemon::notion_sync_tests::notion_database_result_parses_title_url_and_type ... ok
 test daemon::notion_sync_tests::notion_missing_id_returns_none ... ok
-test daemon::index_tests::scans_nested_folders_and_skips_hidden_generated_and_symlink_entries ... ok
 test daemon::notion_sync_tests::notion_missing_or_empty_title_returns_none_without_guessing ... ok
 test daemon::notion_sync_tests::notion_page_result_finds_title_property_among_others ... ok
+test daemon::index_tests::revoking_missing_source_cleans_registered_data ... ok
+test daemon::index_tests::unreadable_scan_target_is_reported_with_path ... ok
+test daemon::database_backup_tests::failed_schema_upgrade_restores_previous_database ... ok
 test daemon::deferred_tests::deferred_updates_survive_reopen_and_can_be_cleared ... ok
-test daemon::index_tests::indexes_content_and_persists_mentions ... ok
 test daemon::index_tests::revoking_nested_source_keeps_data_authorized_by_parent ... ok
 test daemon::permission_capability_tests::grant_folder_validation_rules ... ok
 test daemon::permission_capability_tests::only_valid_decisions_accepted ... ok
@@ -239,22 +238,22 @@ test daemon::risk_tests::classifies_read_write_and_external_actions ... ok
 test daemon::risk_tests::cli_execution_requires_explicit_capability_grant ... ok
 test daemon::risk_tests::only_high_risk_levels_require_pre_approval ... ok
 test daemon::risk_tests::risk_override_can_raise_but_never_lower_the_classified_level ... ok
-test daemon::secretary_tests::connector_config_counts_only_its_standard_file_type ... ok
-test daemon::index_tests::unchanged_document_keeps_vector_version_on_rescan ... ok
 test daemon::index_tests::scan_progress_reports_processed_items_in_batches ... ok
+test daemon::index_tests::unchanged_document_keeps_vector_version_on_rescan ... ok
+test daemon::secretary_tests::connector_config_counts_only_its_standard_file_type ... ok
 test daemon::database_backup_tests::restore_replaces_full_state_and_rejects_invalid_source_without_changes ... ok
 test daemon::index_tests::changed_document_replaces_stale_mention_edges ... ok
-test daemon::permission_capability_tests::capability_views_derive_from_grants ... ok
 test daemon::legacy_archive_is_paginated_and_never_contains_active_space_messages ... ok
-test daemon::permission_capability_tests::folder_grant_without_existing_path_stays_connectable ... ok
+test daemon::permission_capability_tests::capability_views_derive_from_grants ... ok
 test daemon::permission_capability_tests::command_line_grant_is_independent_of_folder_signal ... ok
 test daemon::storage_manager_tests::volume_free_space_fails_honestly_for_nonexistent_path ... ok
+test daemon::source_coverage_tests::source_summary_distinguishes_complete_partial_and_resumable_scans ... ok
 test daemon::storage_manager_tests::volume_free_space_reports_real_capacity_for_existing_path ... ok
 test daemon::storage_manager_tests::cleanup_removes_only_vectors_and_markers_for_missing_or_changed_documents ... ok
-test daemon::permission_capability_tests::custom_folder_full_lifecycle_persists_real_path ... ok
-test daemon::source_coverage_tests::source_summary_distinguishes_complete_partial_and_resumable_scans ... ok
 test daemon::index_tests::resume_and_rescan_keep_registered_space_and_reject_cross_space_overlap ... ok
+test daemon::permission_capability_tests::custom_folder_full_lifecycle_persists_real_path ... ok
 test daemon::index_tests::scan_batches_persist_cursor_and_cumulative_counts_until_complete ... ok
+test daemon::permission_capability_tests::folder_grant_without_existing_path_stays_connectable ... ok
 test daemon::secretary_tests::connector_insights_keep_sources_and_find_calendar_conflicts_and_email_actions ... ok
 test daemon::secretary_tests::disconnect_scope_credential_key_matches_save_path_not_provider_name ... ok
 test daemon::ontology_rejection_migration_tests::migrates_legacy_rejections_to_space_scoped_unique_keys ... ok
@@ -265,28 +264,28 @@ test daemon::task_loop_tests::task_is_active_matches_lifecycle_states ... ok
 test daemon::secretary_tests::source_items_are_idempotent_and_advance_cursor_after_success ... ok
 test daemon::task_loop_tests::agent_task_registration_persists_user_goal ... ok
 test daemon::task_loop_tests::artifact_attach_requires_real_file ... ok
-test daemon::task_loop_tests::goal_and_optional_plan_are_recorded_and_audited ... ok
 test daemon::task_loop_tests::device_gate_blocks_offline_device_on_dispatch_and_resume ... ok
+test daemon::task_loop_tests::artifact_kind_is_validated ... ok
 test daemon::writing_draft_tests::draft_filename_removes_windows_reserved_characters ... ok
 test deep_links::tests::auth_callback_accepts_extra_params_ignores_them ... ok
+test daemon::task_loop_tests::goal_and_optional_plan_are_recorded_and_audited ... ok
 test deep_links::tests::auth_callback_scheme_is_case_insensitive ... ok
-test daemon::writing_draft_tests::draft_export_creates_utf8_markdown_without_overwriting ... ok
 test deep_links::tests::code_boundary_and_charset_pass ... ok
 test deep_links::tests::code_outside_conservative_whitelist_is_ignored ... ok
-test daemon::task_loop_tests::artifact_kind_is_validated ... ok
 test deep_links::tests::exchange_carries_redirect_uri_when_provided ... ok
-test deep_links::tests::exchange_posts_form_and_parses_access_token ... ok
 test daemon::task_loop_tests::pause_and_resume_preserve_the_original_instruction ... ok
+test deep_links::tests::exchange_posts_form_and_parses_access_token ... ok
+test daemon::writing_draft_tests::draft_export_creates_utf8_markdown_without_overwriting ... ok
 test daemon::task_loop_tests::stop_task_cancels_with_audit_and_refuses_repeat ... ok
 test deep_links::tests::generated_oauth_state_passes_strict_whitelist ... ok
+test daemon::task_loop_tests::stop_of_agent_task_honestly_notes_no_cancellable_process ... ok
 test deep_links::tests::malformed_input_is_silently_ignored_with_reason ... ok
 test daemon::task_loop_tests::takeover_marks_manual_hold_without_faking_backend_state ... ok
-test daemon::task_loop_tests::stop_of_agent_task_honestly_notes_no_cancellable_process ... ok
 test daemon::task_loop_tests::task_detail_survives_legacy_or_malformed_verification ... ok
 test daemon::task_loop_tests::verification_records_append_method_result_and_time ... ok
 test deep_links::tests::reasons_are_machine_tags_not_user_facing_prose ... ok
-test daemon::usage_metrics_tests::counts_unique_active_days_and_completed_tasks ... ok
 test daemon::trust_gate_tests::completed_terminal_status_is_normalized_to_done ... ok
+test daemon::usage_metrics_tests::counts_unique_active_days_and_completed_tasks ... ok
 test deep_links::tests::state_boundary_lengths_pass ... ok
 test deep_links::tests::state_outside_strict_whitelist_is_ignored ... ok
 test deep_links::tests::structure_violations_are_silently_ignored ... ok
@@ -297,12 +296,12 @@ test deep_links::tests::cancel_invalidates_waiting_request ... ok
 test deep_links::tests::finalize_marks_failed_with_machine_reason_and_keeps_channel_untouched ... ok
 test disk_cleaner::tests::build_dirs_are_whole_dir_candidates_not_recursed ... ok
 test deep_links::tests::finalize_stores_token_and_resets_channel_to_not_tested ... ok
-test daemon::task_loop_tests::legacy_tasks_database_gains_loop_columns ... ok
-test disk_cleaner::tests::rules_classify_honestly ... ok
-test disk_cleaner::tests::quarantine_rejects_paths_outside_candidates ... ok
-test deep_links::tests::prepare_rejects_bad_code_format_defensively ... ok
 test deep_links::tests::prepare_rejects_expired_state ... ok
+test daemon::task_loop_tests::legacy_tasks_database_gains_loop_columns ... ok
+test deep_links::tests::prepare_rejects_bad_code_format_defensively ... ok
+test disk_cleaner::tests::rules_classify_honestly ... ok
 test deep_links::tests::prepare_rejects_unknown_or_consumed_state ... ok
+test disk_cleaner::tests::quarantine_rejects_paths_outside_candidates ... ok
 test deep_links::tests::prepare_returns_http_needed_with_secret_and_audits_nothing_secret ... ok
 test document_parser::tests::reads_real_pdf_when_fixture_is_provided ... ok
 test employees::tests::product_modes_have_distinct_guidance ... ok
@@ -310,58 +309,57 @@ test employees::tests::roles_are_hints_not_hard_boundaries ... ok
 test employees::tests::routing_remains_a_workboard_hint ... ok
 test external_links::tests::boundary_lengths_pass ... ok
 test external_links::tests::generation_mismatch_drops_stale_write ... ok
-test external_links::tests::invalid_urls_are_rejected_fail_closed ... ok
+test deep_links::tests::start_oauth_rejects_bad_input_and_missing_channel ... ok
 test external_links::tests::other_schemes_classify_with_lowercased_protocol ... ok
-test disk_cleaner::tests::purge_only_safe_categories_and_counts_freed_bytes ... ok
+test external_links::tests::invalid_urls_are_rejected_fail_closed ... ok
 test external_links::tests::parse_allowed_protocols_normalizes_and_dedupes ... ok
-test document_parser::tests::reads_calendar_and_email_connector_files ... ok
 test external_links::tests::parse_allowed_protocols_tolerates_bad_json ... ok
 test external_links::tests::protocol_needs_auth_unless_allowlisted ... ok
-test deep_links::tests::start_oauth_rejects_bad_input_and_missing_channel ... ok
 test external_links::tests::web_always_opens_without_authorization ... ok
+test document_parser::tests::reads_calendar_and_email_connector_files ... ok
 test external_links::tests::web_urls_classify_as_web ... ok
 test multi_agent::tests::budget_gate_blocks_exhausted_and_allows_unlimited ... ok
 test multi_agent::tests::build_materials_truncates_and_numbers ... ok
-test multi_agent::tests::moderator_merge_parse_falls_back_to_raw_decision ... ok
-test multi_agent::tests::moderator_speaker_parse_tolerates_fences_and_bounds ... ok
-test multi_agent::tests::parse_cited_materials_is_tolerant_and_bounded ... ok
 test disk_cleaner::tests::symlinks_are_skipped_not_followed ... ok
+test disk_cleaner::tests::purge_only_safe_categories_and_counts_freed_bytes ... ok
+test multi_agent::tests::moderator_speaker_parse_tolerates_fences_and_bounds ... ok
+test multi_agent::tests::moderator_merge_parse_falls_back_to_raw_decision ... ok
+test multi_agent::tests::confirmed_facts_enter_ontology_only_as_confirmed ... ok
+test multi_agent::tests::parse_cited_materials_is_tolerant_and_bounded ... ok
 test multi_agent::tests::speaker_prompt_includes_materials_and_boundaries ... ok
 test multi_agent::tests::transcript_is_bounded ... ok
-test multi_agent::tests::confirmed_facts_enter_ontology_only_as_confirmed ... ok
 test multi_agent::tests::group_chat_lifecycle_records_members_and_messages ... ok
-test multi_agent::tests::member_remove_and_readd_are_audited ... ok
-test disk_cleaner::tests::scan_scope_is_hardcoded_and_protected ... ok
 test nightly::tests::duplicate_detection ... ok
 test nightly::tests::label_normalization ... ok
 test nightly::tests::stale_evidence_detection ... ok
+test multi_agent::tests::member_remove_and_readd_are_audited ... ok
 test nightly::tests::window_with_wrap ... ok
 test ollama_install::tests::default_url_is_official_https_zip ... ok
 test ollama_install::tests::managed_dir_is_under_localappdata ... ok
 test ollama_install::tests::size_note_is_honest_approximation ... ok
 test permissions::tests::command_line_grant_does_not_depend_on_folder_signal ... ok
 test permissions::tests::custom_folder_grant_with_real_path_is_connected ... ok
-test multi_agent::tests::stored_merge_is_returned_by_get_group_chat ... ok
 test permissions::tests::custom_folder_grant_without_chosen_path_is_not_connected ... ok
 test permissions::tests::custom_folder_with_vanished_path_stays_connectable ... ok
 test permissions::tests::decision_values_are_validated ... ok
+test disk_cleaner::tests::scan_scope_is_hardcoded_and_protected ... ok
 test permissions::tests::granted_capability_is_connected_when_folder_exists ... ok
-test multi_agent::tests::user_takeover_message_is_recorded_and_audited ... ok
+test multi_agent::tests::stored_merge_is_returned_by_get_group_chat ... ok
 test permissions::tests::granted_folder_denied_by_system_is_not_connected ... ok
 test permissions::tests::granted_folder_with_missing_path_stays_connectable ... ok
 test permissions::tests::skip_and_revoke_disconnect_with_distinct_reasons ... ok
+test multi_agent::tests::user_takeover_message_is_recorded_and_audited ... ok
 test permissions::tests::undecided_capability_defaults_to_connectable ... ok
 test permissions::tests::ungrantable_capability_is_unsupported_without_action ... ok
 test privacy::tests::explicit_secret_marker_requires_local ... ok
 test permissions::tests::probe_classifies_missing_denied_readable ... ok
-test document_parser::tests::reads_docx_body_text ... ok
 test router::local_model_config_tests::accepts_http_and_https_and_trims_values ... ok
 test router::local_model_config_tests::rejects_unsafe_or_incomplete_local_model_config ... ok
-test router::profile_tests::endpoints_and_metadata ... ok
-test router::profile_tests::parses_standard_and_relay_model_lists ... ok
 test router::local_chat_tests::ollama_resolver_skips_missing_paths_and_uses_first_installed_candidate ... ok
+test router::profile_tests::endpoints_and_metadata ... ok
 test router::local_chat_tests::local_route_preserves_system_and_history_without_cloud_fallback ... ok
-test semantic::tests::calls_local_embedding_endpoint ... ok
+test router::profile_tests::parses_standard_and_relay_model_lists ... ok
+test document_parser::tests::reads_docx_body_text ... ok
 test deep_links::tests::start_oauth_registers_pending_and_cancels_previous_waiting ... ok
 test semantic::tests::real_model_ranks_related_chinese_documents_when_enabled ... ok
 test semantic::tests::splits_long_documents_without_losing_tail ... ok
@@ -369,6 +367,7 @@ test router::profile_tests::custom_chat_protocols ... ok
 test semantic::tests::sqlite_vec_orders_neighbors ... ok
 test update_rollout::tests::allows_boundaries ... ok
 test update_rollout::tests::bucket_is_deterministic_and_in_range ... ok
+test semantic::tests::calls_local_embedding_endpoint ... ok
 test update_rollout::tests::buckets_are_reasonably_spread ... ok
 test update_rollout::tests::extract_invalid_types_are_ignored_fail_open ... ok
 test update_rollout::tests::extract_missing_field_is_none_not_error ... ok
@@ -382,29 +381,29 @@ test version_gate::tests::extract_non_string_min_field_is_ignored ... ok
 test version_gate::tests::extract_reads_both_fields ... ok
 test version_gate::tests::extract_rejects_non_json ... ok
 test version_gate::tests::extract_without_min_field_is_not_an_error ... ok
-test update_rollout::tests::install_id_regenerates_on_garbage_content ... ok
-test document_parser::tests::reads_and_limits_plain_text ... ok
 test semantic::tests::includes_documents_beyond_one_thousand ... ok
+test document_parser::tests::reads_and_limits_plain_text ... ok
+test update_rollout::tests::install_id_accepts_preexisting_valid_id ... ok
 test version_gate::tests::gate_non_json_is_fail_open_with_tag ... ok
 test version_gate::tests::gate_passes_when_current_meets_min ... ok
+test update_rollout::tests::install_id_created_once_and_stable ... ok
+test update_rollout::tests::install_id_regenerates_on_garbage_content ... ok
+test version_gate::tests::is_below_matrix ... ok
 test version_gate::tests::gate_triggers_when_current_below_declared_min ... ok
 test version_gate::tests::gate_unparseable_min_field_fail_open_with_tag ... ok
-test update_rollout::tests::install_id_created_once_and_stable ... ok
-test version_gate::tests::is_below_matrix ... ok
 test version_gate::tests::parse_basic_versions ... ok
 test version_gate::tests::parse_rejects_garbage_and_overflow ... ok
 test version_gate::tests::parse_truncates_at_first_non_numeric_segment ... ok
 test video_verify::tests::rate_parsing ... ok
-test update_rollout::tests::install_id_accepts_preexisting_valid_id ... ok
-test video_verify::tests::summarize_pass_and_fail ... ok
 test version_gate::tests::gate_without_min_field_never_gates ... ok
-test video_verify::tests::video_path_by_extension ... ok
+test video_verify::tests::summarize_pass_and_fail ... ok
 test disk_cleaner::tests::quarantine_move_manifest_restore_roundtrip ... ok
+test video_verify::tests::video_path_by_extension ... ok
 test daemon::trust_gate_tests::execution_gate_reflects_pause_and_stop_flags ... ok
-test privacy::tests::redacts_history_and_restores_reply_locally ... ok
-test privacy::tests::protects_bearer_tokens_and_private_key_headers ... ok
 test daemon::database_backup_tests::restored_legacy_backup_can_query_and_rescan_real_files ... ok
+test privacy::tests::redacts_history_and_restores_reply_locally ... ok
 test privacy::tests::redacts_card_and_token_without_placeholder_collision ... ok
+test privacy::tests::protects_bearer_tokens_and_private_key_headers ... ok
 test disk_cleaner::tests::duplicates_in_downloads_keep_newest_visible_not_prechecked ... ok
 test video_verify::tests::real_sample_pass_and_corrupt_detected ... ok
 test cloud_presets::tests::refresh_unreachable_reports_network_and_empty_catalog ... ok
@@ -413,5 +412,5 @@ test deep_links::tests::exchange_fails_honestly_on_error_and_malformed_response 
 test version_gate::tests::gate_unreachable_endpoint_reports_network ... ok
 test version_gate::tests::gate_falls_back_to_second_endpoint ... ok
 
-test result: ok. 316 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.27s
+test result: ok. 316 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.29s
 

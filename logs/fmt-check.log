@@ -1,0 +1,268 @@
+Diff in \\?\D:\copernicus\Copernicus_AI_Shell_v0.2\src-tauri\src\autoscan.rs:5:
+ use std::path::{Path, PathBuf};
+ 
+ const AGENT_DIRS: &[(&str, &str)] = &[
+-    (".workbuddy", "WorkBuddy"), (".claude", "Claude Code"), (".codex", "Codex"),
+-    (".cursor", "Cursor"), (".copernicus", "Copernicus"),
++    (".workbuddy", "WorkBuddy"),
++    (".claude", "Claude Code"),
++    (".codex", "Codex"),
++    (".cursor", "Cursor"),
++    (".copernicus", "Copernicus"),
+ ];
+ const COMMON_DIRS: &[&str] = &["Documents", "Downloads", "Desktop", "文档", "下载", "桌面"];
+ 
+Diff in \\?\D:\copernicus\Copernicus_AI_Shell_v0.2\src-tauri\src\autoscan.rs:13:
+ fn count_ext(dir: &Path, ext: &str, depth: usize) -> usize {
+-    if depth == 0 { return 0; }
++    if depth == 0 {
++        return 0;
++    }
+     let mut n = 0;
+     if let Ok(rd) = std::fs::read_dir(dir) {
+         for e in rd.flatten() {
+Diff in \\?\D:\copernicus\Copernicus_AI_Shell_v0.2\src-tauri\src\autoscan.rs:18:
+             let p = e.path();
+             let Ok(ft) = e.file_type() else { continue };
+-            if ft.is_symlink() { continue; }
+-            if ft.is_dir() { n += count_ext(&p, ext, depth - 1); }
+-            else if p.extension().map(|x| x.to_string_lossy().eq_ignore_ascii_case(ext)).unwrap_or(false) { n += 1; }
+-            if n >= 10000 { break; }
++            if ft.is_symlink() {
++                continue;
++            }
++            if ft.is_dir() {
++                n += count_ext(&p, ext, depth - 1);
++            } else if p
++                .extension()
++                .map(|x| x.to_string_lossy().eq_ignore_ascii_case(ext))
++                .unwrap_or(false)
++            {
++                n += 1;
++            }
++            if n >= 10000 {
++                break;
++            }
+         }
+     }
+     n
+Diff in \\?\D:\copernicus\Copernicus_AI_Shell_v0.2\src-tauri\src\autoscan.rs:38:
+     }
+     for dir in COMMON_DIRS {
+         let p: PathBuf = home.join(dir);
+-        if !p.is_dir() { continue; }
+-        for (ext, kind, label) in [("ics","calendar_ics","本机日历"),("eml","email_eml","本机邮件")] {
++        if !p.is_dir() {
++            continue;
++        }
++        for (ext, kind, label) in [
++            ("ics", "calendar_ics", "本机日历"),
++            ("eml", "email_eml", "本机邮件"),
++        ] {
+             let n = count_ext(&p, ext, 2);
+             if n > 0 {
+-                items.push(serde_json::json!({"kind":kind,"name":format!("{label}（{dir}）"),
++                items.push(
++                    serde_json::json!({"kind":kind,"name":format!("{label}（{dir}）"),
+                     "path":p.to_string_lossy(),"count":n,"needs_authorization":true,
+-                    "note":"点一次授权即可连接，不用输入任何东西"}));
++                    "note":"点一次授权即可连接，不用输入任何东西"}),
++                );
+             }
+         }
+     }
+Diff in \\?\D:\copernicus\Copernicus_AI_Shell_v0.2\src-tauri\src\autoscan.rs:54:
+ 
+ #[tauri::command]
+ pub async fn cmd_connector_autoscan() -> Result<serde_json::Value, String> {
+-    let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME"))
+-        .map(PathBuf::from).map_err(|_| "无法确定用户目录".to_string())?;
++    let home = std::env::var("USERPROFILE")
++        .or_else(|_| std::env::var("HOME"))
++        .map(PathBuf::from)
++        .map_err(|_| "无法确定用户目录".to_string())?;
+     Ok(scan_home(&home))
+ }
+ 
+Diff in \\?\D:\copernicus\Copernicus_AI_Shell_v0.2\src-tauri\src\autoscan.rs:71:
+         std::fs::write(base.join("Documents/b.eml"), "Subject: x").unwrap();
+         let out = scan_home(&base);
+         let items = out["items"].as_array().unwrap();
+-        assert!(items.iter().any(|i| i["kind"]=="agent_workspace" && i["needs_authorization"]==false));
+-        assert!(items.iter().any(|i| i["kind"]=="calendar_ics" && i["count"]==1));
+-        assert!(items.iter().any(|i| i["kind"]=="email_eml" && i["count"]==1));
++        assert!(items
++            .iter()
++            .any(|i| i["kind"] == "agent_workspace" && i["needs_authorization"] == false));
++        assert!(items
++            .iter()
++            .any(|i| i["kind"] == "calendar_ics" && i["count"] == 1));
++        assert!(items
++            .iter()
++            .any(|i| i["kind"] == "email_eml" && i["count"] == 1));
+         let _ = std::fs::remove_dir_all(&base);
+     }
+ }
+Diff in \\?\D:\copernicus\Copernicus_AI_Shell_v0.2\src-tauri\src\brain.rs:3216:
+         assert!(hits[0].excerpt.contains("交付日期"));
+         // 无 source_items 表的旧库不报错（database() 本无此表时文档搜索照常）。
+         let bare = database();
+-        assert!(super::search_document_text(&bare, "星河项目").unwrap().is_empty());
++        assert!(super::search_document_text(&bare, "星河项目")
++            .unwrap()
++            .is_empty());
+     }
+ 
+     #[test]
+Diff in \\?\D:\copernicus\Copernicus_AI_Shell_v0.2\src-tauri\src\daemon.rs:8489:
+ 
+ fn finish_agent_task(db: &Connection, task_id: &str, status: &str, result: &str) {
+     // B12：终态枚举只认 done；completed 一律归一，防生产方再写出假状态。
+-    let status = if status == "completed" { "done" } else { status };
++    let status = if status == "completed" {
++        "done"
++    } else {
++        status
++    };
+     let _ = db.execute(
+         // 状态闸门：任务已被用户停止（cancelled）时，迟到的进程结果
+         // 不再覆盖用户可见的停止状态。
+Diff in \\?\D:\copernicus\Copernicus_AI_Shell_v0.2\src-tauri\src\disk_cleaner.rs:1108:
+     list_history(&db, limit.unwrap_or(50))
+ }
+ 
+-
+ // ── 水位与自动回收（#15 后续）──────────────────────────────────────────────
+ /// 隔离区水位：占用字节、到期（>30天）可回收字节/件数。只统计真实存在文件。
+ pub fn cleaner_status(db: &Connection, trash_root: &Path) -> Result<serde_json::Value, String> {
+Diff in \\?\D:\copernicus\Copernicus_AI_Shell_v0.2\src-tauri\src\disk_cleaner.rs:1115:
+     let cutoff = (chrono::Utc::now() - chrono::Duration::days(30)).to_rfc3339();
+-    let mut stmt = db.prepare(
+-        "SELECT dest_path,bytes,at FROM cleaner_history WHERE action='quarantine'").map_err(|e| e.to_string())?;
+-    let rows = stmt.query_map([], |r| Ok((r.get::<_,String>(0)?, r.get::<_,i64>(1)?, r.get::<_,String>(2)?)))
+-        .map_err(|e| e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())?;
++    let mut stmt = db
++        .prepare("SELECT dest_path,bytes,at FROM cleaner_history WHERE action='quarantine'")
++        .map_err(|e| e.to_string())?;
++    let rows = stmt
++        .query_map([], |r| {
++            Ok((
++                r.get::<_, String>(0)?,
++                r.get::<_, i64>(1)?,
++                r.get::<_, String>(2)?,
++            ))
++        })
++        .map_err(|e| e.to_string())?
++        .collect::<Result<Vec<_>, _>>()
++        .map_err(|e| e.to_string())?;
+     let (mut total, mut expired_bytes, mut expired_count) = (0i64, 0i64, 0i64);
+     for (dest, bytes, at) in rows {
+         if Path::new(&dest).exists() && Path::new(&dest).starts_with(trash_root) {
+Diff in \\?\D:\copernicus\Copernicus_AI_Shell_v0.2\src-tauri\src\disk_cleaner.rs:1123:
+             total += bytes;
+-            if at < cutoff { expired_bytes += bytes; expired_count += 1; }
++            if at < cutoff {
++                expired_bytes += bytes;
++                expired_count += 1;
++            }
+         }
+     }
+-    Ok(serde_json::json!({"quarantine_bytes":total,"expired_bytes":expired_bytes,
++    Ok(
++        serde_json::json!({"quarantine_bytes":total,"expired_bytes":expired_bytes,
+         "expired_count":expired_count,"retention_days":30,
+-        "honest_note":"隔离区占用仍在磁盘上；到期回收真删后才释放空间"}))
++        "honest_note":"隔离区占用仍在磁盘上；到期回收真删后才释放空间"}),
++    )
+ }
+ 
+ /// 自动回收：只真删隔离区内超过 30 天的条目，逐项校验路径在隔离区内。
+Diff in \\?\D:\copernicus\Copernicus_AI_Shell_v0.2\src-tauri\src\disk_cleaner.rs:1133:
+-pub fn reclaim_expired(db: &mut Connection, trash_root: &Path) -> Result<serde_json::Value, String> {
++pub fn reclaim_expired(
++    db: &mut Connection,
++    trash_root: &Path,
++) -> Result<serde_json::Value, String> {
+     let cutoff = (chrono::Utc::now() - chrono::Duration::days(30)).to_rfc3339();
+     let now = chrono::Utc::now().to_rfc3339();
+-    let rows: Vec<(String,String,i64)> = {
++    let rows: Vec<(String, String, i64)> = {
+         let mut stmt = db.prepare(
+             "SELECT item_path,dest_path,bytes FROM cleaner_history WHERE action='quarantine' AND at<?1")
+             .map_err(|e| e.to_string())?;
+Diff in \\?\D:\copernicus\Copernicus_AI_Shell_v0.2\src-tauri\src\disk_cleaner.rs:1140:
+-        let v = stmt.query_map([&cutoff], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+-            .map_err(|e| e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())?;
++        let v = stmt
++            .query_map([&cutoff], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
++            .map_err(|e| e.to_string())?
++            .collect::<Result<Vec<_>, _>>()
++            .map_err(|e| e.to_string())?;
+         v
+     };
+     let (mut freed, mut count) = (0i64, 0i64);
+Diff in \\?\D:\copernicus\Copernicus_AI_Shell_v0.2\src-tauri\src\disk_cleaner.rs:1145:
+     let mut errors = Vec::new();
+     for (item, dest, bytes) in rows {
+         let dp = Path::new(&dest);
+-        if !dp.starts_with(trash_root) { errors.push(serde_json::json!({"path":dest,"error":"不在隔离区内，拒绝删除"})); continue; }
+-        if !dp.exists() { continue; }
+-        let res = if dp.is_dir() { std::fs::remove_dir_all(dp) } else { std::fs::remove_file(dp) };
++        if !dp.starts_with(trash_root) {
++            errors.push(serde_json::json!({"path":dest,"error":"不在隔离区内，拒绝删除"}));
++            continue;
++        }
++        if !dp.exists() {
++            continue;
++        }
++        let res = if dp.is_dir() {
++            std::fs::remove_dir_all(dp)
++        } else {
++            std::fs::remove_file(dp)
++        };
+         match res {
+-            Ok(()) => { freed += bytes; count += 1;
++            Ok(()) => {
++                freed += bytes;
++                count += 1;
+                 let _ = db.execute("INSERT INTO cleaner_history(id,batch_id,action,item_path,dest_path,bytes,at,audit_id) VALUES(?1,'','reclaim_expired',?2,?3,?4,?5,'')",
+                     rusqlite::params![uuid::Uuid::new_v4().to_string(), item, dest, bytes, now]);
+                 let _ = db.execute("UPDATE cleaner_candidates SET status='purged' WHERE path=?1 AND status='quarantined'", [&item]);
+Diff in \\?\D:\copernicus\Copernicus_AI_Shell_v0.2\src-tauri\src\disk_cleaner.rs:1159:
+     }
+     let _ = db.execute("INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'cleaner_reclaim_expired',?2,'L1',?3)",
+         rusqlite::params![uuid::Uuid::new_v4().to_string(), format!("reclaimed={count}; freed_bytes={freed}"), now]);
+-    Ok(serde_json::json!({"reclaimed_count":count,"freed_bytes":freed,"errors":errors,
+-        "honest_note":"只真删了隔离区内超过 30 天的条目，以上为实际释放空间"}))
++    Ok(
++        serde_json::json!({"reclaimed_count":count,"freed_bytes":freed,"errors":errors,
++        "honest_note":"只真删了隔离区内超过 30 天的条目，以上为实际释放空间"}),
++    )
+ }
+ 
+ #[tauri::command]
+Diff in \\?\D:\copernicus\Copernicus_AI_Shell_v0.2\src-tauri\src\disk_cleaner.rs:1167:
+ pub async fn cmd_cleaner_status(app: AppHandle) -> Result<serde_json::Value, String> {
+     let daemon = app.state::<crate::daemon::Daemon>();
+-    let trash = daemon.db_path.parent().map(|p| p.join("cleaner_trash")).ok_or("无法确定隔离区目录")?;
++    let trash = daemon
++        .db_path
++        .parent()
++        .map(|p| p.join("cleaner_trash"))
++        .ok_or("无法确定隔离区目录")?;
+     let db = daemon.db.lock().unwrap();
+     cleaner_status(&db, &trash)
+ }
+Diff in \\?\D:\copernicus\Copernicus_AI_Shell_v0.2\src-tauri\src\disk_cleaner.rs:1174:
+ #[tauri::command]
+ pub async fn cmd_cleaner_reclaim_expired(app: AppHandle) -> Result<serde_json::Value, String> {
+     let daemon = app.state::<crate::daemon::Daemon>();
+-    let trash = daemon.db_path.parent().map(|p| p.join("cleaner_trash")).ok_or("无法确定隔离区目录")?;
++    let trash = daemon
++        .db_path
++        .parent()
++        .map(|p| p.join("cleaner_trash"))
++        .ok_or("无法确定隔离区目录")?;
+     let mut db = daemon.db.lock().unwrap();
+     reclaim_expired(&mut db, &trash)
+ }

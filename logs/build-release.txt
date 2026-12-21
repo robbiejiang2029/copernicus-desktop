@@ -1,0 +1,2 @@
+cargo build --release --locked：成功
+产物：src-tauri/target/release/copernicus.exe 12,289,024 字节（2026-12-21 19:58 UTC+8）
