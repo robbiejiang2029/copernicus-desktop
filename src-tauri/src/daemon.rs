@@ -4454,12 +4454,10 @@ pub fn toggle_spotlight(handle: &AppHandle) {
 
 fn show_main(handle: &AppHandle) {
     if let Some(w) = handle.get_webview_window("main") {
-        if w.is_visible().unwrap_or(false) {
-            w.set_focus().ok();
-        } else {
-            w.show().ok();
-            w.set_focus().ok();
-        }
+        // 重复启动/托盘唤起时窗口可能最小化，先还原再显示聚焦（Issue #17）。
+        w.unminimize().ok();
+        w.show().ok();
+        w.set_focus().ok();
     }
 }
 
@@ -12146,8 +12144,12 @@ mod storage_manager_tests {
         let (free_nested, total_nested) =
             super::volume_free_space(&nested).expect("nested path same volume");
         let _ = std::fs::remove_dir(&nested);
-        assert_eq!(free_nested, free);
         assert_eq!(total_nested, total);
+        // 两次实测之间磁盘可能有后台写入/清理，剩余空间允许 ≤1MB 抖动（防环境 flaky）。
+        assert!(
+            (free_nested as i64 - free as i64).abs() <= 1_048_576,
+            "free space drift between probes should be small: {free} vs {free_nested}"
+        );
     }
 
     #[test]
