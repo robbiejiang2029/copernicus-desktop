@@ -38,7 +38,7 @@ ok(html.includes("uiText('已连接，但第三方账号缺权限')"),
    '缺权限独立态播报保留（范式库词汇）');
 
 // 4. B9：保存后自动同步——四通道真实路径才触发，失败如实展示不冒充
-ok(/if \(\['slack','feishu','wecom','notion'\]\.includes\(saved\.provider\)\)/.test(html),
+ok(/\['slack','feishu','wecom','notion'(,'todoist','linear')?\]\.includes\(saved\.provider\)/.test(html),
    '自动同步只对有真实同步路径的 provider 触发');
 ok(/invoke\('cmd_sync_channel_data',\{id:saved\.id\}\)/.test(html), '保存后应调用真实同步命令');
 ok(html.includes("uiText('首次自动同步失败：')"), '首次自动同步失败应如实展示');

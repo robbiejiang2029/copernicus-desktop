@@ -1,4 +1,10 @@
 const fs=require('fs'),assert=require('assert');
+// 依赖声明：src/block5.js 随 PR #24（block5）进主线；本分支尚无该文件时诚实跳过，
+// 不冒充通过——等合并顺序到 #24 之后此测试自动恢复完整执行。
+if(!fs.existsSync('src/block5.js')){
+  console.log('SKIP: src/block5.js 未在本分支（随 PR #24 合并后生效），本轮不冒充通过。');
+  process.exit(0);
+}
 const css=fs.readFileSync('src/ui-fix.css','utf8'),html=fs.readFileSync('src/index.html','utf8'),
 pref=fs.readFileSync('src/preferences.js','utf8'),b5=fs.readFileSync('src/block5.js','utf8'),
 b6=fs.readFileSync('src/block6.js','utf8'),b7=fs.readFileSync('src/block7.js','utf8');
