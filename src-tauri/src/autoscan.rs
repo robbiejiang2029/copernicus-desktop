@@ -5,22 +5,38 @@
 use std::path::{Path, PathBuf};
 
 const AGENT_DIRS: &[(&str, &str)] = &[
-    (".workbuddy", "WorkBuddy"), (".claude", "Claude Code"), (".codex", "Codex"),
-    (".cursor", "Cursor"), (".copernicus", "Copernicus"),
+    (".workbuddy", "WorkBuddy"),
+    (".claude", "Claude Code"),
+    (".codex", "Codex"),
+    (".cursor", "Cursor"),
+    (".copernicus", "Copernicus"),
 ];
 const COMMON_DIRS: &[&str] = &["Documents", "Downloads", "Desktop", "文档", "下载", "桌面"];
 
 fn count_ext(dir: &Path, ext: &str, depth: usize) -> usize {
-    if depth == 0 { return 0; }
+    if depth == 0 {
+        return 0;
+    }
     let mut n = 0;
     if let Ok(rd) = std::fs::read_dir(dir) {
         for e in rd.flatten() {
             let p = e.path();
             let Ok(ft) = e.file_type() else { continue };
-            if ft.is_symlink() { continue; }
-            if ft.is_dir() { n += count_ext(&p, ext, depth - 1); }
-            else if p.extension().map(|x| x.to_string_lossy().eq_ignore_ascii_case(ext)).unwrap_or(false) { n += 1; }
-            if n >= 10000 { break; }
+            if ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                n += count_ext(&p, ext, depth - 1);
+            } else if p
+                .extension()
+                .map(|x| x.to_string_lossy().eq_ignore_ascii_case(ext))
+                .unwrap_or(false)
+            {
+                n += 1;
+            }
+            if n >= 10000 {
+                break;
+            }
         }
     }
     n
@@ -38,13 +54,20 @@ pub fn scan_home(home: &Path) -> serde_json::Value {
     }
     for dir in COMMON_DIRS {
         let p: PathBuf = home.join(dir);
-        if !p.is_dir() { continue; }
-        for (ext, kind, label) in [("ics","calendar_ics","本机日历"),("eml","email_eml","本机邮件")] {
+        if !p.is_dir() {
+            continue;
+        }
+        for (ext, kind, label) in [
+            ("ics", "calendar_ics", "本机日历"),
+            ("eml", "email_eml", "本机邮件"),
+        ] {
             let n = count_ext(&p, ext, 2);
             if n > 0 {
-                items.push(serde_json::json!({"kind":kind,"name":format!("{label}（{dir}）"),
+                items.push(
+                    serde_json::json!({"kind":kind,"name":format!("{label}（{dir}）"),
                     "path":p.to_string_lossy(),"count":n,"needs_authorization":true,
-                    "note":"点一次授权即可连接，不用输入任何东西"}));
+                    "note":"点一次授权即可连接，不用输入任何东西"}),
+                );
             }
         }
     }
@@ -54,8 +77,10 @@ pub fn scan_home(home: &Path) -> serde_json::Value {
 
 #[tauri::command]
 pub async fn cmd_connector_autoscan() -> Result<serde_json::Value, String> {
-    let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME"))
-        .map(PathBuf::from).map_err(|_| "无法确定用户目录".to_string())?;
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .map(PathBuf::from)
+        .map_err(|_| "无法确定用户目录".to_string())?;
     Ok(scan_home(&home))
 }
 
@@ -71,9 +96,15 @@ mod tests {
         std::fs::write(base.join("Documents/b.eml"), "Subject: x").unwrap();
         let out = scan_home(&base);
         let items = out["items"].as_array().unwrap();
-        assert!(items.iter().any(|i| i["kind"]=="agent_workspace" && i["needs_authorization"]==false));
-        assert!(items.iter().any(|i| i["kind"]=="calendar_ics" && i["count"]==1));
-        assert!(items.iter().any(|i| i["kind"]=="email_eml" && i["count"]==1));
+        assert!(items
+            .iter()
+            .any(|i| i["kind"] == "agent_workspace" && i["needs_authorization"] == false));
+        assert!(items
+            .iter()
+            .any(|i| i["kind"] == "calendar_ics" && i["count"] == 1));
+        assert!(items
+            .iter()
+            .any(|i| i["kind"] == "email_eml" && i["count"] == 1));
         let _ = std::fs::remove_dir_all(&base);
     }
 }

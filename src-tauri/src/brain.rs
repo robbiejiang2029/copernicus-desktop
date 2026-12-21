@@ -3216,7 +3216,9 @@ mod tests {
         assert!(hits[0].excerpt.contains("交付日期"));
         // 无 source_items 表的旧库不报错（database() 本无此表时文档搜索照常）。
         let bare = database();
-        assert!(super::search_document_text(&bare, "星河项目").unwrap().is_empty());
+        assert!(super::search_document_text(&bare, "星河项目")
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

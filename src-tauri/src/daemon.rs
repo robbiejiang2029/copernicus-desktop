@@ -8489,7 +8489,11 @@ fn start_agent_task(
 
 fn finish_agent_task(db: &Connection, task_id: &str, status: &str, result: &str) {
     // B12：终态枚举只认 done；completed 一律归一，防生产方再写出假状态。
-    let status = if status == "completed" { "done" } else { status };
+    let status = if status == "completed" {
+        "done"
+    } else {
+        status
+    };
     let _ = db.execute(
         // 状态闸门：任务已被用户停止（cancelled）时，迟到的进程结果
         // 不再覆盖用户可见的停止状态。
