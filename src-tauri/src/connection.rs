@@ -785,7 +785,10 @@ mod tests {
             ConnectionState::Disconnected
         );
         // B10：同步中/权限已变化/系统限制均有真实信号入口。
-        let syncing = ConnectionSignals { syncing: true, ..base.clone() };
+        let syncing = ConnectionSignals {
+            syncing: true,
+            ..base.clone()
+        };
         assert_eq!(derive_state(&syncing), ConnectionState::Syncing);
         let changed = ConnectionSignals {
             permission_changed: true,
@@ -796,16 +799,14 @@ mod tests {
             system_restricted: true,
             ..base.clone()
         };
-        assert_eq!(
-            derive_state(&restricted),
-            ConnectionState::SystemRestricted
-        );
+        assert_eq!(derive_state(&restricted), ConnectionState::SystemRestricted);
     }
 
     #[test]
     fn device_offline_requires_a_device_that_is_offline() {
         let base = ConnectionSignals {
             platform_supported: true,
+            detected: true,
             enabled: true,
             authorized: true,
             tested_ok: Some(true),

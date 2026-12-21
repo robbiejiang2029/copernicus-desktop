@@ -19,7 +19,7 @@ ok(/\(\s*\n\s*"done",\s*\n\s*format!\(\s*\n\s*"退出码/.test(daemon),
    'CLI 执行终态应写 done（与 TaskStatus 枚举一致）');
 ok(daemon.includes(`"UPDATE tasks SET status='done' WHERE status='completed'"`),
    '存量 completed 行应有迁移归一');
-ok(daemon.includes('let status = if status == "completed" { "done" } else { status };'),
+ok(/let status = if status == "completed"\s*\{\s*\n\s*"done"\s*\n\s*\}\s*else\s*\{\s*\n?\s*status\s*\n?\s*\};?/.test(daemon),
    'finish_agent_task 写侧应归一 completed→done');
 ok(employees.includes('"done" | "completed" => TaskStatus::Done'),
    'TaskStatus 读侧应兼容历史 completed 行');

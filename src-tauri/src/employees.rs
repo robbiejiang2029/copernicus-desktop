@@ -30,8 +30,7 @@ impl TaskStatus {
     pub fn is_known(value: &str) -> bool {
         matches!(
             value,
-            "pending" | "running" | "wait_approval" | "done" | "completed" | "failed"
-                | "cancelled"
+            "pending" | "running" | "wait_approval" | "done" | "completed" | "failed" | "cancelled"
         )
     }
 }
