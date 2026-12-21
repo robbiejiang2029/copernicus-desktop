@@ -3104,6 +3104,7 @@ async function runCleanerScan() {
     done.innerHTML = '';
     history.innerHTML = '';
     renderCleanerList();
+    renderCleanerHistory();
   } catch (error) {
     summary.textContent = uiText('扫描失败：') + error;
     cleanerItems = [];
