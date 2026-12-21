@@ -19,13 +19,8 @@ use std::time::SystemTime;
 // ── 规则表（全部可解释） ─────────────────────────────────────────────────────
 
 /// 已知 Agent 工作区目录名（写死清单，不全盘扫）。
-pub const AGENT_WORKSPACE_DIRS: &[&str] = &[
-    ".workbuddy",
-    ".claude",
-    ".copernicus",
-    ".codex",
-    ".cursor",
-];
+pub const AGENT_WORKSPACE_DIRS: &[&str] =
+    &[".workbuddy", ".claude", ".copernicus", ".codex", ".cursor"];
 
 /// 遍历时整棵跳过的目录名。
 const PRUNE_DIRS: &[&str] = &[".git"];
@@ -65,7 +60,8 @@ fn age_secs(mtime: SystemTime) -> u64 {
 }
 
 fn os_is(s: &std::ffi::OsStr, ascii_lower: &str) -> bool {
-    s.as_encoded_bytes().eq_ignore_ascii_case(ascii_lower.as_bytes())
+    s.as_encoded_bytes()
+        .eq_ignore_ascii_case(ascii_lower.as_bytes())
 }
 
 /// Windows canonicalize 会产生 \\?\ 前缀的 verbatim 路径，剥离后再做前缀比对。
@@ -106,7 +102,7 @@ pub fn is_protected(path: &Path, db_path: &Path, trash_root: &Path) -> bool {
     if ps == db_str
         || matches!(ps.get(db_str.len()..),
             Some(suffix) if suffix == b"-wal" || suffix == b"-shm" || suffix == b"-journal")
-        && ps.starts_with(&db_str)
+            && ps.starts_with(&db_str)
     {
         return true;
     }
@@ -171,7 +167,13 @@ pub fn classify(
     if let Some((rule, _)) = temp_hits.iter().find(|(_, hit)| *hit) {
         if age_secs(mtime) > TEMP_AGE_SECS {
             return Some(cand(
-                path, "temp", rule, bytes, mtime, origin, "safe",
+                path,
+                "temp",
+                rule,
+                bytes,
+                mtime,
+                origin,
+                "safe",
                 format!("临时文件，最后修改 {age} 天前（超过 1 天），通常为中断操作的残留"),
             ));
         }
@@ -181,7 +183,13 @@ pub fn classify(
     // 2. 包管理缓存目录（安全）
     if dir_ctx == Some("node_modules_cache") {
         return Some(cand(
-            path, "cache", "node_modules/.cache/", bytes, mtime, origin, "safe",
+            path,
+            "cache",
+            "node_modules/.cache/",
+            bytes,
+            mtime,
+            origin,
+            "safe",
             "包管理器缓存，可随时由包管理器重新生成".to_string(),
         ));
     }
@@ -191,11 +199,23 @@ pub fn classify(
     if let Some(ctx) = dir_ctx {
         return match ctx {
             "target" | "__pycache__" => Some(cand(
-                path, "build", &format!("{ctx}/"), bytes, mtime, origin, "safe",
+                path,
+                "build",
+                &format!("{ctx}/"),
+                bytes,
+                mtime,
+                origin,
+                "safe",
                 "构建产物目录，源码仍在，可随时重新构建".to_string(),
             )),
             "dist" | "build" | "out" => Some(cand(
-                path, "build", &format!("{ctx}/"), bytes, mtime, origin, "needs_confirm",
+                path,
+                "build",
+                &format!("{ctx}/"),
+                bytes,
+                mtime,
+                origin,
+                "needs_confirm",
                 format!("构建产物目录（可能是交付物），最后修改 {age} 天前，请确认后清理"),
             )),
             _ => None,
@@ -203,16 +223,32 @@ pub fn classify(
     }
     if lower.ends_with(".pyc") && in_agent_ws {
         return Some(cand(
-            path, "build", "*.pyc", bytes, mtime, origin, "safe",
+            path,
+            "build",
+            "*.pyc",
+            bytes,
+            mtime,
+            origin,
+            "safe",
             "Python 字节码缓存，可由源码重新生成".to_string(),
         ));
     }
 
     // 4. 日志（>7 天未修改）
     if (lower.ends_with(".log") || lower.ends_with(".log.1")) && age_secs(mtime) > LOG_AGE_SECS {
-        let rule = if lower.ends_with(".log.1") { "*.log.1" } else { "*.log" };
+        let rule = if lower.ends_with(".log.1") {
+            "*.log.1"
+        } else {
+            "*.log"
+        };
         return Some(cand(
-            path, "log", rule, bytes, mtime, origin, "safe",
+            path,
+            "log",
+            rule,
+            bytes,
+            mtime,
+            origin,
+            "safe",
             format!("日志文件，最后修改 {age} 天前（超过 7 天）"),
         ));
     }
@@ -220,7 +256,13 @@ pub fn classify(
     // 5. Agent 工作区过期中间产物（>30 天，需确认）
     if in_agent_ws && age_secs(mtime) > STALE_AGE_SECS && bytes > 0 {
         return Some(cand(
-            path, "stale", "工作区中间产物>30天", bytes, mtime, origin, "needs_confirm",
+            path,
+            "stale",
+            "工作区中间产物>30天",
+            bytes,
+            mtime,
+            origin,
+            "needs_confirm",
             format!("Agent 工作区中间产物，最后修改 {age} 天前（超过 30 天），请确认后清理"),
         ));
     }
@@ -228,8 +270,17 @@ pub fn classify(
     // 6. 大文件（>100MB 且 >60 天，只列出）
     if bytes > LARGE_BYTES && age_secs(mtime) > LARGE_AGE_SECS {
         return Some(cand(
-            path, "large", ">100MB且60天未修改", bytes, mtime, origin, "needs_confirm",
-            format!("大文件（{} MB），最后修改 {age} 天前（超过 60 天）", bytes / 1024 / 1024),
+            path,
+            "large",
+            ">100MB且60天未修改",
+            bytes,
+            mtime,
+            origin,
+            "needs_confirm",
+            format!(
+                "大文件（{} MB），最后修改 {age} 天前（超过 60 天）",
+                bytes / 1024 / 1024
+            ),
         ));
     }
 
@@ -314,8 +365,14 @@ pub fn scan(
     let mut skipped_links = 0usize;
     for root in &roots {
         walk(
-            root, root, db_path, trash_root, 0,
-            &mut candidates, &mut dup_pool, &mut skipped_links,
+            root,
+            root,
+            db_path,
+            trash_root,
+            0,
+            &mut candidates,
+            &mut dup_pool,
+            &mut skipped_links,
         );
     }
     detect_duplicates(dup_pool, &mut candidates);
@@ -396,7 +453,9 @@ fn walk(
     if depth > MAX_DEPTH || out.len() >= MAX_CANDIDATES || is_protected(dir, db_path, trash_root) {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     let mut children: Vec<std::fs::DirEntry> = entries.filter_map(|e| e.ok()).collect();
 
     // 空目录规则（深度 > 0）
@@ -419,10 +478,15 @@ fn walk(
         return;
     }
 
-    let prune_node_modules = dir.file_name().map(|n| os_is(n, "node_modules")).unwrap_or(false);
+    let prune_node_modules = dir
+        .file_name()
+        .map(|n| os_is(n, "node_modules"))
+        .unwrap_or(false);
     for entry in children.drain(..) {
         let path = entry.path();
-        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
         if is_link_or_junction(&meta) {
             *skipped_links += 1;
             continue;
@@ -446,13 +510,25 @@ fn walk(
             if prune_node_modules {
                 continue; // node_modules 只放行 .cache（上面已处理）
             }
-            walk(&path, root, db_path, trash_root, depth + 1, out, dup_pool, skipped_links);
+            walk(
+                &path,
+                root,
+                db_path,
+                trash_root,
+                depth + 1,
+                out,
+                dup_pool,
+                skipped_links,
+            );
         } else if ft.is_file() {
             if is_protected(&path, db_path, trash_root) {
                 continue;
             }
             let bytes = meta.len();
-            let mtime = match meta.modified() { Ok(t) => t, Err(_) => continue };
+            let mtime = match meta.modified() {
+                Ok(t) => t,
+                Err(_) => continue,
+            };
             let origin = origin_for(&path, root);
             // Downloads 内较大文件进重复识别池（只识别，保留项可见，默认不预勾）
             if has_ancestor(&path, "Downloads") && bytes >= DUP_MIN_BYTES {
@@ -482,17 +558,17 @@ fn dir_bytes(dir: &Path) -> u64 {
 
 /// 重复下载识别：同 hash 多副本保留最新一份（保留项路径写进理由，可见），
 /// 重复副本默认不预勾。
-fn detect_duplicates(
-    pool: Vec<(PathBuf, u64, SystemTime)>,
-    out: &mut Vec<Candidate>,
-) {
+fn detect_duplicates(pool: Vec<(PathBuf, u64, SystemTime)>, out: &mut Vec<Candidate>) {
     use sha2::{Digest, Sha256};
     if pool.len() < 2 {
         return;
     }
-    let mut hashes: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
+    let mut hashes: std::collections::HashMap<String, Vec<usize>> =
+        std::collections::HashMap::new();
     for (i, (path, _bytes, _mtime)) in pool.iter().enumerate() {
-        let Ok(mut f) = std::fs::File::open(path) else { continue };
+        let Ok(mut f) = std::fs::File::open(path) else {
+            continue;
+        };
         let mut hasher = Sha256::new();
         let mut buf = vec![0u8; 65536];
         let mut ok = true;
@@ -520,11 +596,7 @@ fn detect_duplicates(
         if idxs.len() < 2 {
             continue;
         }
-        let keeper = idxs
-            .iter()
-            .copied()
-            .max_by_key(|&i| pool[i].2)
-            .unwrap();
+        let keeper = idxs.iter().copied().max_by_key(|&i| pool[i].2).unwrap();
         let keeper_path = pool[keeper].0.to_string_lossy().to_string();
         for &i in &idxs {
             if i != keeper {
@@ -567,8 +639,9 @@ pub fn quarantine(
     for raw in paths {
         let result = (|| -> Result<serde_json::Value, String> {
             // 防穿越：必须真实存在且规范化（审查必改 #3）
-            let canonical = strip_verbatim(&std::fs::canonicalize(raw)
-                .map_err(|_| format!("路径不存在或不可达: {raw}"))?);
+            let canonical = strip_verbatim(
+                &std::fs::canonicalize(raw).map_err(|_| format!("路径不存在或不可达: {raw}"))?,
+            );
             if canonical.starts_with(trash_root) {
                 return Err("隔离区自身不可隔离".into());
             }
@@ -632,7 +705,14 @@ pub fn quarantine(
         tx.execute(
             "INSERT INTO cleaner_history(id,batch_id,action,item_path,dest_path,bytes,at,audit_id)
              VALUES(?1,?2,'quarantine',?3,?4,?5,?6,'')",
-            rusqlite::params![uuid::Uuid::new_v4().to_string(), batch_id, p, q, item["bytes"].as_i64().unwrap_or(0), now],
+            rusqlite::params![
+                uuid::Uuid::new_v4().to_string(),
+                batch_id,
+                p,
+                q,
+                item["bytes"].as_i64().unwrap_or(0),
+                now
+            ],
         )
         .map_err(|e| e.to_string())?;
     }
@@ -710,8 +790,9 @@ pub fn restore(
     let mut errors: Vec<serde_json::Value> = Vec::new();
     for q in quarantine_paths {
         let result = (|| -> Result<(String, bool), String> {
-            let canonical = strip_verbatim(&std::fs::canonicalize(q)
-                .map_err(|_| format!("隔离条目不存在: {q}"))?);
+            let canonical = strip_verbatim(
+                &std::fs::canonicalize(q).map_err(|_| format!("隔离条目不存在: {q}"))?,
+            );
             if !canonical.starts_with(trash_root) {
                 return Err("隔离路径越界（不在隔离区内）".into());
             }
@@ -726,9 +807,14 @@ pub fn restore(
             .map_err(|e| format!("manifest 解析失败: {e}"))?;
             let item = manifest["items"]
                 .as_array()
-                .and_then(|arr| arr.iter().find(|it| it["quarantine_path"].as_str() == Some(q.as_str())))
+                .and_then(|arr| {
+                    arr.iter()
+                        .find(|it| it["quarantine_path"].as_str() == Some(q.as_str()))
+                })
                 .ok_or_else(|| format!("manifest 中无此条目: {q}"))?;
-            let original = item["original_path"].as_str().ok_or("manifest 缺 original_path")?;
+            let original = item["original_path"]
+                .as_str()
+                .ok_or("manifest 缺 original_path")?;
             if Path::new(original)
                 .components()
                 .any(|c| matches!(c, std::path::Component::ParentDir))
@@ -798,8 +884,9 @@ pub fn purge(
     let mut errors: Vec<serde_json::Value> = Vec::new();
     for q in quarantine_paths {
         let result = (|| -> Result<u64, String> {
-            let canonical = strip_verbatim(&std::fs::canonicalize(q)
-                .map_err(|_| format!("隔离条目不存在: {q}"))?);
+            let canonical = strip_verbatim(
+                &std::fs::canonicalize(q).map_err(|_| format!("隔离条目不存在: {q}"))?,
+            );
             if !canonical.starts_with(trash_root) {
                 return Err("隔离路径越界".into());
             }
@@ -904,7 +991,7 @@ pub fn list_candidates(db: &Connection) -> Result<serde_json::Value, String> {
 }
 
 pub fn list_history(db: &Connection, limit: usize) -> Result<Vec<serde_json::Value>, String> {
-    let limit = limit.clamp(1, 200);
+    let limit = limit.clamp(1, 2000);
     let mut stmt = db
         .prepare(
             "SELECT batch_id,action,item_path,dest_path,bytes,at FROM cleaner_history
@@ -1131,24 +1218,28 @@ mod tests {
     }
 
     fn set_mtime(p: &Path, t: SystemTime) {
-        let secs = t
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as i64;
+        let secs = t.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs() as i64;
         #[cfg(target_os = "windows")]
         {
             use std::os::windows::fs::FileTimesExt;
             let f = std::fs::File::options().write(true).open(p).unwrap();
-            f.set_times(std::fs::FileTimes::new().set_modified(t)).unwrap();
+            f.set_times(std::fs::FileTimes::new().set_modified(t))
+                .unwrap();
         }
         #[cfg(unix)]
         {
             use std::os::unix::ffi::OsStrExt;
             let cstr = std::ffi::CString::new(p.as_os_str().as_bytes()).unwrap();
-            let ts = libc::timespec { tv_sec: secs as _, tv_nsec: 0 };
+            let ts = libc::timespec {
+                tv_sec: secs as _,
+                tv_nsec: 0,
+            };
             let times = [ts; 2];
             unsafe {
-                assert_eq!(libc::utimensat(libc::AT_FDCWD, cstr.as_ptr(), times.as_ptr(), 0), 0);
+                assert_eq!(
+                    libc::utimensat(libc::AT_FDCWD, cstr.as_ptr(), times.as_ptr(), 0),
+                    0
+                );
             }
         }
     }
@@ -1159,31 +1250,90 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let now = SystemTime::now();
         // 旧 tmp → 安全
-        let c = classify(&d.join("a.tmp"), 100, now - Duration::from_secs(3 * 86400), "agent:.workbuddy", None).unwrap();
-        assert_eq!((c.category, c.risk, c.default_checked), ("temp", "safe", true));
+        let c = classify(
+            &d.join("a.tmp"),
+            100,
+            now - Duration::from_secs(3 * 86400),
+            "agent:.workbuddy",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            (c.category, c.risk, c.default_checked),
+            ("temp", "safe", true)
+        );
         // 新 tmp → 不候选
         assert!(classify(&d.join("a.tmp"), 100, now, "agent:.workbuddy", None).is_none());
         // dist/out → 需确认（审查必改 #2）
         for name in ["dist", "out"] {
-            let c = classify(&d.join(name), 5000, now - Duration::from_secs(86400), "authorized:/p", Some(name)).unwrap();
+            let c = classify(
+                &d.join(name),
+                5000,
+                now - Duration::from_secs(86400),
+                "authorized:/p",
+                Some(name),
+            )
+            .unwrap();
             assert_eq!(c.risk, "needs_confirm", "{name}");
         }
         // build 目录 → 需确认
-        let c = classify(&d.join("build"), 5000, now - Duration::from_secs(86400), "authorized:/p", Some("dist")).unwrap();
+        let c = classify(
+            &d.join("build"),
+            5000,
+            now - Duration::from_secs(86400),
+            "authorized:/p",
+            Some("dist"),
+        )
+        .unwrap();
         assert_eq!(c.risk, "needs_confirm");
         // target/__pycache__ → 安全
         for name in ["target", "__pycache__"] {
-            let c = classify(&d.join(name), 5000, now - Duration::from_secs(86400), "authorized:/p", Some(name)).unwrap();
+            let c = classify(
+                &d.join(name),
+                5000,
+                now - Duration::from_secs(86400),
+                "authorized:/p",
+                Some(name),
+            )
+            .unwrap();
             assert_eq!(c.risk, "safe", "{name}");
         }
         // 9 天前日志 → 安全；2 天前日志 → 不候选
-        let c = classify(&d.join("app.log"), 999, now - Duration::from_secs(9 * 86400), "agent:.claude", None).unwrap();
+        let c = classify(
+            &d.join("app.log"),
+            999,
+            now - Duration::from_secs(9 * 86400),
+            "agent:.claude",
+            None,
+        )
+        .unwrap();
         assert_eq!((c.category, c.risk), ("log", "safe"));
-        assert!(classify(&d.join("app.log"), 999, now - Duration::from_secs(2 * 86400), "agent:.claude", None).is_none());
+        assert!(classify(
+            &d.join("app.log"),
+            999,
+            now - Duration::from_secs(2 * 86400),
+            "agent:.claude",
+            None
+        )
+        .is_none());
         // 授权目录旧普通文件（非工作区）→ 不候选（规则不越权）
-        assert!(classify(&d.join("notes.txt"), 100, now - Duration::from_secs(40 * 86400), "authorized:/p", None).is_none());
+        assert!(classify(
+            &d.join("notes.txt"),
+            100,
+            now - Duration::from_secs(40 * 86400),
+            "authorized:/p",
+            None
+        )
+        .is_none());
         // 工作区 30 天旧中间产物 → 需确认
-        let c = classify(&d.join("interm.bin"), 200, now - Duration::from_secs(35 * 86400), "agent:.workbuddy", None).unwrap();
+        let c = classify(
+            &d.join("interm.bin"),
+            200,
+            now - Duration::from_secs(35 * 86400),
+            "agent:.workbuddy",
+            None,
+        )
+        .unwrap();
         assert_eq!(c.risk, "needs_confirm");
         // 理由只用实测字段，mtime 口径（说「最后修改」不说「未访问」）
         assert!(c.reason.contains("最后修改"));
@@ -1243,7 +1393,11 @@ mod tests {
         let manifest = std::fs::read_to_string(trash.join(&qb).join("manifest.json")).unwrap();
         assert!(manifest.contains("stale.tmp"));
         // 恢复（父目录还在）
-        let qpath = trash.join(&qb).join("stale.tmp").to_string_lossy().to_string();
+        let qpath = trash
+            .join(&qb)
+            .join("stale.tmp")
+            .to_string_lossy()
+            .to_string();
         let r = restore(&mut g, &trash, &[qpath]).unwrap();
         assert_eq!(r["restored"], 1);
         assert!(f.exists());
@@ -1258,7 +1412,11 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        let qpath2 = trash.join(&qb2).join("stale.tmp").to_string_lossy().to_string();
+        let qpath2 = trash
+            .join(&qb2)
+            .join("stale.tmp")
+            .to_string_lossy()
+            .to_string();
         let r2 = restore(&mut g, &trash, &[qpath2]).unwrap();
         assert_eq!(r2["rebuilt_dirs"], 1);
         assert!(f.exists());
@@ -1289,12 +1447,20 @@ mod tests {
         assert_eq!(out["quarantined_count"], 2);
         let qb = out["batch_id"].as_str().unwrap().to_string();
         // 安全类立即真删 → purged_bytes 是真实释放
-        let q1 = trash.join(&qb).join("junk.tmp").to_string_lossy().to_string();
+        let q1 = trash
+            .join(&qb)
+            .join("junk.tmp")
+            .to_string_lossy()
+            .to_string();
         let p = purge(&mut g, &trash, &[q1]).unwrap();
         assert_eq!(p["purged_bytes"], 2048);
         assert!(!trash.join(&qb).join("junk.tmp").exists());
         // 需确认类拒绝真删（白名单外如实报错）
-        let q2 = trash.join(&qb).join("interm.dat").to_string_lossy().to_string();
+        let q2 = trash
+            .join(&qb)
+            .join("interm.dat")
+            .to_string_lossy()
+            .to_string();
         let p2 = purge(&mut g, &trash, &[q2]).unwrap();
         assert_eq!(p2["errors"].as_array().unwrap().len(), 1);
         assert!(trash.join(&qb).join("interm.dat").exists());
@@ -1345,13 +1511,19 @@ mod tests {
         scan(&mut g, &home, &home.join("copernicus.db"), &trash).unwrap();
         let list = list_candidates(&g).unwrap();
         let items = list["items"].as_array().unwrap();
-        let dups: Vec<_> = items.iter().filter(|i| i["category"] == "duplicate").collect();
+        let dups: Vec<_> = items
+            .iter()
+            .filter(|i| i["category"] == "duplicate")
+            .collect();
         assert_eq!(dups.len(), 1);
         // 保留项路径可见；重复副本默认不预勾
         let dup = dups[0];
         assert_eq!(dup["checked"], serde_json::json!(false));
         let reason = dup["reason"].as_str().unwrap();
-        assert!(reason.contains("setup.exe"), "保留项路径要出现在理由里: {reason}");
+        assert!(
+            reason.contains("setup.exe"),
+            "保留项路径要出现在理由里: {reason}"
+        );
         assert!(reason.contains("内容相同"));
         std::fs::remove_dir_all(&home).ok();
     }
