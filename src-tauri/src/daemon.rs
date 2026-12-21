@@ -4490,7 +4490,7 @@ mod connection_object_tests {
             last_tested_at: None,
             last_error: Some("通道认证失败".into()),
         };
-        let object = connection_object_from_channel(config);
+        let object = connection_object_from_channel(config, false);
         assert_eq!(object.preset_id, "slack");
         assert_eq!(object.state, "temporarily_failed");
         assert_eq!(object.recovery_action.as_deref(), Some("retry"));
@@ -4512,7 +4512,7 @@ mod connection_object_tests {
             last_tested_at: None,
             last_error: None,
         };
-        let object = connection_object_from_channel(config);
+        let object = connection_object_from_channel(config, false);
         assert_eq!(object.state, "authenticated_only");
         assert_eq!(object.recovery_action, None);
     }

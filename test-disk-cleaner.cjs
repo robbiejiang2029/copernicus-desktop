@@ -46,6 +46,13 @@ ok(html.includes('cmd_cleaner_restore') && html.includes('cmd_list_cleaner_histo
 ok(html.includes('需要确认的项'), '需确认项折叠区（高风险逐项确认）');
 ok(!html.includes('已释放'), '前端不出现「已释放」宣称（文案诚实）');
 
+// ── WorkBuddy PR #20 第二轮实机反馈修复 ──
+ok(!html.includes("confirm(uiText('确认清理所选文件") && html.includes('btn.dataset.armed'), '一键清理不用原生 confirm，页面内二次确认（WebView2 抑制问题）');
+ok(!html.includes("confirm(uiText('确认立即真删") && html.includes('cleanerPurgeNow(this)'), '立即真删不用原生 confirm，页面内二次确认');
+ok(html.includes('搜索文件路径，快速定位…'), '候选/历史列表有搜索框定位文件');
+ok(html.includes("'cmd_list_cleaner_history', { limit: 2000 }") && cleaner.includes('clamp(1, 2000)'), '清理历史可恢复范围扩到 2000 条（不再只有最近 30 条）');
+ok(html.includes('card.onclick') && html.includes('整卡可点'), '连接器预设卡整卡可点（迷惑点修复）');
+
 // ── 语言键 ×7 ──
 const keys = ['扫描垃圾文件', '已隔离', '隔离不会立即释放磁盘空间；30 天后真删才真正释放。', '立即真删释放空间（安全类）', '实际释放磁盘空间：', '误删了？查看清理历史并恢复', '清理历史（可恢复）', '需要确认的项'];
 for (const k of keys) {

@@ -1857,6 +1857,9 @@ function renderConnectorPresets() {
       configure.textContent = uiText('配置');
       // 哲学⑥：连接是授权动作，先进说明卡看清边界，再进配置表单
       configure.onclick = () => openPresetIntro(preset);
+      // 整卡可点（WorkBuddy 实机迷惑点：只点卡片本体无反应，傻瓜用户会卡住）
+      card.style.cursor = 'pointer';
+      card.onclick = (event) => { if (event.target !== configure) openPresetIntro(preset); };
       card.append(configure);
     }
     target.append(card);
@@ -1981,6 +1984,8 @@ function openPresetIntro(preset) {
   }
   const cancel = dialog.querySelector('.row .btn');
   cancel.textContent = uiText('稍后再说');
+  cancel.onclick = () => dialog.close();
+  dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
   const connect = document.getElementById('preset-intro-connect');
   connect.textContent = uiText('连接');
   connect.onclick = () => { dialog.close(); applyConnectorPreset(preset); };
@@ -3275,6 +3280,18 @@ function renderCleanerList() {
   const confirm = cleanerItems.filter(i => !(i.risk === 'safe' && i.checked));
   list.innerHTML = '';
   if (!cleanerItems.length) return;
+  // 候选可达上千项，给搜索框快速定位（WorkBuddy 实机发现：无过滤无法找特定文件）
+  const filter = document.createElement('input');
+  filter.type = 'search';
+  filter.placeholder = uiText('搜索文件路径，快速定位…');
+  filter.style.cssText = 'width:100%;margin-bottom:6px';
+  filter.oninput = () => {
+    const q = filter.value.trim().toLowerCase();
+    for (const row of list.querySelectorAll('label')) {
+      row.style.display = !q || row.textContent.toLowerCase().includes(q) ? 'flex' : 'none';
+    }
+  };
+  list.append(filter);
   for (const item of safe) list.append(cleanerRow(item));
   if (confirm.length) {
     const details = document.createElement('details');
@@ -3290,15 +3307,24 @@ function renderCleanerList() {
   const btn = document.createElement('button');
   btn.className = 'btn btn-primary';
   btn.textContent = uiText('一键清理（先移入隔离区）');
-  btn.onclick = cleanerQuarantine;
+  btn.onclick = () => cleanerQuarantine(btn);
   bar.append(btn);
   list.append(bar);
 }
-async function cleanerQuarantine() {
+async function cleanerQuarantine(btn) {
   const boxes = [...document.querySelectorAll('#cleaner-list input[type=checkbox]:checked')];
   if (!boxes.length) return;
   const bytes = boxes.reduce((sum, b) => sum + Number(b.dataset.bytes || 0), 0);
-  if (!confirm(uiText('确认清理所选文件？会先移入隔离区（不释放空间，30 天后真删才真正释放）。'))) return;
+  // WebView2 下原生 confirm() 可能被抑制直接返回 true（WorkBuddy 实机 P1 候选），
+  // 改页面内二次确认：第一次点击只进入待确认态并说清后果，再点一次才执行。
+  const signature = boxes.length + ':' + boxes[0].dataset.path;
+  if (btn && btn.dataset.armed !== signature) {
+    btn.dataset.armed = signature;
+    btn.textContent = `${uiText('确认清理所选文件？会先移入隔离区（不释放空间，30 天后真删才真正释放）。')}（${boxes.length}）`;
+    setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = uiText('一键清理（先移入隔离区）'); } }, 10000);
+    return;
+  }
+  if (btn) btn.disabled = true;
   const done = document.getElementById('cleaner-complete');
   try {
     const out = await invoke('cmd_cleaner_quarantine', { paths: boxes.map(b => b.dataset.path) });
@@ -3308,7 +3334,7 @@ async function cleanerQuarantine() {
     html += `<span style="color:var(--muted)">${uiText('隔离不会立即释放磁盘空间；30 天后真删才真正释放。')}</span><br>`;
     const safePaths = (out.items || []).filter(i => ['temp','cache','log','duplicate'].includes(i.category)).map(i => i.quarantine_path);
     if (safePaths.length) {
-      html += `<button class="btn" id="cleaner-purge-now" onclick="cleanerPurgeNow()" style="margin-top:6px">${uiText('立即真删释放空间（安全类）')}</button>`;
+      html += `<button class="btn" id="cleaner-purge-now" onclick="cleanerPurgeNow(this)" style="margin-top:6px">${uiText('立即真删释放空间（安全类）')}</button>`;
       window.cleanerPurgeCandidates = safePaths;
     }
     if ((out.errors || []).length) {
@@ -3321,11 +3347,17 @@ async function cleanerQuarantine() {
     document.getElementById('cleaner-scan-summary').textContent = '';
   } catch (error) { showToast(uiText('清理失败：') + error); }
 }
-async function cleanerPurgeNow() {
+async function cleanerPurgeNow(btn) {
   const paths = window.cleanerPurgeCandidates || [];
   if (!paths.length) return;
-  if (!confirm(uiText('确认立即真删？这是不可恢复的删除，完成后才真正释放磁盘空间。'))) return;
-  const btn = document.getElementById('cleaner-purge-now');
+  btn = btn || document.getElementById('cleaner-purge-now');
+  // 同上：不用原生 confirm()，页面内二次确认
+  if (btn && btn.dataset.armed !== String(paths.length)) {
+    btn.dataset.armed = String(paths.length);
+    btn.textContent = `${uiText('确认立即真删？这是不可恢复的删除，完成后才真正释放磁盘空间。')}（${paths.length}）`;
+    setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = uiText('立即真删释放空间（安全类）'); } }, 10000);
+    return;
+  }
   btn.disabled = true;
   try {
     const out = await invoke('cmd_cleaner_purge', { paths });
@@ -3338,11 +3370,15 @@ async function cleanerPurgeNow() {
 async function renderCleanerHistory() {
   const el = document.getElementById('cleaner-history');
   try {
-    const rows = await invoke('cmd_list_cleaner_history', { limit: 30 });
+    const rows = await invoke('cmd_list_cleaner_history', { limit: 2000 });
     const quarantineRows = rows.filter(r => r.action === 'quarantine');
     if (!quarantineRows.length) { el.innerHTML = `<span style="color:var(--muted);font-size:12px">${uiText('清理历史为空')}</span>`; return; }
-    el.innerHTML = `<details style="font-size:12px"><summary>${uiText('清理历史（可恢复）')}（${quarantineRows.length}）</summary><div id="cleaner-history-items"></div></details>`;
+    el.innerHTML = `<details style="font-size:12px"><summary>${uiText('清理历史（可恢复）')}（${quarantineRows.length}）</summary><input type="search" id="cleaner-history-filter" placeholder="${uiText('搜索文件路径，快速定位…')}" style="width:100%;margin:6px 0"><div id="cleaner-history-items"></div></details>`;
     const box = document.getElementById('cleaner-history-items');
+    document.getElementById('cleaner-history-filter').oninput = (event) => {
+      const q = event.target.value.trim().toLowerCase();
+      for (const row of box.children) row.style.display = !q || row.textContent.toLowerCase().includes(q) ? 'flex' : 'none';
+    };
     for (const r of quarantineRows) {
       const row = document.createElement('div');
       row.style.cssText = 'display:flex;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line,#eee)';
