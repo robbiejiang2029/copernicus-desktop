@@ -2838,10 +2838,7 @@ fn connection_object_from_connector(config: ConnectorConfig) -> Result<Connectio
     })
 }
 
-fn connection_object_from_channel(
-    config: ChannelConfig,
-    syncing: bool,
-) -> ConnectionObject {
+fn connection_object_from_channel(config: ChannelConfig, syncing: bool) -> ConnectionObject {
     let state = crate::connection::derive_state(&channel_signals(
         config.enabled,
         &config.status,
@@ -3180,9 +3177,7 @@ fn folder_grant_blocks_index(
         if !matches!(grant.decision.as_str(), "revoked" | "skipped") {
             continue;
         }
-        if let Some(folder) =
-            capability_folder_path(capability, grant.folder.as_deref(), home)
-        {
+        if let Some(folder) = capability_folder_path(capability, grant.folder.as_deref(), home) {
             let canonical = folder.canonicalize().unwrap_or(folder);
             if target.starts_with(&canonical) {
                 return Some(capability.capability_id);
@@ -3211,15 +3206,16 @@ pub async fn cmd_set_permission_grant(
     let daemon = app.state::<Daemon>();
     let mut db = daemon.db.lock().unwrap();
     // B2：撤销/跳过前先记住此前授权的真实目录（写授权位会清 note 路径）。
-    let previous_folder = load_grant(&db, capability.capability_id)?
-        .and_then(|record| record.folder);
+    let previous_folder =
+        load_grant(&db, capability.capability_id)?.and_then(|record| record.folder);
     // B2：自定义文件夹撤销/跳过保留此前路径记录，folder_grant_blocks_index
     // 据此阻断再次索引；视图层在非 granted 时不展示该路径（见 capability_views）。
-    let note_to_store = if decision != "granted" && capability.capability_id == "local.custom_folder" {
-        previous_folder.clone()
-    } else {
-        folder_path.clone()
-    };
+    let note_to_store =
+        if decision != "granted" && capability.capability_id == "local.custom_folder" {
+            previous_folder.clone()
+        } else {
+            folder_path.clone()
+        };
     db.execute(
         "INSERT INTO permission_grants(capability_id,decision,note,updated_at) VALUES(?1,?2,?3,datetime('now'))
          ON CONFLICT(capability_id) DO UPDATE SET decision=excluded.decision, note=excluded.note, updated_at=excluded.updated_at",
@@ -3241,9 +3237,8 @@ pub async fn cmd_set_permission_grant(
             home_for_purge.as_deref(),
         ) {
             Some(folder) => {
-                let purged = purge_indexed_under_folder(&mut db, &folder).map_err(|error| {
-                    format!("授权已撤销，但已索引数据清理失败：{error}")
-                })?;
+                let purged = purge_indexed_under_folder(&mut db, &folder)
+                    .map_err(|error| format!("授权已撤销，但已索引数据清理失败：{error}"))?;
                 write_audit(
                     &db,
                     "folder_grant_revoked_purge",
@@ -4998,14 +4993,20 @@ fn spawn_task_execution(
                 record_model_call(&db, "task", &route, true);
                 match crate::task_plan::parse_plan(&reply) {
                     Some(steps) => (steps, "model"),
-                    None => (crate::task_plan::fallback_steps(&input), "fallback_unparsed"),
+                    None => (
+                        crate::task_plan::fallback_steps(&input),
+                        "fallback_unparsed",
+                    ),
                 }
             }
             TaskModelStep::Done(route, Err(_)) => {
                 let daemon = app.state::<Daemon>();
                 let db = daemon.db.lock().unwrap();
                 record_model_call(&db, "task", &route, false);
-                (crate::task_plan::fallback_steps(&input), "fallback_model_error")
+                (
+                    crate::task_plan::fallback_steps(&input),
+                    "fallback_model_error",
+                )
             }
         };
         {
@@ -5118,8 +5119,7 @@ fn spawn_task_execution(
         // ③ 成果落真实文件 + attach 回链 + 验证记录。落文件失败如实记验证，
         // 任务结果仍给出全部步骤产出，不指向不存在的产物。
         let now = chrono::Utc::now().to_rfc3339();
-        let artifact_text =
-            crate::task_plan::compose_artifact(&input, &steps, &outputs, &now);
+        let artifact_text = crate::task_plan::compose_artifact(&input, &steps, &outputs, &now);
         let artifact_path = {
             let daemon = app.state::<Daemon>();
             daemon
@@ -5130,9 +5130,7 @@ fn spawn_task_execution(
                         .join(crate::task_plan::artifact_filename(&task_id, &input))
                 })
                 .unwrap_or_else(|| {
-                    std::path::PathBuf::from(crate::task_plan::artifact_filename(
-                        &task_id, &input,
-                    ))
+                    std::path::PathBuf::from(crate::task_plan::artifact_filename(&task_id, &input))
                 })
         };
         let artifact_outcome = match artifact_path.parent() {
@@ -5145,9 +5143,7 @@ fn spawn_task_execution(
                 let path_text = artifact_path.to_string_lossy().to_string();
                 let daemon = app.state::<Daemon>();
                 let db = daemon.db.lock().unwrap();
-                match attach_task_artifact_in_space(
-                    &db, &task_id, &path_text, "markdown", &space,
-                ) {
+                match attach_task_artifact_in_space(&db, &task_id, &path_text, "markdown", &space) {
                     Ok(()) => (
                         format!("成果文件：{path_text}"),
                         format!(
@@ -6378,10 +6374,7 @@ fn tasks_in_space(db: &Connection, space: &str, limit: i64) -> Result<Vec<TaskIt
                 id: r.get(0)?,
                 title: r.get(1)?,
                 employee: r.get(2)?,
-                status: r
-                    .get::<_, String>(3)?
-                    .parse()
-                    .unwrap_or(TaskStatus::Failed),
+                status: r.get::<_, String>(3)?.parse().unwrap_or(TaskStatus::Failed),
                 created_at: r.get(4)?,
                 goal: r.get(5)?,
                 paused: r.get::<_, i64>(6)? != 0,
@@ -8652,7 +8645,8 @@ mod agent_tier_tests {
         assert_eq!(ready.tier, "workspace");
         assert!(ready.work_dir.is_some());
         assert_eq!(ready.role_key, "agent_role_cli_adapter");
-        // 程序失效：暂时失败，不假报已连接。
+        // 程序文件真实缺失：未检测到该 Agent（B10：不冒充暂时失败——
+        // retry 对不存在的程序永远不会成功，恢复动作=重新检测）。
         std::fs::remove_file(&executable).unwrap();
         insert_adapter(
             &db,
@@ -8662,8 +8656,9 @@ mod agent_tier_tests {
         );
         let views = agent_views(&db).unwrap();
         let broken = views.iter().find(|a| a.id == "broken").unwrap();
-        assert_eq!(broken.state, "temporarily_failed");
-        assert_eq!(broken.recovery_action.as_deref(), Some("retry"));
+        assert_eq!(broken.state, "not_detected");
+        assert_eq!(broken.recovery_action.as_deref(), Some("detect"));
+        assert_eq!(broken.health_note_key, "detail_agent_executable_missing");
         // 撤权：已断开。
         revoke_cli_adapter_db(&db, "ready").unwrap();
         let views = agent_views(&db).unwrap();
@@ -9010,7 +9005,11 @@ fn start_agent_task(
 
 fn finish_agent_task(db: &Connection, task_id: &str, status: &str, result: &str) {
     // B12：终态枚举只认 done；completed 一律归一，防生产方再写出假状态。
-    let status = if status == "completed" { "done" } else { status };
+    let status = if status == "completed" {
+        "done"
+    } else {
+        status
+    };
     let _ = db.execute(
         // 状态闸门：任务已被用户停止（cancelled）时，迟到的进程结果
         // 不再覆盖用户可见的停止状态。
@@ -10034,10 +10033,7 @@ pub async fn cmd_get_morning_report(app: AppHandle) -> Result<MorningReport, Str
                     id: r.get(0)?,
                     title: r.get(1)?,
                     employee: r.get(2)?,
-                    status: r
-                        .get::<_, String>(3)?
-                        .parse()
-                        .unwrap_or(TaskStatus::Failed),
+                    status: r.get::<_, String>(3)?.parse().unwrap_or(TaskStatus::Failed),
                     created_at: r.get(4)?,
                     goal: r.get(5)?,
                     paused: r.get::<_, i64>(6)? != 0,
@@ -10108,10 +10104,7 @@ pub async fn cmd_get_day_carryover(app: AppHandle) -> Result<Vec<TaskItem>, Stri
                     id: r.get(0)?,
                     title: r.get(1)?,
                     employee: r.get(2)?,
-                    status: r
-                        .get::<_, String>(3)?
-                        .parse()
-                        .unwrap_or(TaskStatus::Failed),
+                    status: r.get::<_, String>(3)?.parse().unwrap_or(TaskStatus::Failed),
                     created_at: r.get(4)?,
                     goal: r.get(5)?,
                     paused: r.get::<_, i64>(6)? != 0,
@@ -11621,9 +11614,7 @@ pub async fn cmd_index_directory(
             .or_else(|_| std::env::var("HOME"))
             .ok()
             .map(std::path::PathBuf::from);
-        if let Some(capability_id) =
-            folder_grant_blocks_index(&db, &canonical, home.as_deref())
-        {
+        if let Some(capability_id) = folder_grant_blocks_index(&db, &canonical, home.as_deref()) {
             return Err(format!(
                 "该文件夹的授权已被撤销（{capability_id}），已停止读取；如需继续，请先在设置中重新授权"
             ));

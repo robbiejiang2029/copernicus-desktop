@@ -28,9 +28,7 @@ pub fn parse_plan(raw: &str) -> Option<Vec<String>> {
     if let Some(start) = trimmed.find('[') {
         if let Some(end) = trimmed.rfind(']') {
             if end > start {
-                if let Ok(values) =
-                    serde_json::from_str::<Vec<String>>(&trimmed[start..=end])
-                {
+                if let Ok(values) = serde_json::from_str::<Vec<String>>(&trimmed[start..=end]) {
                     let steps = clean_steps(values);
                     if steps.len() >= MIN_PLAN_STEPS {
                         return Some(steps);
@@ -151,7 +149,11 @@ pub fn compose_artifact(
     }
     text.push_str("\n## 执行产出\n");
     for (i, (step, output)) in outputs.iter().enumerate() {
-        text.push_str(&format!("\n### 第{}步：{step}\n\n{}\n", i + 1, output.trim()));
+        text.push_str(&format!(
+            "\n### 第{}步：{step}\n\n{}\n",
+            i + 1,
+            output.trim()
+        ));
     }
     text
 }
