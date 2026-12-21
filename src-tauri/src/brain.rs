@@ -1502,6 +1502,16 @@ pub struct DocumentSearchHit {
     pub excerpt: String,
 }
 
+/// 搜索摘录：命中处前后各取一段，按字符切避免切碎多字节字。
+fn search_excerpt(content: &str, query: &str) -> String {
+    let offset = content.find(query).unwrap_or(0);
+    let char_index = content[..offset].chars().count();
+    let chars: Vec<char> = content.chars().collect();
+    let start = char_index.saturating_sub(50);
+    let end = (char_index + query.chars().count() + 80).min(chars.len());
+    chars[start..end].iter().collect()
+}
+
 pub(crate) fn search_document_text(
     db: &Connection,
     query: &str,
@@ -1538,16 +1548,46 @@ pub(crate) fn search_document_text_in_space(
     let mut hits = Vec::new();
     for row in rows {
         let (path, content) = row.map_err(|e| e.to_string())?;
-        let offset = content.find(query).unwrap_or(0);
-        let char_index = content[..offset].chars().count();
-        let chars: Vec<char> = content.chars().collect();
-        let start = char_index.saturating_sub(50);
-        let end = (char_index + query.chars().count() + 80).min(chars.len());
         hits.push(DocumentSearchHit {
             path,
-            excerpt: chars[start..end].iter().collect(),
+            excerpt: search_excerpt(&content, query),
         });
     }
+    // B1：通道同步数据（飞书/企微/Slack/Notion 的 source_items）此前只写
+    // 不读，用户同步完在搜索里看不到。现与本机文档同走正文搜索：同空间、
+    // 未删除才命中；来源用 source_uri 标注，无链接时用 provider：标题，
+    // 不冒充本机文件路径。旧库/测试库无此表时跳过，不拖垮文档搜索。
+    if let Ok(mut stmt) = db.prepare(
+        "SELECT provider,title,content,source_uri FROM source_items \
+         WHERE deleted=0 AND space=?2 \
+         AND (title LIKE ?1 ESCAPE '\\' OR content LIKE ?1 ESCAPE '\\') \
+         ORDER BY synced_at DESC LIMIT 10",
+    ) {
+        if let Ok(rows) = stmt.query_map(rusqlite::params![pattern, space], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        }) {
+            for row in rows.flatten() {
+                let (provider, title, content, source_uri) = row;
+                let path = if source_uri.trim().is_empty() {
+                    format!("{provider}：{title}")
+                } else {
+                    source_uri
+                };
+                let excerpt = if content.contains(query) {
+                    search_excerpt(&content, query)
+                } else {
+                    title
+                };
+                hits.push(DocumentSearchHit { path, excerpt });
+            }
+        }
+    }
+    hits.truncate(30);
     Ok(hits)
 }
 
@@ -3157,6 +3197,28 @@ mod tests {
         Brain::add_edge(&db, &document, "mentions", &person).unwrap();
         assert_eq!(search_ontology_nodes(&db, "张总").unwrap().len(), 2);
         assert!(search_ontology_nodes(&db, "%").unwrap().is_empty());
+    }
+
+    #[test]
+    fn channel_source_items_are_searchable_in_their_space_only() {
+        // B1：通道同步条目进正文搜索；异空间与已删除条目不得命中。
+        let db = database();
+        db.execute_batch(
+            "CREATE TABLE source_items(id TEXT PRIMARY KEY,source_id TEXT,provider TEXT,remote_id TEXT,item_type TEXT,title TEXT,content TEXT,source_uri TEXT,deleted INTEGER,space TEXT,synced_at TEXT);
+             INSERT INTO source_items VALUES('s1','ch1','feishu','r1','message','周会纪要','星河项目交付日期定在周五','https://example.invalid/m1',0,'work','2026-12-20');
+             INSERT INTO source_items VALUES('s2','ch1','feishu','r2','message','私事','星河项目私人安排','',0,'life','2026-12-20');
+             INSERT INTO source_items VALUES('s3','ch1','slack','r3','message','旧消息','星河项目已删除内容','',1,'work','2026-12-20');",
+        )
+        .unwrap();
+        let hits = super::search_document_text_in_space(&db, "星河项目", "work").unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, "https://example.invalid/m1");
+        assert!(hits[0].excerpt.contains("交付日期"));
+        // 无 source_items 表的旧库不报错（database() 本无此表时文档搜索照常）。
+        let bare = database();
+        assert!(super::search_document_text(&bare, "星河项目")
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
