@@ -88,6 +88,8 @@ document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement
 // Block7 loader
 document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href='block7.css';document.head.append(l);const j=document.createElement('script');j.src='block7.js';document.body.append(j);});
 
+// Block8 loader
+document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href='block8.css';document.head.append(l);const j=document.createElement('script');j.src='block8.js';document.body.append(j);});
 // UI overlap fix loader (settings/library)
 document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href='ui-fix.css';document.head.append(l);});
 // 设计系统 v1 最后加载：统一间距/字号/圆角/按钮层级（2026-12-21 UX 统一提升）

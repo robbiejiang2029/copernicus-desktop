@@ -1,3 +1,7 @@
+pub mod block5_memory;
+pub mod block6_orca;
+pub mod block8;
+pub mod autoscan;
 pub mod brain;
 pub mod channel_ontology;
 pub mod cloud_presets;
@@ -16,6 +20,7 @@ pub mod privacy;
 pub mod router;
 pub mod semantic;
 pub mod store;
+pub mod task_plan;
 pub mod update_rollout;
 pub mod updater;
 pub mod version_gate;
@@ -31,6 +36,11 @@ use tauri::ActivationPolicy;
 
 pub fn run() {
     tauri::Builder::default()
+        // 单实例锁（Issue #17）：重复双击快捷方式只唤起已有窗口，
+        // 不再多开进程同时写同一 SQLite 数据库。必须最先注册。
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            daemon::activate_shell(app);
+        }))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
@@ -42,6 +52,8 @@ pub fn run() {
 
             // Init daemon state
             let d = daemon::Daemon::new(&handle);
+            // 派活无终态修复：清扫上次退出遗留的 running 任务。
+            block8::sweep_orphan_running_tasks(&d.db.lock().unwrap());
             app.manage(d);
 
             // 启动后自动补跑增量语义索引（延迟 45s 给本机 AI 自动唤醒留时间；
@@ -148,6 +160,7 @@ pub fn run() {
             daemon::cmd_list_secretary_drafts,
             daemon::cmd_review_secretary_draft,
             daemon::cmd_list_secretary_draft_reviews,
+            block8::cmd_send_secretary_draft,
             daemon::cmd_connector_insights,
             daemon::cmd_list_connector_configs,
             daemon::cmd_save_connector_config,
@@ -239,6 +252,9 @@ pub fn run() {
             disk_cleaner::cmd_cleaner_purge,
             disk_cleaner::cmd_cleaner_restore,
             disk_cleaner::cmd_list_cleaner_history,
+            disk_cleaner::cmd_cleaner_status,
+            disk_cleaner::cmd_cleaner_reclaim_expired,
+            autoscan::cmd_connector_autoscan,
             router::cmd_cloud_profile,
             brain::cmd_search_ontology,
             brain::cmd_search_document_text,
@@ -273,6 +289,16 @@ pub fn run() {
             brain::cmd_merge_ontology_node,
             brain::cmd_undo_ontology_merge,
             brain::cmd_list_ontology_edges,
+            block5_memory::cmd_update_ontology_memory,
+            block5_memory::cmd_delete_ontology_memory,
+            block6_orca::cmd_get_approval_inbox,
+            block6_orca::cmd_ensure_task_workspace,
+            block6_orca::cmd_annotate_task,
+            block6_orca::cmd_list_task_annotations,
+            block6_orca::cmd_get_quota_gauge,
+            block6_orca::cmd_create_pairing_code,
+            block6_orca::cmd_revoke_pairing_code,
+            block6_orca::cmd_get_pairing_status,
             brain::cmd_get_ontology_relation_evidence,
             brain::cmd_confirm_ontology_relation,
             brain::cmd_get_ontology_evidence,
