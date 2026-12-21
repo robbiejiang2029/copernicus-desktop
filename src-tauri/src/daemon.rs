@@ -4961,12 +4961,7 @@ fn mark_task_failed_terminal(
     let updated = db.execute(
         "UPDATE tasks SET status='failed',result=?1,updated_at=?2 \
          WHERE id=?3 AND space=?4 AND status IN ('running','wait_approval','pending')",
-        rusqlite::params![
-            result,
-            chrono::Utc::now().to_rfc3339(),
-            task_id,
-            space
-        ],
+        rusqlite::params![result, chrono::Utc::now().to_rfc3339(), task_id, space],
     );
     if matches!(updated, Ok(1)) {
         write_audit(
@@ -5026,14 +5021,7 @@ fn spawn_task_execution(
         // 无模型前置检查（PR #22 P1）：审批等待后真正执行前再查一次，
         // 无可用模型直接落 failed 终态并诚实说明，不进计划/步骤转圈。
         if let Err(error) = check_model_available(&app, &input, &risk).await {
-            mark_task_failed_terminal(
-                &app,
-                &task_id,
-                &space,
-                &error,
-                "task_no_model",
-                &risk,
-            );
+            mark_task_failed_terminal(&app, &task_id, &space, &error, "task_no_model", &risk);
             return;
         }
         // ① 计划拆解：模型拆计划；模型不可用/格式不可解析时确定性兜底，

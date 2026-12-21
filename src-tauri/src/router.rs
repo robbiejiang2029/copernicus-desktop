@@ -197,9 +197,7 @@ fn local_model_installed(installed: &[String], wanted: &str) -> bool {
         return false;
     }
     installed.iter().any(|name| {
-        name == wanted
-            || (!wanted.contains(':')
-                && name.split(':').next() == Some(wanted))
+        name == wanted || (!wanted.contains(':') && name.split(':').next() == Some(wanted))
     })
 }
 

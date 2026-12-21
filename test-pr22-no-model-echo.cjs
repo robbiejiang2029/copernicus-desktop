@@ -10,7 +10,8 @@ function ok(cond, msg) { assert.ok(cond, msg); passed++; }
 
 const daemon = fs.readFileSync(`${__dirname}/src-tauri/src/daemon.rs`, 'utf8');
 const router = fs.readFileSync(`${__dirname}/src-tauri/src/router.rs`, 'utf8');
-const html = fs.readFileSync(`${__dirname}/src/index.html`, 'utf8');
+// index.html 在 Windows 工作区可能为 CRLF 行尾，统一归一为 LF 再做包含断言（防行尾假阴性）。
+const html = fs.readFileSync(`${__dirname}/src/index.html`, 'utf8').replace(/\r\n/g, '\n');
 const languages = fs.readFileSync(`${__dirname}/src/languages.js`, 'utf8');
 
 // ── P1 后端前置检查 ───────────────────────────────────────────────────────
