@@ -14,6 +14,7 @@ pub mod employees;
 pub mod external_links;
 pub mod multi_agent;
 pub mod nightly;
+pub mod ontology_port;
 pub mod ollama_install;
 pub mod permissions;
 pub mod privacy;
@@ -311,6 +312,10 @@ pub fn run() {
             brain::cmd_ontology_stats,
             brain::cmd_export_ontology,
             brain::cmd_import_ontology,
+            ontology_port::cmd_pick_ontology_export_destination,
+            ontology_port::cmd_pick_ontology_import_source,
+            ontology_port::cmd_list_profession_templates,
+            ontology_port::cmd_apply_profession_template,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

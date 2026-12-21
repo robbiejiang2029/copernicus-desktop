@@ -1,0 +1,30 @@
+/* Block9 预算计量：黑白灰基调，警告/用尽只用状态色点缀 */
+#b9-fab{position:fixed;right:18px;bottom:156px;z-index:60;background:#111113;color:#fff;border:0;border-radius:999px;padding:10px 16px;cursor:pointer;font-size:14px}
+#b9-panel{position:fixed;inset:auto 16px 76px auto;width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 110px);overflow:auto;background:#fff;color:#111113;border:1px solid #e4e4e7;border-radius:14px;box-shadow:0 12px 32px rgba(0,0,0,.12);padding:20px;z-index:61;font-size:14px;line-height:1.6}
+#b9-panel[hidden]{display:none}
+#b9-panel h2{font-size:16px;margin:0}
+#b9-panel h3{font-size:14px;margin:0 0 6px}
+#b9-panel button{border:1px solid #111113;background:#111113;color:#fff;border-radius:999px;padding:6px 14px;cursor:pointer;font-size:13px}
+#b9-panel :focus-visible,#b9-fab:focus-visible{outline:2px solid #111113;outline-offset:2px}
+.b9-row{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.b9-actions{display:flex;gap:8px}
+.b9-muted{color:#71717a;font-size:12px;line-height:1.6}
+.b9-alert{border:1px solid #b91c1c;color:#b91c1c;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.6}
+.b9-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin:12px 0}
+.b9-stat{border:1px solid #e4e4e7;border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+.b9-stat span{color:#71717a;font-size:12px}
+.b9-stat strong{font-size:15px}
+.b9-agent{border:1px solid #e4e4e7;border-radius:12px;padding:12px 14px;margin:10px 0}
+.b9-agent-warning{border-color:#b45309}
+.b9-agent-exhausted{border-color:#b91c1c}
+.b9-nums{color:#3f3f46;font-size:13px;margin-top:4px}
+.b9-status{font-size:12px;color:#71717a}
+.b9-status-warning{color:#b45309;font-weight:600}
+.b9-status-exhausted{color:#b91c1c;font-weight:600}
+.b9-bar{height:8px;background:#f4f4f5;border-radius:999px;overflow:hidden;margin-top:8px}
+.b9-fill{display:block;height:100%;background:#111113;border-radius:999px}
+.b9-fill-warning{background:#b45309}
+.b9-fill-exhausted{background:#b91c1c}
+.b9-usage{border-top:1px solid #e4e4e7;margin-top:16px;padding-top:14px}
+.b9-token-note{border-top:1px solid #e4e4e7;margin-top:16px;padding-top:12px;color:#71717a;font-size:12px;line-height:1.6}
+@media (max-width:640px){#b9-panel{inset:auto 8px 68px 8px;width:auto}#b9-fab{right:12px}}

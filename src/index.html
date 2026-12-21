@@ -3749,7 +3749,7 @@ function nodeKindLabel(k) {
 }
 
 async function exportOntology() {
-  const path = prompt(uiText('导出到哪个文件？'), '~/Desktop/copernicus-brain.json');
+  const path = await invoke('cmd_pick_ontology_export_destination');
   if (!path) return;
   try {
     const r = await invoke('cmd_export_ontology', { path });
@@ -3758,9 +3758,9 @@ async function exportOntology() {
 }
 
 async function importOntology() {
-  const path = prompt(uiText('输入 Copernicus 本体 JSON 路径：'), '~/Desktop/copernicus-brain.json');
+  const path = await invoke('cmd_pick_ontology_import_source');
   if (!path) return;
-  if (!confirm(uiText('导入会按 ID 更新同一节点和关系，不会删除当前本体。是否继续？'))) return;
+  // 二次确认在「本体导出 · 职业模板」面板内完成（原生 confirm 可能被 WebView2 抑制）
   try {
     const result = await invoke('cmd_import_ontology', { path });
     showToast(result);

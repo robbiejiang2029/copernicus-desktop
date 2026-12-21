@@ -90,6 +90,10 @@ document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement
 
 // Block8 loader
 document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href='block8.css';document.head.append(l);const j=document.createElement('script');j.src='block8.js';document.body.append(j);});
+// Block9 loaders: remote / sandbox / budget
+['block9-remote','block9-sandbox','block9-budget'].forEach(n=>document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href=n+'.css';document.head.append(l);const j=document.createElement('script');j.src=n+'.js';document.body.append(j);}));
+// 本体导出导入+职业模板 loader
+document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href='ontology-port.css';document.head.append(l);const j=document.createElement('script');j.src='ontology-port.js';document.body.append(j);});
 // UI overlap fix loader (settings/library)
 document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href='ui-fix.css';document.head.append(l);});
 // 设计系统 v1 最后加载：统一间距/字号/圆角/按钮层级（2026-12-21 UX 统一提升）
