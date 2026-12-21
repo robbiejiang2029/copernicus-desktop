@@ -321,11 +321,8 @@ mod tests {
     fn unknown_decision_is_flagged_not_silently_normal() {
         // B10：未知授权位取值如实 temporarily_failed + 未知值说明。
         let desktop = find_capability("local.desktop").unwrap();
-        let (state, detail) = derive_capability_state(
-            desktop,
-            Some(&grant("always")),
-            FolderSignal::Readable,
-        );
+        let (state, detail) =
+            derive_capability_state(desktop, Some(&grant("always")), FolderSignal::Readable);
         assert_eq!(state, ConnectionState::TemporarilyFailed);
         assert_eq!(detail, Some(DETAIL_UNKNOWN_DECISION));
     }

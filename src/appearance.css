@@ -142,3 +142,11 @@ button, summary, select { user-select:none!important; -webkit-user-select:none!i
 .preset-card .preset-badge.available { background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent) }
 .preset-card .preset-badge.authentication_ready { background:color-mix(in srgb,var(--accent2,#7aa) 14%,transparent);color:var(--accent2,var(--accent)) }
 .preset-card .preset-badge.planned,.preset-card .preset-badge.limited { background:var(--accent-bg,#eee);color:var(--muted) }
+
+/* 连接器表单防重叠（Issue #19）：字段纵向排布、输入框不溢出 */
+#connector-editor { display:grid; gap:12px; }
+#connector-editor label { display:grid; gap:6px; min-width:0; font-weight:600; }
+#connector-editor input, #connector-editor select { width:100%; min-width:0; box-sizing:border-box; }
+#connector-editor .row { display:flex; gap:8px; align-items:center; }
+#connector-editor .row input { flex:1; min-width:0; }
+#connector-editor .row .btn { flex-shrink:0; }
