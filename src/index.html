@@ -1956,6 +1956,8 @@ function openPresetIntro(preset) {
   }
   const cancel = dialog.querySelector('.row .btn');
   cancel.textContent = uiText('稍后再说');
+  cancel.onclick = () => dialog.close();
+  dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
   const connect = document.getElementById('preset-intro-connect');
   connect.textContent = uiText('连接');
   connect.onclick = () => { dialog.close(); applyConnectorPreset(preset); };
