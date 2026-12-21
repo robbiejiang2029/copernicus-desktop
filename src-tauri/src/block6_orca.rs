@@ -65,7 +65,13 @@ pub async fn cmd_get_approval_inbox(app: AppHandle) -> Result<Vec<InboxItem>, St
 
 fn sanitize(id: &str) -> String {
     id.chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect()
 }
 
@@ -78,17 +84,30 @@ pub async fn cmd_ensure_task_workspace(app: AppHandle, task_id: String) -> Resul
         ensure_tables(&db)?;
         let space = crate::brain::selected_ontology_space(&db);
         let title: String = db
-            .query_row("SELECT title FROM tasks WHERE id=?1 AND space=?2", rusqlite::params![task_id, space], |r| r.get(0))
+            .query_row(
+                "SELECT title FROM tasks WHERE id=?1 AND space=?2",
+                rusqlite::params![task_id, space],
+                |r| r.get(0),
+            )
             .map_err(|_| "任务不存在".to_string())?;
-        let base = daemon.db_path.parent().map(|d| d.to_path_buf()).ok_or("数据目录未知")?;
+        let base = daemon
+            .db_path
+            .parent()
+            .map(|d| d.to_path_buf())
+            .ok_or("数据目录未知")?;
         (title, base)
     };
     let dir = base.join("task-workspaces").join(sanitize(&task_id));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let readme = dir.join("README.md");
     if !readme.exists() {
-        std::fs::write(&readme, format!("# 任务隔离工作区\n\n任务：{title}\n\n本任务的产物只放这里，与其他任务互不污染。\n"))
-            .map_err(|e| e.to_string())?;
+        std::fs::write(
+            &readme,
+            format!(
+                "# 任务隔离工作区\n\n任务：{title}\n\n本任务的产物只放这里，与其他任务互不污染。\n"
+            ),
+        )
+        .map_err(|e| e.to_string())?;
     }
     let path = dir.to_string_lossy().to_string();
     let db = daemon.db.lock().unwrap();
@@ -128,7 +147,11 @@ pub async fn cmd_annotate_task(
     ensure_tables(&db)?;
     let space = crate::brain::selected_ontology_space(&db);
     let exists: i64 = db
-        .query_row("SELECT COUNT(*) FROM tasks WHERE id=?1 AND space=?2", rusqlite::params![task_id, space], |r| r.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM tasks WHERE id=?1 AND space=?2",
+            rusqlite::params![task_id, space],
+            |r| r.get(0),
+        )
         .map_err(|e| e.to_string())?;
     if exists == 0 {
         return Err("任务不存在".into());
@@ -149,7 +172,10 @@ pub async fn cmd_annotate_task(
 }
 
 #[tauri::command]
-pub async fn cmd_list_task_annotations(app: AppHandle, task_id: String) -> Result<Vec<Annotation>, String> {
+pub async fn cmd_list_task_annotations(
+    app: AppHandle,
+    task_id: String,
+) -> Result<Vec<Annotation>, String> {
     let daemon = app.state::<crate::daemon::Daemon>();
     let db = daemon.db.lock().unwrap();
     ensure_tables(&db)?;
@@ -158,7 +184,13 @@ pub async fn cmd_list_task_annotations(app: AppHandle, task_id: String) -> Resul
         .map_err(|e| e.to_string())?;
     let items = stmt
         .query_map([task_id], |r| {
-            Ok(Annotation { id: r.get(0)?, task_id: r.get(1)?, note: r.get(2)?, decision: r.get(3)?, created_at: r.get(4)? })
+            Ok(Annotation {
+                id: r.get(0)?,
+                task_id: r.get(1)?,
+                note: r.get(2)?,
+                decision: r.get(3)?,
+                created_at: r.get(4)?,
+            })
         })
         .map_err(|e| e.to_string())?
         .filter_map(|r| r.ok())
@@ -215,7 +247,8 @@ pub async fn cmd_create_pairing_code(app: AppHandle) -> Result<PairingStatus, St
     let daemon = app.state::<crate::daemon::Daemon>();
     let db = daemon.db.lock().unwrap();
     ensure_tables(&db)?;
-    db.execute("UPDATE pairing_codes SET revoked=1 WHERE revoked=0", []).map_err(|e| e.to_string())?;
+    db.execute("UPDATE pairing_codes SET revoked=1 WHERE revoked=0", [])
+        .map_err(|e| e.to_string())?;
     let code = uuid::Uuid::new_v4().simple().to_string()[..8].to_uppercase();
     let expires = chrono::Utc::now() + chrono::Duration::minutes(10);
     db.execute(
@@ -235,8 +268,13 @@ pub async fn cmd_revoke_pairing_code(app: AppHandle) -> Result<PairingStatus, St
     let daemon = app.state::<crate::daemon::Daemon>();
     let db = daemon.db.lock().unwrap();
     ensure_tables(&db)?;
-    db.execute("UPDATE pairing_codes SET revoked=1 WHERE revoked=0", []).map_err(|e| e.to_string())?;
-    Ok(PairingStatus { active: false, expires_at: None, note: "配对码已吊销。".into() })
+    db.execute("UPDATE pairing_codes SET revoked=1 WHERE revoked=0", [])
+        .map_err(|e| e.to_string())?;
+    Ok(PairingStatus {
+        active: false,
+        expires_at: None,
+        note: "配对码已吊销。".into(),
+    })
 }
 
 #[tauri::command]
@@ -252,8 +290,16 @@ pub async fn cmd_get_pairing_status(app: AppHandle) -> Result<PairingStatus, Str
         )
         .ok();
     Ok(match row {
-        Some(exp) => PairingStatus { active: true, expires_at: Some(exp), note: "有未过期配对码。".into() },
-        None => PairingStatus { active: false, expires_at: None, note: "暂无配对码，需要时生成。".into() },
+        Some(exp) => PairingStatus {
+            active: true,
+            expires_at: Some(exp),
+            note: "有未过期配对码。".into(),
+        },
+        None => PairingStatus {
+            active: false,
+            expires_at: None,
+            note: "暂无配对码，需要时生成。".into(),
+        },
     })
 }
 

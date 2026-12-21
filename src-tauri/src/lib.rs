@@ -1,7 +1,7 @@
+pub mod autoscan;
 pub mod block5_memory;
 pub mod block6_orca;
 pub mod block8;
-pub mod autoscan;
 pub mod brain;
 pub mod channel_ontology;
 pub mod cloud_presets;
@@ -15,8 +15,8 @@ pub mod external_links;
 pub mod mobile_sync;
 pub mod multi_agent;
 pub mod nightly;
-pub mod ontology_port;
 pub mod ollama_install;
+pub mod ontology_port;
 pub mod permissions;
 pub mod privacy;
 pub mod router;

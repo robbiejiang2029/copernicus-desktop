@@ -26,11 +26,11 @@ const MAX_REMOTE_ID_CHARS: usize = 200;
 
 /// provider 与 item_type 一一对应（v1 收紧口径，新增类型走协议版本升级）。
 const PROVIDER_ITEM_TYPES: [(&str, &str); 6] = [
-    ("mobile_note", "note"),             // 随手记录
-    ("mobile_share", "share"),           // 系统分享进来的一条
-    ("mobile_photo", "photo"),           // 相册（只收元数据/说明，不收原图二进制）
-    ("mobile_file", "file"),             // 文件（同上，不收二进制）
-    ("mobile_contact", "contact"),       // 通讯录
+    ("mobile_note", "note"),               // 随手记录
+    ("mobile_share", "share"),             // 系统分享进来的一条
+    ("mobile_photo", "photo"),             // 相册（只收元数据/说明，不收原图二进制）
+    ("mobile_file", "file"),               // 文件（同上，不收二进制）
+    ("mobile_contact", "contact"),         // 通讯录
     ("mobile_calendar", "calendar_event"), // 日历
 ];
 
@@ -94,14 +94,21 @@ fn parse_instant(raw: &str) -> Result<chrono::DateTime<chrono::Utc>, String> {
 
 fn metadata_has_secret_key(value: &serde_json::Value) -> bool {
     const SECRET_HINTS: [&str; 10] = [
-        "token", "secret", "password", "passwd", "api_key", "apikey",
-        "credential", "authorization", "private_key", "cookie",
+        "token",
+        "secret",
+        "password",
+        "passwd",
+        "api_key",
+        "apikey",
+        "credential",
+        "authorization",
+        "private_key",
+        "cookie",
     ];
     match value {
         serde_json::Value::Object(map) => map.iter().any(|(key, child)| {
             let lower = key.to_ascii_lowercase();
-            SECRET_HINTS.iter().any(|hint| lower.contains(hint))
-                || metadata_has_secret_key(child)
+            SECRET_HINTS.iter().any(|hint| lower.contains(hint)) || metadata_has_secret_key(child)
         }),
         serde_json::Value::Array(list) => list.iter().any(metadata_has_secret_key),
         _ => false,
@@ -161,7 +168,10 @@ pub fn parse_bundle(raw: &str) -> Result<MobileBundle, String> {
         }
         if item.remote_id.trim().is_empty()
             || item.remote_id.chars().count() > MAX_REMOTE_ID_CHARS
-            || item.remote_id.chars().any(|c| c.is_whitespace() || c.is_control())
+            || item
+                .remote_id
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control())
         {
             return Err(format!("remote_id 不合法：{}", item.remote_id));
         }
@@ -180,7 +190,10 @@ pub fn parse_bundle(raw: &str) -> Result<MobileBundle, String> {
         parse_instant(&item.updated_at)
             .map_err(|_| format!("条目 {} 的 updated_at 不是 RFC3339 时间", item.remote_id))?;
         if !matches!(item.space.as_str(), "work" | "life") {
-            return Err(format!("条目 {} 的 space 只能是 work / life", item.remote_id));
+            return Err(format!(
+                "条目 {} 的 space 只能是 work / life",
+                item.remote_id
+            ));
         }
         let uri = item.source_uri.trim();
         if !uri.is_empty() {
@@ -190,8 +203,7 @@ pub fn parse_bundle(raw: &str) -> Result<MobileBundle, String> {
                 .ok_or_else(|| {
                     format!("条目 {} 的 source_uri 只收 http/https 链接", item.remote_id)
                 })?;
-            if uri.chars().count() > 2048
-                || authority.split('/').next().unwrap_or("").contains('@')
+            if uri.chars().count() > 2048 || authority.split('/').next().unwrap_or("").contains('@')
             {
                 return Err(format!(
                     "条目 {} 的 source_uri 过长或带账号信息",
@@ -317,8 +329,17 @@ fn classify(
             },
         )
         .ok();
-    let Some((provider, item_type, title, content, source_uri, deleted, space, metadata, updated_at)) =
-        existing
+    let Some((
+        provider,
+        item_type,
+        title,
+        content,
+        source_uri,
+        deleted,
+        space,
+        metadata,
+        updated_at,
+    )) = existing
     else {
         return Ok(if item.deleted {
             Classification::Delete
@@ -520,8 +541,18 @@ pub fn export_bundle(db: &rusqlite::Connection) -> Result<MobileBundle, String> 
     let truncated = rows.len() > MAX_ITEMS;
     let mut cursor: Option<String> = None;
     let mut items = Vec::new();
-    for (provider, remote_id, item_type, title, content, source_uri, deleted, space, metadata, updated_at)
-        in rows.into_iter().take(MAX_ITEMS)
+    for (
+        provider,
+        remote_id,
+        item_type,
+        title,
+        content,
+        source_uri,
+        deleted,
+        space,
+        metadata,
+        updated_at,
+    ) in rows.into_iter().take(MAX_ITEMS)
     {
         if cursor.is_none() && !updated_at.is_empty() {
             cursor = Some(updated_at.clone());
@@ -614,7 +645,11 @@ pub async fn cmd_export_mobile_share_bundle(
     let truncated = bundle.truncated;
     let json = serde_json::to_string_pretty(&bundle).map_err(|e| e.to_string())?;
     std::fs::write(&path, json).map_err(|e| format!("写入分享包失败：{e}"))?;
-    Ok(MobileExportResult { path, count, truncated })
+    Ok(MobileExportResult {
+        path,
+        count,
+        truncated,
+    })
 }
 
 #[derive(Serialize)]
@@ -745,7 +780,12 @@ mod tests {
     #[test]
     fn import_is_idempotent_and_never_overwrites_conflict_or_stale() {
         let mut conn = db();
-        let v1 = parse_bundle(&bundle_json(&note("note:1", "第一版", "2026-12-22T01:00:00+08:00"))).unwrap();
+        let v1 = parse_bundle(&bundle_json(&note(
+            "note:1",
+            "第一版",
+            "2026-12-22T01:00:00+08:00",
+        )))
+        .unwrap();
         let first = import_bundle(&mut conn, &v1).unwrap();
         assert_eq!(first.counts.created, 1);
         // 同包重导：幂等 unchanged，不重复建行。
@@ -756,26 +796,56 @@ mod tests {
             .unwrap();
         assert_eq!(rows, 1);
         // 同时间不同内容 = 冲突，不覆盖。
-        let conflict =
-            parse_bundle(&bundle_json(&note("note:1", "被改过", "2026-12-22T01:00:00+08:00"))).unwrap();
-        assert_eq!(import_bundle(&mut conn, &conflict).unwrap().counts.conflicts, 1);
+        let conflict = parse_bundle(&bundle_json(&note(
+            "note:1",
+            "被改过",
+            "2026-12-22T01:00:00+08:00",
+        )))
+        .unwrap();
+        assert_eq!(
+            import_bundle(&mut conn, &conflict)
+                .unwrap()
+                .counts
+                .conflicts,
+            1
+        );
         // 更旧 = 过期跳过。
-        let stale =
-            parse_bundle(&bundle_json(&note("note:1", "旧版", "2026-12-21T01:00:00+08:00"))).unwrap();
-        assert_eq!(import_bundle(&mut conn, &stale).unwrap().counts.skipped_stale, 1);
+        let stale = parse_bundle(&bundle_json(&note(
+            "note:1",
+            "旧版",
+            "2026-12-21T01:00:00+08:00",
+        )))
+        .unwrap();
+        assert_eq!(
+            import_bundle(&mut conn, &stale)
+                .unwrap()
+                .counts
+                .skipped_stale,
+            1
+        );
         let content: String = conn
             .query_row("SELECT content FROM source_items", [], |r| r.get(0))
             .unwrap();
         assert_eq!(content, "第一版");
         // 更新 + 墓碑。
-        let newer =
-            parse_bundle(&bundle_json(&note("note:1", "第二版", "2026-12-22T03:00:00+08:00"))).unwrap();
+        let newer = parse_bundle(&bundle_json(&note(
+            "note:1",
+            "第二版",
+            "2026-12-22T03:00:00+08:00",
+        )))
+        .unwrap();
         assert_eq!(import_bundle(&mut conn, &newer).unwrap().counts.updated, 1);
         let tombstone = parse_bundle(&bundle_json(
             r#"{"provider":"mobile_note","remote_id":"note:1","item_type":"note","updated_at":"2026-12-22T04:00:00+08:00","deleted":true,"space":"life"}"#,
         ))
         .unwrap();
-        assert_eq!(import_bundle(&mut conn, &tombstone).unwrap().counts.deleted_applied, 1);
+        assert_eq!(
+            import_bundle(&mut conn, &tombstone)
+                .unwrap()
+                .counts
+                .deleted_applied,
+            1
+        );
         // 游标与状态如实落库：imported 不是 synced。
         let (cursor, status): (String, String) = conn
             .query_row(

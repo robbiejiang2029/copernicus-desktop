@@ -634,7 +634,10 @@ mod local_chat_tests {
             })
         );
         // 没返回 usage / 负数脏数据：一律未采集，不估算。
-        assert_eq!(super::parse_cloud_usage(&serde_json::json!({}), false), None);
+        assert_eq!(
+            super::parse_cloud_usage(&serde_json::json!({}), false),
+            None
+        );
         let dirty = serde_json::json!({"usage": {"prompt_tokens": -1}});
         assert_eq!(super::parse_cloud_usage(&dirty, false), None);
     }

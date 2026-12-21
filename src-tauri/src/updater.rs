@@ -31,6 +31,13 @@ pub struct UpdateCheckResult {
     pub rollout_bucket: Option<u32>,
 }
 
+/// 返回打包元数据里的应用版本（设置页脚用，前端不写死）。
+/// 以 Cargo.toml/tauri.conf 打包信息为准，不估算、不冒充。
+#[tauri::command]
+pub fn cmd_get_app_version(app: AppHandle) -> Result<String, String> {
+    Ok(app.package_info().version.to_string())
+}
+
 /// 检查更新。无更新 / 检查失败都在结果里如实披露，不报错打断用户。
 #[tauri::command]
 pub async fn cmd_check_update(app: AppHandle) -> Result<UpdateCheckResult, String> {

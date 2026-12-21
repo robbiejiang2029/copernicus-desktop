@@ -110,7 +110,7 @@ document.addEventListener('DOMContentLoaded', () => {
 // 版本号显示（2026-12-22 robbie：界面中间加版本号）：顶栏正中徽标 +
 // 设置页脚，数值都从后端打包元数据读（cmd_get_app_version），前端不写死；
 // 读不到就不显示，绝不冒充一个版本号。index.html 太大走 API 补丁不便，
-// 徽标由这里创建、样式在 design-system.css。
+// 徽标由这里创建、样式在 design-system 样式表。
 document.addEventListener('DOMContentLoaded', async () => {
   const topbar = document.getElementById('topbar');
   if (!topbar) return;

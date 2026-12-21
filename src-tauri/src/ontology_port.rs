@@ -62,9 +62,19 @@ pub fn profession_templates() -> Vec<ProfessionTemplate> {
             name: "律师（Lex）",
             description: "案件、客户、证据与期限先立骨架，扫完磁盘后自动往里填。",
             starter_nodes: vec![
-                ("cases", "project", "我的案件", "每个案件一个项目节点，关联客户与证据"),
+                (
+                    "cases",
+                    "project",
+                    "我的案件",
+                    "每个案件一个项目节点，关联客户与证据",
+                ),
                 ("clients", "person", "我的客户", "客户与委托关系"),
-                ("evidence", "document", "证据材料", "合同、笔录、判决书等正文"),
+                (
+                    "evidence",
+                    "document",
+                    "证据材料",
+                    "合同、笔录、判决书等正文",
+                ),
                 ("deadlines", "event", "期限与开庭", "举证期限、开庭日期不漏"),
                 ("promises", "promise", "对客户的承诺", "答应客户的事逐条记"),
             ],
@@ -83,7 +93,12 @@ pub fn profession_templates() -> Vec<ProfessionTemplate> {
             starter_nodes: vec![
                 ("patients", "person", "我的患者", "只记录你有权保存的信息"),
                 ("visits", "event", "诊疗与随访", "复诊、随访时间点"),
-                ("literature", "document", "文献与指南", "指南、论文、病例讨论"),
+                (
+                    "literature",
+                    "document",
+                    "文献与指南",
+                    "指南、论文、病例讨论",
+                ),
                 ("plans", "project", "诊疗计划", "每个患者的计划与进展"),
             ],
             starter_edges: vec![
