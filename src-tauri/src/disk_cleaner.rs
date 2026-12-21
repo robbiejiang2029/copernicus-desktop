@@ -954,7 +954,8 @@ pub fn purge(
 /// （字节数或其 MB/GB 换算），且不许断言「未访问/从未使用」这类测不到的事。
 /// 校验不过的理由不展示给用户，界面只显示实测事实。
 pub fn reason_is_grounded(reason: &str, bytes: i64) -> bool {
-    if reason.contains("未访问") || reason.contains("从未使用") || reason.contains("没人用") {
+    if reason.contains("未访问") || reason.contains("从未使用") || reason.contains("没人用")
+    {
         return false;
     }
     let allowed: Vec<String> = vec![
@@ -966,14 +967,18 @@ pub fn reason_is_grounded(reason: &str, bytes: i64) -> bool {
     let mut num = String::new();
     let mut nums: Vec<String> = Vec::new();
     for ch in reason.chars() {
-        if ch.is_ascii_digit() || ch == '.' { num.push(ch); }
-        else if !num.is_empty() { nums.push(std::mem::take(&mut num)); }
+        if ch.is_ascii_digit() || ch == '.' {
+            num.push(ch);
+        } else if !num.is_empty() {
+            nums.push(std::mem::take(&mut num));
+        }
     }
-    if !num.is_empty() { nums.push(num); }
+    if !num.is_empty() {
+        nums.push(num);
+    }
     // 天数等小数字（<=3650）视为时间口径放行；大数字必须是实测字节或换算。
     nums.iter().all(|n| {
-        n.parse::<f64>().map(|v| v <= 3650.0).unwrap_or(false)
-            || allowed.iter().any(|a| a == n)
+        n.parse::<f64>().map(|v| v <= 3650.0).unwrap_or(false) || allowed.iter().any(|a| a == n)
     })
 }
 
@@ -1178,10 +1183,12 @@ pub fn cleaner_status(db: &Connection, trash_root: &Path) -> Result<serde_json::
     } else {
         ("none", "")
     };
-    Ok(serde_json::json!({"quarantine_bytes":total,"expired_bytes":expired_bytes,
+    Ok(
+        serde_json::json!({"quarantine_bytes":total,"expired_bytes":expired_bytes,
         "expired_count":expired_count,"retention_days":30,
         "alert_level":alert_level,"alert_note":alert_note,
-        "honest_note":"隔离区占用仍在磁盘上；到期回收真删后才释放空间"}))
+        "honest_note":"隔离区占用仍在磁盘上；到期回收真删后才释放空间"}),
+    )
 }
 
 /// 自动回收：只真删隔离区内超过 30 天的条目，逐项校验路径在隔离区内。
@@ -1667,8 +1674,17 @@ mod tests {
 
     #[test]
     fn reason_grounding_rejects_fabricated_numbers_and_unmeasured_claims() {
-        assert!(reason_is_grounded("临时文件 5000000 字节，最后修改 40 天前", 5_000_000));
-        assert!(!reason_is_grounded("占了 999999999 字节", 5_000_000), "编造字节数应拒绝");
-        assert!(!reason_is_grounded("长期未访问，可以删", 5_000_000), "未访问断言应拒绝");
+        assert!(reason_is_grounded(
+            "临时文件 5000000 字节，最后修改 40 天前",
+            5_000_000
+        ));
+        assert!(
+            !reason_is_grounded("占了 999999999 字节", 5_000_000),
+            "编造字节数应拒绝"
+        );
+        assert!(
+            !reason_is_grounded("长期未访问，可以删", 5_000_000),
+            "未访问断言应拒绝"
+        );
     }
 }

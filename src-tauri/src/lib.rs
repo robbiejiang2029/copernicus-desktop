@@ -1,5 +1,5 @@
-pub mod block5_memory;
 pub mod autoscan;
+pub mod block5_memory;
 pub mod brain;
 pub mod channel_ontology;
 pub mod cloud_presets;
