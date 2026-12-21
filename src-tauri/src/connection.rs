@@ -318,6 +318,10 @@ impl RecoveryAction {
 pub struct ConnectionSignals {
     /// 当前平台是否支持该对象的能力。
     pub platform_supported: bool,
+    /// 本机是否检测到该对象（如 Agent 程序文件真实存在）。未检测到进入
+    /// NotDetected（B10 生产路径：CLI 适配器程序文件缺失），不冒充暂时失败。
+    /// Default 为 false：构造信号时必须显式声明检测结果，漏填如实暴露。
+    pub detected: bool,
     /// 配置是否启用。停用视为已断开。
     pub enabled: bool,
     /// 用户是否主动断开（保留配置但不再使用）。
@@ -343,7 +347,7 @@ pub struct ConnectionSignals {
 }
 
 /// 按固定优先级把配置信号推导为统一状态。优先级（高到低）：
-/// 平台不支持 > 已断开/停用 > 系统限制 > 设备离线 > 授权过期 > 权限变化 >
+/// 平台不支持 > 已断开/停用 > 未检测到 > 系统限制 > 设备离线 > 授权过期 > 权限变化 >
 /// 同步中 > 测试失败 > 权限受限 > 已连接 > 已授权未测试 > 等待授权 > 可连接。
 ///
 /// 规则对应实施计划第三节：离线设备不被假定为可执行；测试失败不能显示为
@@ -354,6 +358,9 @@ pub fn derive_state(signals: &ConnectionSignals) -> ConnectionState {
     }
     if signals.disconnected || !signals.enabled {
         return ConnectionState::Disconnected;
+    }
+    if !signals.detected {
+        return ConnectionState::NotDetected;
     }
     if signals.system_restricted {
         return ConnectionState::SystemRestricted;
@@ -689,6 +696,7 @@ mod tests {
     fn derive_state_resolves_high_priority_signals_first() {
         let base = ConnectionSignals {
             platform_supported: true,
+            detected: true,
             enabled: true,
             authorized: true,
             tested_ok: Some(true),
@@ -737,6 +745,7 @@ mod tests {
         // 等待授权只作用于尚未授权的对象；已授权且测试通过的对象保持已连接。
         let waiting = ConnectionSignals {
             platform_supported: true,
+            detected: true,
             enabled: true,
             awaiting_authorization: true,
             ..Default::default()
@@ -755,16 +764,49 @@ mod tests {
         );
         let fresh = ConnectionSignals {
             platform_supported: true,
+            detected: true,
             enabled: true,
             ..Default::default()
         };
         assert_eq!(derive_state(&fresh), ConnectionState::Connectable);
+        // B10：未检测到（程序文件缺失）独立成态，停用仍优先已断开。
+        let undetected = ConnectionSignals {
+            detected: false,
+            ..base.clone()
+        };
+        assert_eq!(derive_state(&undetected), ConnectionState::NotDetected);
+        let undetected_disabled = ConnectionSignals {
+            detected: false,
+            enabled: false,
+            ..base.clone()
+        };
+        assert_eq!(
+            derive_state(&undetected_disabled),
+            ConnectionState::Disconnected
+        );
+        // B10：同步中/权限已变化/系统限制均有真实信号入口。
+        let syncing = ConnectionSignals {
+            syncing: true,
+            ..base.clone()
+        };
+        assert_eq!(derive_state(&syncing), ConnectionState::Syncing);
+        let changed = ConnectionSignals {
+            permission_changed: true,
+            ..base.clone()
+        };
+        assert_eq!(derive_state(&changed), ConnectionState::PermissionChanged);
+        let restricted = ConnectionSignals {
+            system_restricted: true,
+            ..base.clone()
+        };
+        assert_eq!(derive_state(&restricted), ConnectionState::SystemRestricted);
     }
 
     #[test]
     fn device_offline_requires_a_device_that_is_offline() {
         let base = ConnectionSignals {
             platform_supported: true,
+            detected: true,
             enabled: true,
             authorized: true,
             tested_ok: Some(true),

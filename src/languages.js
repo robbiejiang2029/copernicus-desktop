@@ -899,4 +899,11 @@ const translations = {
   "恢复成功": ["恢復成功","Restored","復元しました","복원됨","Wiederhergestellt","Restauré","Restaurado"],
   "恢复失败：": ["恢復失敗：","Restore failed: ","復元失敗: ","복원 실패: ","Wiederherstellung fehlgeschlagen: ","Échec de la restauration : ","Fallo al restaurar: "],
 
+  "计划": ["計劃","Plan","計画","계획","Plan","Plan","Plan"],
+  "已撤销并清理已索引数据": ["已撤銷並清理已索引資料","Revoked and cleaned indexed data:","取り消し、索引データを削除しました:","취소하고 색인 데이터를 정리했습니다:","Widerrufen und indexierte Daten gelöscht:","Révoqué et données indexées nettoyées :","Revocado y datos indexados limpiados:"],
+  "项（源文件不动）": ["項（源檔案不動）","items (source files untouched)","件（元ファイルはそのまま）","개(원본 파일은 그대로)","Einträge (Originaldateien unverändert)","éléments (fichiers sources intacts)","elementos (archivos originales intactos)"],
+  "没认出这段内容：请粘贴服务商给的 Key，或地址加 Key 一整段": ["沒認出這段內容：請貼上服務商給的 Key，或地址加 Key 一整段","Couldn't recognize that. Paste the provider's key, or the URL plus key together.","認識できませんでした。プロバイダーの Key、または URL と Key のセットを貼り付けてください。","인식하지 못했습니다. 제공업체 Key 또는 주소와 Key를 함께 붙여넣으세요.","Nicht erkannt. Bitte den Key des Anbieters oder URL plus Key einfügen.","Non reconnu. Collez la clé du fournisseur, ou l'URL et la clé ensemble.","No se reconoció. Pega la clave del proveedor, o la URL y la clave juntas."],
+  "已填好 Key：点选服务商或填服务地址后获取模型列表": ["已填好 Key：點選服務商或填服務地址後獲取模型列表","Key filled. Pick a provider or enter the URL to fetch models.","Key を入力しました。プロバイダーを選ぶか URL を入力してモデル一覧を取得してください。","Key 입력 완료. 제공업체를 선택하거나 주소를 입력해 모델 목록을 가져오세요.","Key eingetragen. Anbieter wählen oder URL eingeben, um Modelle zu laden.","Clé remplie. Choisissez un fournisseur ou saisissez l'URL pour récupérer les modèles.","Clave completada. Elige un proveedor o escribe la URL para obtener modelos."],
+  "已获取模型列表，点选一个模型：": ["已獲取模型列表，點選一個模型：","Models fetched — pick one: ","モデル一覧を取得しました。1 つ選んでください：","모델 목록을 가져왔습니다. 하나를 선택하세요:","Modelle geladen — bitte eines wählen: ","Modèles récupérés — choisissez-en un : ","Modelos obtenidos — elige uno: "],
+  "detail_unknown_status": ["狀態異常（未知值），請重新測試或編輯","Unknown status value — please re-test or edit","不明な状態値です。再テストまたは編集してください","알 수 없는 상태 값입니다. 다시 테스트하거나 편집하세요","Unbekannter Statuswert — bitte erneut testen oder bearbeiten","Valeur d'état inconnue — retestez ou modifiez","Valor de estado desconocido — vuelve a probar o edita"],
 };
