@@ -3,11 +3,11 @@ const fs = require('fs'), assert = require('assert');
 const read = f => fs.readFileSync(f, 'utf8');
 const css = read('src/design-system.css'), pref = read('src/preferences.js');
 
-// 1) 全部 8 个悬浮入口进 dock（b8 此前屏外、b9r/op/b9 此前右侧重叠压内容）
-for (const id of ['b5-fab','b6-fab','b7-fab','b8-fab','b9s-fab','b9-fab','b9r-fab','op-fab']) {
+// 1) 全部 9 个悬浮入口（+手机同步口 ms-fab）进 dock（b8 此前屏外、b9r/op/b9 此前右侧重叠压内容）
+for (const id of ['b5-fab','b6-fab','b7-fab','b8-fab','b9s-fab','b9-fab','b9r-fab','op-fab','ms-fab']) {
   assert(pref.includes(`'${id}'`), `dock collects ${id}`);
 }
-assert(pref.includes('dock.children.length >= 8'), 'dock mover waits for all 8');
+assert(pref.includes('dock.children.length >= 9'), 'dock mover waits for all 9');
 assert(css.includes('#fab-dock>button') && css.includes('flex-wrap:wrap'), 'dock unified + wraps narrow');
 
 // 2) 沙箱与预算 id 不再碰撞（此前同为 b9-fab/b9-panel，任务沙箱永远挂不上）

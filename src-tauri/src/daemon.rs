@@ -1,7 +1,7 @@
 use crate::brain::Brain;
 use crate::document_parser;
 use crate::employees::{employee_system_prompt, route_intent, TaskItem, TaskStatus};
-use crate::router::{load_provider_key, store_provider_key, Router};
+use crate::router::{load_provider_key, store_provider_key, Router, TokenUsage};
 use crate::ShellMode;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -764,6 +764,12 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
         "ALTER TABLE group_chats ADD COLUMN last_merge TEXT",
         "ALTER TABLE group_chat_messages ADD COLUMN sources TEXT NOT NULL DEFAULT '[]'",
         "ALTER TABLE index_scan_results ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0",
+        // token 计量（2026-12-22）：只记服务商真实返回的 usage；
+        // 存量行与未返回 usage 的调用保持 NULL = 未采集，不估算。
+        "ALTER TABLE model_calls ADD COLUMN provider TEXT",
+        "ALTER TABLE model_calls ADD COLUMN model TEXT",
+        "ALTER TABLE model_calls ADD COLUMN input_tokens INTEGER",
+        "ALTER TABLE model_calls ADD COLUMN output_tokens INTEGER",
     ] {
         let _ = conn.execute(migration, []);
     }
@@ -902,7 +908,7 @@ pub async fn cmd_create_secretary_draft(
     } else {
         "根据用户要求生成日程建议，列出时间、事项、地点或会议方式及待确认项。仅生成建议，绝不声称已创建日历事件。"
     };
-    let (route, content) = {
+    let content = {
         let daemon = app.state::<Daemon>();
         let router = daemon.router.lock().await;
         let history = [
@@ -917,14 +923,22 @@ pub async fn cmd_create_secretary_draft(
             ("user".into(), request.to_string()),
         ];
         let route = router.route_for(&history, "L0").to_string();
-        (route, router.chat_with_risk(&history, "L0").await)
+        let (provider, model) = provider_model_for_route(&router, &route);
+        let result = router.chat_with_risk_with_usage(&history, "L0").await;
+        (route, provider, model, result)
     };
+    let (route, provider, model, content) = content;
+    let usage = content.as_ref().ok().and_then(|(_, usage)| *usage);
+    let content = content.map(|(text, _)| text);
     let daemon = app.state::<Daemon>();
-    record_model_call(
+    record_model_call_with_usage(
         &daemon.db.lock().unwrap(),
         "secretary",
         &route,
         content.is_ok(),
+        Some(&provider),
+        Some(&model),
+        usage,
     );
     let content = content.map_err(|e| format!("草稿生成失败：{e}"))?;
     let draft = SecretaryDraft {
@@ -5879,21 +5893,43 @@ pub async fn cmd_chat(
                     "本机索引没有找到与当前问题相关的资料。请明确告知用户未找到，勿编造文件内容。".into()));
             }
         }
-        (route, router.chat_with_risk(&conversation, "L0").await)
+        let (provider, model) = provider_model_for_route(&router, &route);
+        let result = router.chat_with_risk_with_usage(&conversation, "L0").await;
+        (route, provider, model, result)
     };
-    let (route, reply) = tokio::select! {
+    let (route, provider, model, reply) = tokio::select! {
         result = execution => result,
         _ = wait_for_chat_cancel(chat_cancel_requested) => {
-            ("cancelled".into(), Err("已停止当前任务".into()))
+            (
+                "cancelled".into(),
+                String::new(),
+                String::new(),
+                Err("已停止当前任务".into()),
+            )
         }
         // 总超时终态（PR #22 P1）：单请求已有本机 180s/云 90s 超时，
         // 这里再兜住语义检索等环节，任何路径都不无限转圈。
         _ = tokio::time::sleep(std::time::Duration::from_secs(240)) => {
-            ("timeout".into(), Err("模型超过 4 分钟无响应，已停止等待。可以重试，或在设置里换一个模型。".into()))
+            (
+                "timeout".into(),
+                String::new(),
+                String::new(),
+                Err("模型超过 4 分钟无响应，已停止等待。可以重试，或在设置里换一个模型。".into()),
+            )
         }
     };
+    let usage = reply.as_ref().ok().and_then(|(_, usage)| *usage);
+    let reply = reply.map(|(text, _)| text);
     let daemon = app.state::<Daemon>();
-    record_model_call(&daemon.db.lock().unwrap(), "chat", &route, reply.is_ok());
+    record_model_call_with_usage(
+        &daemon.db.lock().unwrap(),
+        "chat",
+        &route,
+        reply.is_ok(),
+        if provider.is_empty() { None } else { Some(&provider) },
+        if model.is_empty() { None } else { Some(&model) },
+        usage,
+    );
     let reply = match reply {
         Err(error) if error == "已停止当前任务" => {
             let db = daemon.db.lock().unwrap();
@@ -6408,6 +6444,11 @@ pub struct UsageMetrics {
     pub completed_tasks_7: u32,
     pub local_calls_30: u32,
     pub cloud_calls_30: u32,
+    // 近 30 天真实 token 汇总（只加服务商返回了 usage 的成功调用）；
+    // token_calls_30 是有真实 usage 的次数，前端据此报覆盖率，不冒充全量。
+    pub input_tokens_30: i64,
+    pub output_tokens_30: i64,
+    pub token_calls_30: u32,
 }
 
 #[derive(Serialize)]
@@ -6453,24 +6494,63 @@ fn usage_metrics(db: &Connection, today: chrono::NaiveDate) -> Result<UsageMetri
         "SELECT COUNT(*) FILTER (WHERE route='local'), COUNT(*) FILTER (WHERE route='cloud') FROM model_calls WHERE success=1 AND substr(created_at,1,10) BETWEEN ?1 AND ?2",
         rusqlite::params![month_start, week_end], |row| Ok((row.get(0)?, row.get(1)?)),
     ).map_err(|e| e.to_string())?;
+    let (input_tokens_30, output_tokens_30, token_calls_30): (i64, i64, u32) = db.query_row(
+        "SELECT COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COUNT(*) FILTER (WHERE input_tokens IS NOT NULL OR output_tokens IS NOT NULL) FROM model_calls WHERE success=1 AND substr(created_at,1,10) BETWEEN ?1 AND ?2",
+        rusqlite::params![month_start, week_end], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    ).map_err(|e| e.to_string())?;
     Ok(UsageMetrics {
         active_days_14: active_days,
         daily_interactions: daily,
         completed_tasks_7,
         local_calls_30,
         cloud_calls_30,
+        input_tokens_30,
+        output_tokens_30,
+        token_calls_30,
     })
 }
 
+/// 按路由取本次调用的服务商与模型名（记账用；本地记 ollama + 本地模型名）。
+fn provider_model_for_route(router: &Router, route: &str) -> (String, String) {
+    if route == "local" {
+        ("ollama".to_string(), router.local_model.clone())
+    } else {
+        let model = router
+            .providers
+            .iter()
+            .find(|p| p.name == router.active)
+            .map(|p| p.model.clone())
+            .unwrap_or_default();
+        (router.active.clone(), model)
+    }
+}
+
 fn record_model_call(db: &Connection, source: &str, route: &str, success: bool) {
+    record_model_call_with_usage(db, source, route, success, None, None, None);
+}
+
+/// 记一次模型调用；usage 只接受服务商真实返回的值，None = 未采集。
+fn record_model_call_with_usage(
+    db: &Connection,
+    source: &str,
+    route: &str,
+    success: bool,
+    provider: Option<&str>,
+    model: Option<&str>,
+    usage: Option<TokenUsage>,
+) {
     let _ = db.execute(
-        "INSERT INTO model_calls(id,source,route,success,created_at) VALUES(?1,?2,?3,?4,?5)",
+        "INSERT INTO model_calls(id,source,route,success,created_at,provider,model,input_tokens,output_tokens) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
         rusqlite::params![
             Uuid::new_v4().to_string(),
             source,
             route,
             success as i32,
-            chrono::Utc::now().to_rfc3339()
+            chrono::Utc::now().to_rfc3339(),
+            provider,
+            model,
+            usage.and_then(|u| u.input_tokens),
+            usage.and_then(|u| u.output_tokens)
         ],
     );
 }
@@ -6498,11 +6578,32 @@ mod usage_metrics_tests {
         assert_eq!(metrics.daily_interactions.last().unwrap().count, 0);
         assert_eq!(metrics.daily_interactions[12].count, 2);
         assert_eq!(metrics.local_calls_30, 0);
-        db.execute("INSERT INTO model_calls VALUES('l','chat','local',1,'2026-12-06T01:00:00Z'),('c','chat','cloud',0,'2026-12-06T01:00:00Z')", []).unwrap();
+        db.execute("INSERT INTO model_calls(id,source,route,success,created_at) VALUES('l','chat','local',1,'2026-12-06T01:00:00Z'),('c','chat','cloud',0,'2026-12-06T01:00:00Z')", []).unwrap();
         let metrics =
             super::usage_metrics(&db, chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap())
                 .unwrap();
         assert_eq!((metrics.local_calls_30, metrics.cloud_calls_30), (1, 0));
+        // 无 usage 的存量行不进 token 汇总；有真实 usage 的才计。
+        assert_eq!(
+            (
+                metrics.input_tokens_30,
+                metrics.output_tokens_30,
+                metrics.token_calls_30
+            ),
+            (0, 0, 0)
+        );
+        db.execute("INSERT INTO model_calls(id,source,route,success,created_at,provider,model,input_tokens,output_tokens) VALUES('t','chat','cloud',1,'2026-12-06T02:00:00Z','deepseek','deepseek-chat',11,7)", []).unwrap();
+        let metrics =
+            super::usage_metrics(&db, chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap())
+                .unwrap();
+        assert_eq!(
+            (
+                metrics.input_tokens_30,
+                metrics.output_tokens_30,
+                metrics.token_calls_30
+            ),
+            (11, 7, 1)
+        );
     }
 }
 
@@ -9230,7 +9331,8 @@ fn agent_execution_risk(tier: &str, base: RiskLevel) -> RiskLevel {
 }
 
 /// 预算闸门：已设置上限且已用尽时拒绝执行。
-/// model_calls 只记录来源/路由/成败，没有 token 计量；预算按真实可核对的执行次数计。
+/// 预算闸门仍按真实可核对的执行次数计；token 计量已接通采集（model_calls
+/// 记服务商真实 usage），但 CLI Agent 执行不产生模型 usage，不混入次数预算。
 fn ensure_budget_available(budget_used: i64, budget_calls: Option<i64>) -> Result<(), String> {
     if let Some(limit) = budget_calls {
         if budget_used >= limit {

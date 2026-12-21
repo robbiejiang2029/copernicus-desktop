@@ -1,6 +1,10 @@
 // Block9 沙箱最小版：任务隔离工作区的权限边界展示 + 危险操作确认 + 审计入口。
 // 诚实边界：当前是应用层边界（权限档位 + 路径校验 + 审批闸门 + 审计），
 // 没有操作系统级沙箱（Windows AppContainer/Job Object、macOS sandbox 未接通），不冒充隔离。
+// 2026-12-22 增量（隔离增强·应用层）：路径词法规范化（.. 穿越/前缀陷阱/UNC/相对
+// 路径 fail-closed）、敏感路径二次确认预检、每任务工作区路径规划、网络/限额/
+// 快照的「意图 vs 执行」分离标注。预检是前端/应用层闸门，不替代后端校验，
+// 更不等于操作系统级隔离；符号链接指向目录外等情况词法层看不见，如实标注。
 (function () {
 'use strict';
 var TIERS = {
@@ -49,15 +53,124 @@ function summarize(adapters, approvals, audits) {
     osSandboxWired: false
   };
 }
+
+// ── 隔离增强（应用层预检，OS 沙箱仍未接通） ─────────────────────────────
+// 敏感段/文件名：命中即要求二次确认（workspace/full_access 都一样），不静默放行。
+var SENSITIVE_SEGMENTS = ['.ssh', '.aws', '.gnupg', '.kube', '.docker'];
+var SENSITIVE_FILES = ['id_rsa', 'id_ed25519', '.env', 'credentials', '.netrc'];
+function isSensitivePath(p) {
+  var parts = String(p || '').replace(/\\/g, '/').toLowerCase().split('/').filter(Boolean);
+  return parts.some(function (seg) {
+    return SENSITIVE_SEGMENTS.indexOf(seg) >= 0 || SENSITIVE_FILES.indexOf(seg) >= 0
+      || seg.indexOf('.env.') === 0 || /^id_(rsa|ed25519|ecdsa)/.test(seg);
+  });
+}
+// 词法规范化：只处理 . / .. / 分隔符，不碰文件系统，看不见符号链接（如实标注）。
+// 返回 { ok, normalized, isAbsolute, isUnc, drive, reason }；空/含 NUL 直接拒绝。
+function normalizePathLexical(p) {
+  if (typeof p !== 'string' || !p.trim() || p.indexOf('\0') >= 0) {
+    return { ok: false, normalized: '', isAbsolute: false, isUnc: false, drive: '', reason: '路径为空或含非法字符' };
+  }
+  var raw = p.trim().replace(/\\/g, '/');
+  var isUnc = raw.indexOf('//') === 0;
+  var drive = '';
+  var dm = raw.match(/^([a-zA-Z]):(\/.*)?$/);
+  if (dm) { drive = dm[1].toLowerCase() + ':'; raw = dm[2] || '/'; }
+  else if (/^[a-zA-Z]:/.test(raw)) { // C:foo 驱动器相对路径，语义含糊，拒绝
+    return { ok: false, normalized: '', isAbsolute: false, isUnc: false, drive: '', reason: '驱动器相对路径不接受，请用完整路径' };
+  }
+  var isAbsolute = isUnc || !!drive || raw.indexOf('/') === 0;
+  var out = [];
+  raw.split('/').forEach(function (seg) {
+    if (!seg || seg === '.') return;
+    if (seg === '..') { if (out.length && out[out.length - 1] !== '..') out.pop(); else if (!isAbsolute) out.push('..'); return; }
+    out.push(seg);
+  });
+  var prefix = isUnc ? '//' : (drive ? drive + '/' : (isAbsolute ? '/' : ''));
+  return { ok: true, normalized: prefix + out.join('/'), isAbsolute: isAbsolute,
+           isUnc: isUnc, drive: drive, reason: '' };
+}
+// 组件级包含判断：/a/barbaz 不在 /a/bar 内；Windows 盘符路径大小写不敏感。
+function isPathWithin(child, parent) {
+  var c = normalizePathLexical(child), par = normalizePathLexical(parent);
+  if (!c.ok || !par.ok || !c.isAbsolute || !par.isAbsolute) return false;
+  if (c.drive !== par.drive || c.isUnc !== par.isUnc) return false;
+  var fold = function (n) { return n.drive || n.isUnc ? n.normalized.toLowerCase() : n.normalized; };
+  var cp = fold(c).split('/').filter(Boolean), pp = fold(par).split('/').filter(Boolean);
+  if (pp.length > cp.length) return false;
+  return pp.every(function (seg, i) { return cp[i] === seg; });
+}
+// 写前预检：decision = allow / confirm / deny。allow 也只是应用层放行，
+// osSandbox 恒 false；后端 ensure_targets_within_workspace 仍是最终闸门。
+function preflightWrite(input) {
+  input = input || {};
+  var tier = input.tier || 'read_only';
+  var target = normalizePathLexical(input.targetPath || '');
+  var base = { tier: tier, osSandbox: false, enforcement: 'app_layer_only',
+               normalizedTarget: target.normalized };
+  var deny = function (r) { return Object.assign({}, base, { decision: 'deny', reasons: [r] }); };
+  var needConfirm = function (rs) { return Object.assign({}, base, { decision: 'confirm', reasons: rs }); };
+  if (!TIERS[tier]) return deny('档位不认识，按最严处理：不给写权限');
+  if (tier === 'read_only') return deny('只读档位不能写任何文件');
+  if (!target.ok) return deny(target.reason);
+  if (!target.isAbsolute) return deny('目标必须是完整路径，相对路径去向不明，一律拒绝');
+  var sensitive = isSensitivePath(target.normalized);
+  if (tier === 'workspace') {
+    if (!input.workDir) return deny('还没登记授权目录');
+    var wd = normalizePathLexical(input.workDir);
+    if (!wd.ok || !wd.isAbsolute) return deny('授权目录必须是完整路径');
+    if (!isPathWithin(target.normalized, wd.normalized)) {
+      return deny('目标在授权目录之外（含 .. 穿越后落在外面）');
+    }
+    if (sensitive) return needConfirm(['目标在授权目录内，但命中敏感路径（密钥/凭据类），需二次确认']);
+    return Object.assign({}, base, { decision: 'allow',
+      reasons: ['目标在授权目录内（词法校验；符号链接指向目录外时词法层看不见，靠后端校验兜底）'] });
+  }
+  // full_access：不限目录，但每次都要二次确认，敏感/UNC 再加一条理由。
+  var reasons = ['完全访问不限目录且没有操作系统级沙箱，每次执行都需二次确认'];
+  if (sensitive) reasons.push('目标命中敏感路径（密钥/凭据类）');
+  if (target.isUnc) reasons.push('目标是网络共享路径（UNC）');
+  return needConfirm(reasons);
+}
+// 每任务工作区路径规划：与后端 sanitize 同口径。只规划路径；自动绑定执行
+// 与回收未接通（手动建区走 cmd_ensure_task_workspace），不冒充已隔离运行。
+function taskWorkspacePlan(taskId, baseDir) {
+  var id = String(taskId == null ? '' : taskId).trim();
+  if (!id) return { ok: false, reason: '缺任务 id' };
+  var safe = id.replace(/[^a-zA-Z0-9_-]/g, '_');
+  if (!/[a-zA-Z0-9]/.test(safe)) return { ok: false, reason: '任务 id 清洗后无可用字符' };
+  var base = normalizePathLexical(baseDir || '');
+  if (!base.ok || !base.isAbsolute) return { ok: false, reason: '数据目录必须是完整路径' };
+  return { ok: true, taskId: id, dirName: safe,
+           path: base.normalized.replace(/\/$/, '') + '/task-workspaces/' + safe,
+           autoBindWired: false, autoRecycleWired: false,
+           note: '路径已规划；执行自动绑定与做完回收未接通' };
+}
+// 策略意图 vs 执行：意图写清、执行如实标未接通，避免把愿望当隔离。
+function policyForTier(tier) {
+  var info = classifyTier(tier);
+  return {
+    tier: TIERS[tier] ? tier : 'read_only', tierLabel: info.label, canWrite: info.canWrite,
+    network: { intent: 'deny_by_default', enforced: false, note: '网络隔离未接通：目前没有按任务联网开关' },
+    limits: { cpu: null, memory: null, disk: null, enforced: false, note: '资源限额未接通：没有按任务封顶' },
+    snapshot: { intent: 'snapshot_before_write', enforced: false, note: '写前快照未接通：不能一键回滚到改前' },
+    osSandbox: { enforced: false, note: '操作系统级沙箱未接通：本地进程仍以你的账号权限运行' }
+  };
+}
+
 var NOT_WIRED = [
   '操作系统级沙箱未接通：Windows AppContainer / Job Object、macOS sandbox 都还没接，本地进程仍以你的账号权限运行',
-  '每任务独立隔离目录未接通：现在是按 Agent 授权目录划边界，还没有一个任务一个临时目录、做完自动回收',
+  '每任务独立隔离目录未接通：手动建区命令已有（cmd_ensure_task_workspace），但执行时自动绑定隔离目录、做完自动回收还没接；现在仍按 Agent 授权目录划边界',
   '网络隔离未接通：任务能不能联网，目前没有按任务开关',
   '资源限额未接通：CPU / 内存 / 磁盘占用没有按任务封顶',
   '写前快照未接通：改文件前没有自动快照，靠审批和审计追溯，不能一键回滚到改前'
 ];
 var api = { TIERS: TIERS, classifyTier: classifyTier, boundaryForAdapter: boundaryForAdapter,
-            isDangerous: isDangerous, summarize: summarize, NOT_WIRED: NOT_WIRED };
+            isDangerous: isDangerous, summarize: summarize, NOT_WIRED: NOT_WIRED,
+            SENSITIVE_SEGMENTS: SENSITIVE_SEGMENTS, isSensitivePath: isSensitivePath,
+            normalizePathLexical: normalizePathLexical, isPathWithin: isPathWithin,
+            preflightWrite: preflightWrite, taskWorkspacePlan: taskWorkspacePlan,
+            policyForTier: policyForTier };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 if (typeof document === 'undefined') return;
 if (typeof window !== 'undefined') window.CopernicusSandbox = api;
@@ -112,6 +225,15 @@ function render(adapters, approvals, audits, err) {
       }).join('')
       : '<p class="b9-muted">暂无审计记录，或审计读取失败（如上）。</p>')
     + '<p class="b9-muted">完整审计在主界面「最近审计」里；这里是沙箱视角的快捷入口，只读展示，不改记录。</p></section>';
+  var pol = policyForTier('workspace');
+  html += '<section class="b9-card"><h3>写前预检规则（应用层增强）</h3><ul class="b9-list">'
+    + '<li>只读/未知档位：一律拒绝写；相对路径、驱动器相对路径：一律拒绝（去向不明）。</li>'
+    + '<li>授权目录内：目标经 .. 穿越规范化后仍须落在目录内，目录外拒绝；前缀同名目录不算在内。</li>'
+    + '<li>敏感路径（.ssh/.aws/.env/私钥等）：即使在授权目录内，也要二次确认。</li>'
+    + '<li>完全访问：不限目录，每次二次确认；网络共享路径额外提醒。</li>'
+    + '<li>词法校验看不见符号链接指向目录外，最终以后端路径校验为准；这仍不是操作系统级沙箱。</li>'
+    + '<li>网络策略意图：默认不联网，但' + esc(pol.network.note) + '；限额与写前快照同理，意图不等于已执行。</li>'
+    + '</ul></section>';
   html += '<section class="b9-card"><h3>还没接通的（不冒充）</h3><ul class="b9-list">'
     + NOT_WIRED.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') + '</ul></section>';
   body.innerHTML = html;

@@ -1,0 +1,10 @@
+/* 手机同步口最小版面板：黑白灰，与 ontology-port 同口径 */
+#ms-fab{position:fixed;right:18px;bottom:160px;z-index:60;background:#111113;color:#fff;border:0;border-radius:999px;padding:10px 16px;cursor:pointer}
+#ms-panel{position:fixed;inset:4vh 4vw;z-index:61;background:var(--card,#fff);color:var(--text,#111);border:1px solid #ddd;border-radius:16px;overflow:auto;padding:20px;box-shadow:0 20px 60px rgba(0,0,0,.25)}
+#ms-panel[hidden]{display:none}
+.ms-card{border:1px solid #e4e4e7;border-radius:12px;padding:14px;margin-bottom:14px}
+.ms-row{display:flex;justify-content:space-between;gap:8px;padding:6px 0;flex-wrap:wrap;align-items:center}
+.ms-card button{cursor:pointer}
+.ms-muted{color:#666;font-size:13px}
+#ms-confirm{border:1px solid #111113;border-radius:12px;padding:12px;margin-top:10px}
+#ms-confirm[hidden]{display:none}

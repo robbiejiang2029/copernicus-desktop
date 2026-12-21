@@ -181,6 +181,44 @@ struct OllamaChatRequest<'a> {
 #[derive(Deserialize)]
 struct OllamaChatResponse {
     message: OpenAIMessage,
+    // Ollama 真实计数；旧版本/异常响应可能缺失，缺失记未采集不估算。
+    prompt_eval_count: Option<i64>,
+    eval_count: Option<i64>,
+}
+
+/// 一次模型调用的真实 token 用量（服务商/Ollama 响应里返回的 usage）。
+/// 任一字段缺失保持 None；整体拿不到时上层记未采集，绝不按字数估算。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct TokenUsage {
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+}
+
+impl TokenUsage {
+    fn from_parts(input: Option<i64>, output: Option<i64>) -> Option<Self> {
+        let clean = |v: Option<i64>| v.filter(|n| *n >= 0);
+        let (input_tokens, output_tokens) = (clean(input), clean(output));
+        if input_tokens.is_none() && output_tokens.is_none() {
+            None
+        } else {
+            Some(TokenUsage {
+                input_tokens,
+                output_tokens,
+            })
+        }
+    }
+}
+
+/// 解析云端响应 usage：OpenAI 兼容走 prompt/completion_tokens，
+/// Anthropic 走 input/output_tokens。没有 usage 返回 None。
+pub fn parse_cloud_usage(reply: &serde_json::Value, anthropic: bool) -> Option<TokenUsage> {
+    let usage = reply.get("usage")?;
+    let get = |key: &str| usage.get(key).and_then(|v| v.as_i64());
+    if anthropic {
+        TokenUsage::from_parts(get("input_tokens"), get("output_tokens"))
+    } else {
+        TokenUsage::from_parts(get("prompt_tokens"), get("completion_tokens"))
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -323,14 +361,23 @@ impl Router {
         history: &[(String, String)],
         risk: &str,
     ) -> Result<String, String> {
+        Ok(self.chat_with_risk_with_usage(history, risk).await?.0)
+    }
+
+    /// 同 chat_with_risk，另带本次真实 token 用量（拿不到为 None）。
+    pub async fn chat_with_risk_with_usage(
+        &self,
+        history: &[(String, String)],
+        risk: &str,
+    ) -> Result<(String, Option<TokenUsage>), String> {
         let force_local = self.route_for(history, risk) == "local";
         if force_local {
             return self
-                .call_ollama(history)
+                .call_ollama_with_usage(history)
                 .await
                 .map_err(|e| format!("本地模型不可用，敏感内容未发送到云端: {e}"));
         }
-        self.chat_with_history(history).await
+        self.chat_with_history_with_usage(history).await
     }
 
     /// 按画像名调用指定云端模型（多智能体群聊按智能体各自的模型路由用）。
@@ -340,12 +387,24 @@ impl Router {
         name: Option<&str>,
         history: &[(String, String)],
     ) -> Result<String, String> {
+        Ok(self
+            .chat_with_named_provider_with_usage(name, history)
+            .await?
+            .0)
+    }
+
+    /// 同 chat_with_named_provider，另带本次真实 token 用量（拿不到为 None）。
+    pub async fn chat_with_named_provider_with_usage(
+        &self,
+        name: Option<&str>,
+        history: &[(String, String)],
+    ) -> Result<(String, Option<TokenUsage>), String> {
         if history.is_empty() {
             return Err("No messages provided".into());
         }
         let cloud = name.filter(|n| !n.is_empty() && *n != "local");
         match cloud {
-            None => self.call_ollama(history).await,
+            None => self.call_ollama_with_usage(history).await,
             Some(name) => {
                 let p = self
                     .providers
@@ -356,25 +415,34 @@ impl Router {
                     return Err(format!("模型配置 {name} 缺少密钥，请先在设置里填写"));
                 }
                 let protected = privacy::redact(history);
-                let reply = Self::call_cloud(p, &protected.messages).await?;
-                Ok(protected.restore(reply))
+                let (reply, usage) = Self::call_cloud_with_usage(p, &protected.messages).await?;
+                Ok((protected.restore(reply), usage))
             }
         }
     }
 
     pub async fn chat_with_history(&self, history: &[(String, String)]) -> Result<String, String> {
+        Ok(self.chat_with_history_with_usage(history).await?.0)
+    }
+
+    /// 同 chat_with_history，另带本次真实 token 用量（拿不到为 None）。
+    pub async fn chat_with_history_with_usage(
+        &self,
+        history: &[(String, String)],
+    ) -> Result<(String, Option<TokenUsage>), String> {
         if history.is_empty() {
             return Err("No messages provided".into());
         }
         if self.active == "local" || privacy::requires_local(history) {
-            self.call_ollama(history).await
+            self.call_ollama_with_usage(history).await
         } else {
             let p = self.providers.iter().find(|p| p.name == self.active);
             match p {
                 Some(p) => {
                     let protected = privacy::redact(history);
-                    let reply = Self::call_cloud(p, &protected.messages).await?;
-                    Ok(protected.restore(reply))
+                    let (reply, usage) =
+                        Self::call_cloud_with_usage(p, &protected.messages).await?;
+                    Ok((protected.restore(reply), usage))
                 }
                 None => Err(format!("Unknown provider: {}", self.active)),
             }
@@ -382,6 +450,13 @@ impl Router {
     }
 
     async fn call_ollama(&self, history: &[(String, String)]) -> Result<String, String> {
+        Ok(self.call_ollama_with_usage(history).await?.0)
+    }
+
+    async fn call_ollama_with_usage(
+        &self,
+        history: &[(String, String)],
+    ) -> Result<(String, Option<TokenUsage>), String> {
         if history.is_empty() {
             return Err("No messages provided".into());
         }
@@ -437,13 +512,21 @@ impl Router {
             .error_for_status()
             .map_err(|e| format!("Ollama HTTP error: {e}"))?;
         let parsed: OllamaChatResponse = res.json().await.map_err(|e| e.to_string())?;
-        Ok(parsed.message.content)
+        let usage = TokenUsage::from_parts(parsed.prompt_eval_count, parsed.eval_count);
+        Ok((parsed.message.content, usage))
     }
 
     async fn call_cloud(
         provider: &ProviderConfig,
         history: &[(String, String)],
     ) -> Result<String, String> {
+        Ok(Self::call_cloud_with_usage(provider, history).await?.0)
+    }
+
+    async fn call_cloud_with_usage(
+        provider: &ProviderConfig,
+        history: &[(String, String)],
+    ) -> Result<(String, Option<TokenUsage>), String> {
         if provider.api_key.is_empty() {
             return Err("API key required".into());
         }
@@ -503,7 +586,8 @@ impl Router {
         if text.trim().is_empty() {
             return Err("Empty response".into());
         }
-        Ok(text)
+        let usage = parse_cloud_usage(&reply, provider.anthropic);
+        Ok((text, usage))
     }
 }
 
@@ -527,6 +611,32 @@ mod local_chat_tests {
             Some(first)
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn parse_cloud_usage_reads_real_reported_tokens_only() {
+        let openai = serde_json::json!({
+            "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}
+        });
+        assert_eq!(
+            super::parse_cloud_usage(&openai, false),
+            Some(super::TokenUsage {
+                input_tokens: Some(11),
+                output_tokens: Some(7)
+            })
+        );
+        let anthropic = serde_json::json!({"usage": {"input_tokens": 3, "output_tokens": 5}});
+        assert_eq!(
+            super::parse_cloud_usage(&anthropic, true),
+            Some(super::TokenUsage {
+                input_tokens: Some(3),
+                output_tokens: Some(5)
+            })
+        );
+        // 没返回 usage / 负数脏数据：一律未采集，不估算。
+        assert_eq!(super::parse_cloud_usage(&serde_json::json!({}), false), None);
+        let dirty = serde_json::json!({"usage": {"prompt_tokens": -1}});
+        assert_eq!(super::parse_cloud_usage(&dirty, false), None);
     }
 
     #[test]

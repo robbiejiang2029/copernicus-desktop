@@ -4,8 +4,10 @@
 //   即 CLI Agent 的累计执行次数 / 次数上限；不含 smart_agents 群聊预算。
 // - cmd_get_usage_metrics 是近 30 天成功模型调用计数（本地/云端），
 //   与上面的执行次数不是同一口径，不能相加，也不是预算内用量。
-// - model_calls 目前只记 source/route/success/created_at，没有 token 字段；
-//   token 计量接通前不显示金额、不按次数估算 token 或费用。
+// - token 计量（2026-12-22 接通计量层）：后端 model_calls 新增
+//   provider/model/input_tokens/output_tokens，只记服务商真实返回的 usage，
+//   cmd_get_usage_metrics 汇总近 30 天并报覆盖次数；前端只显示真实数。
+//   费用仍未接通（无带版本价格表），不显示金额、不估算。
 (function (root, factory) {
   const api = factory();
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -120,7 +122,7 @@
     const data = input || {};
     if (data.quotaError) {
       return '<p class="b9-alert" role="alert">预算读取失败：' + esc(data.quotaError) +
-        '。没有拿到真实数据，这里不显示猜测数字。</p>' + tokenNoteHtml();
+        '。没有拿到真实数据，这里不显示猜测数字。</p>' + tokenNoteHtml(data.usage);
     }
     const s = summarizeQuota(data.quota);
     const usage = data.usage && typeof data.usage === 'object' ? data.usage : null;
@@ -153,12 +155,46 @@
     } else if (data.usageError) {
       html += '<p class="b9-muted">近 30 天模型调用读取失败：' + esc(data.usageError) + '（不影响上面的预算数字）。</p>';
     }
-    return html + tokenNoteHtml();
+    return html + tokenNoteHtml(usage);
   }
 
-  function tokenNoteHtml() {
-    return '<p class="b9-token-note">token 用量与费用尚未接通：现在只按可核对的执行次数计量，' +
-      '不显示金额，也不按次数估算 token 或费用。接通后会按服务商返回的真实 usage 展示。</p>';
+  // token 区：后端给了真实汇总（input_tokens_30 等）且有采集到的调用，
+  // 就显示真实数与覆盖率；旧后端/还没采集到，如实说尚未接通，不显示假 0。
+  // 费用在任何情况下都不显示（无价格表）。
+  function tokenSummary(usage) {
+    const meter = typeof CopernicusTokenMeter !== 'undefined' ? CopernicusTokenMeter : null;
+    if (meter && meter.normalizeUsageSummary) return meter.normalizeUsageSummary(usage);
+    if (!usage || typeof usage !== 'object') return null;
+    if (usage.input_tokens_30 == null && usage.output_tokens_30 == null &&
+        usage.token_calls_30 == null) return null;
+    const inputTokens = toCount(usage.input_tokens_30);
+    const outputTokens = toCount(usage.output_tokens_30);
+    const reportedCalls = toCount(usage.token_calls_30);
+    const totalCalls = toCount(usage.local_calls_30) + toCount(usage.cloud_calls_30);
+    return {
+      inputTokens, outputTokens, totalTokens: inputTokens + outputTokens,
+      reportedCalls, totalCalls,
+      coveragePercent: totalCalls ? Math.round((reportedCalls / totalCalls) * 1000) / 10 : null,
+    };
+  }
+
+  function tokenNoteHtml(usage) {
+    const summary = tokenSummary(usage);
+    if (!summary || !summary.reportedCalls) {
+      return '<p class="b9-token-note">token 用量与费用尚未接通：现在只按可核对的执行次数计量，' +
+        '不显示金额，也不按次数估算 token 或费用。接通后会按服务商返回的真实 usage 展示。</p>';
+    }
+    const meter = typeof CopernicusTokenMeter !== 'undefined' ? CopernicusTokenMeter : null;
+    if (meter && meter.renderTokenHtml) return meter.renderTokenHtml(summary);
+    const coverage = summary.coveragePercent == null ? ''
+      : '（近 30 天成功调用里 ' + summary.reportedCalls + ' / ' + summary.totalCalls +
+        ' 次有真实 usage，覆盖 ' + summary.coveragePercent + '%；没采集到的不估算）';
+    return '<section class="b9-tokens"><h3>近 30 天 token 用量（服务商真实返回）</h3>' +
+      '<div class="b9-row"><span>输入 token</span><strong>' + summary.inputTokens + '</strong></div>' +
+      '<div class="b9-row"><span>输出 token</span><strong>' + summary.outputTokens + '</strong></div>' +
+      '<div class="b9-row"><span>合计 token</span><strong>' + summary.totalTokens + '</strong></div>' +
+      '<p class="b9-muted">' + esc(coverage) + '</p>' +
+      '<p class="b9-token-note">费用尚未接通：没有带版本的价格表之前不显示金额，也不按 token 估算费用。</p></section>';
   }
 
   // invokeFn 可注入，便于测试；quota 失败与 usage 失败分开报告。
@@ -207,5 +243,5 @@
     panel.querySelector('#b9-refresh').onclick = render;
   }
 
-  return { WARN_RATIO, normalizeQuota, summarizeQuota, statusText, renderBudgetHtml, loadBudget, mount };
+  return { WARN_RATIO, normalizeQuota, summarizeQuota, statusText, tokenSummary, renderBudgetHtml, loadBudget, mount };
 });

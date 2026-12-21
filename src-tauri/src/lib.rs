@@ -12,6 +12,7 @@ pub mod disk_cleaner;
 pub mod document_parser;
 pub mod employees;
 pub mod external_links;
+pub mod mobile_sync;
 pub mod multi_agent;
 pub mod nightly;
 pub mod ontology_port;
@@ -316,6 +317,12 @@ pub fn run() {
             ontology_port::cmd_pick_ontology_import_source,
             ontology_port::cmd_list_profession_templates,
             ontology_port::cmd_apply_profession_template,
+            mobile_sync::cmd_preview_mobile_bundle,
+            mobile_sync::cmd_import_mobile_bundle,
+            mobile_sync::cmd_export_mobile_share_bundle,
+            mobile_sync::cmd_list_mobile_items,
+            mobile_sync::cmd_pick_mobile_bundle_source,
+            mobile_sync::cmd_pick_mobile_bundle_destination,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

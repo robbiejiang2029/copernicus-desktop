@@ -12,3 +12,5 @@
 #b9r-panel button:disabled{opacity:.5;cursor:default}
 #b9r-panel :focus-visible{outline:2px solid #111113;outline-offset:2px}
 @media (max-width:640px){#b9r-panel{inset:auto 8px 68px 8px;width:auto}#b9r-fab{bottom:202px}}
+
+.b9r-list{margin:0;padding-left:18px;font-size:13px;line-height:1.8}

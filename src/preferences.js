@@ -90,10 +90,15 @@ document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement
 
 // Block8 loader
 document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href='block8.css';document.head.append(l);const j=document.createElement('script');j.src='block8.js';document.body.append(j);});
+// token 计量层 + 连接器 OAuth 骨架（2026-12-22）：token-meter 供预算面板用；
+// connector-oauth 只是规格骨架库，四家连接器尚未接通，不挂假入口。
+['token-meter','connector-oauth'].forEach(n=>document.addEventListener('DOMContentLoaded',()=>{const j=document.createElement('script');j.src=n+'.js';document.body.append(j);}));
 // Block9 loaders: remote / sandbox / budget
 ['block9-remote','block9-sandbox','block9-budget'].forEach(n=>document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href=n+'.css';document.head.append(l);const j=document.createElement('script');j.src=n+'.js';document.body.append(j);}));
 // 本体导出导入+职业模板 loader
 document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href='ontology-port.css';document.head.append(l);const j=document.createElement('script');j.src='ontology-port.js';document.body.append(j);});
+// 手机同步口最小版 loader（导入分享包/导出分享文件，诚实标注非实时同步）
+document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href='mobile-sync.css';document.head.append(l);const j=document.createElement('script');j.src='mobile-sync.js';document.body.append(j);});
 // UI overlap fix loader (settings/library)
 document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href='ui-fix.css';document.head.append(l);});
 // 设计系统 v1 最后加载：统一间距/字号/圆角/按钮层级（2026-12-21 UX 统一提升）
@@ -124,13 +129,13 @@ document.addEventListener('DOMContentLoaded', () => {
   };
   window.addEventListener('languagechange-ui', relabel);
   const move = () => {
-    ['b5-fab','b6-fab','b7-fab','b8-fab','b9s-fab','b9-fab','b9r-fab','op-fab'].forEach(id => {
+    ['b5-fab','b6-fab','b7-fab','b8-fab','b9s-fab','b9-fab','b9r-fab','op-fab','ms-fab'].forEach(id => {
       const b = document.getElementById(id);
       if (b && b.parentElement !== dock) dock.append(b);
     });
     relabel();
   };
   move();
-  const timer = setInterval(() => { move(); if (dock.children.length >= 8) clearInterval(timer); }, 300);
+  const timer = setInterval(() => { move(); if (dock.children.length >= 9) clearInterval(timer); }, 300);
   setTimeout(() => clearInterval(timer), 10000);
 });

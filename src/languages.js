@@ -942,6 +942,7 @@ const translations = {
   "任务沙箱": ["任務沙箱", "Task sandbox", "タスクサンドボックス", "작업 샌드박스", "Task-Sandbox", "Bac à sable des tâches", "Zona segura de tareas"],
   "预算计量": ["預算計量", "Usage & budget", "使用量と予算", "사용량과 예산", "Verbrauch & Budget", "Usage et budget", "Uso y presupuesto"],
   "远端设备": ["遠端設備", "Other devices", "他のデバイス", "다른 기기", "Andere Geräte", "Autres appareils", "Otros dispositivos"],
+  "手机分享 · 同步口": ["手機分享 · 同步口", "Phone share · Sync", "スマホ共有・同期", "휴대폰 공유 · 동기화", "Handy teilen · Sync", "Partage mobile · Sync", "Compartir móvil · Sync"],
   "本体导出 · 职业模板": ["本體匯出 · 職業範本", "Export · Job templates", "エクスポート · 職種テンプレート", "내보내기 · 직업 템플릿", "Export · Berufsvorlagen", "Export · Modèles métier", "Exportar · Plantillas"],
   "想让管家帮你做什么？": ["想讓管家幫你做什麼？", "What would you like help with?", "何をお手伝いしましょうか？", "무엇을 도와드릴까요?", "Womit kann ich helfen?", "Que puis-je faire pour vous ?", "¿En qué puedo ayudarte?"],
   "直接在下面说一句话就行，比如整理文件、写一封邮件、看看今天有什么安排。": ["直接在下面說一句話就行，比如整理檔案、寫一封郵件、看看今天有什麼安排。", "Just type below — organize files, draft an email, or check what's on today.", "下に一言入力するだけ。ファイル整理、メール作成、今日の予定確認など。", "아래에 한마디만 입력하세요. 파일 정리, 이메일 작성, 오늘 일정 확인 등.", "Einfach unten tippen — Dateien ordnen, E-Mail entwerfen oder den Tag ansehen.", "Écrivez simplement ci-dessous : ranger des fichiers, rédiger un e-mail, voir la journée.", "Escribe abajo: organizar archivos, redactar un correo o ver tu día."],

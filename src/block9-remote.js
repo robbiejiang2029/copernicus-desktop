@@ -3,6 +3,9 @@
 // cmd_get_pairing_status（block6_orca）与 cmd_list_devices / cmd_remove_device（daemon）。
 // 诚实边界：配对码兑换、远端注册、心跳与传输通道尚未接通——生成配对码不等于
 // 设备已连接；列表里没有远端设备就是还没有设备配对成功，不造假数据。
+// 2026-12-22 增量（传输通道最小版·协议层）：信封格式/类型白名单/序号防重放/
+// 过期与大小上限/能力白名单/心跳新鲜度 + 本机回环自检队列。网络传输（局域网
+// 直连、云中继、TLS、设备令牌签发与校验）仍未接通，canSend 恒为 false，不冒充。
 (function () {
   'use strict';
   var esc = function (s) {
@@ -45,8 +48,174 @@
   var PAIRING_HONESTY = '后端还没接通配对码兑换、远端注册和心跳通道：现在生成配对码只是预留入口，'
     + '不代表任何设备已经连上。手机端/远端上线并完成兑换后，设备才会出现在下面的列表里。';
 
+
+  // ── 传输通道最小版（协议层，网络未接通） ──────────────────────────────
+  var CHANNEL = {
+    protocol: 'copernicus-remote/1',
+    transport: 'not_wired', // lan / cloud_relay 都还没接；回环只是本机自检
+    wired: false,
+    canSend: false,
+    maxPayloadBytes: 65536,
+    messageTtlMs: 5 * 60 * 1000,
+    heartbeatWindowMs: 15 * 60 * 1000, // 与后端 DEVICE_ONLINE_WINDOW 同口径
+    clockSkewMs: 60 * 1000
+  };
+  // 消息类型白名单：不在表内的类型一律拒绝，不给远端开任意命令口。
+  var MESSAGE_TYPES = ['heartbeat', 'pairing_redeem', 'task_dispatch',
+    'task_result', 'approval_decision'];
+  // 能力白名单：与后端 LOCAL_DEVICE_CAPABILITIES 同口径，未知能力丢弃并报告。
+  var CAPABILITIES = ['chat', 'file_index', 'cli_execution', 'connector_sync'];
+  var CHANNEL_NOT_WIRED = [
+    '网络传输未接通：局域网直连与云中继都还没接，消息出不了本机',
+    '配对码兑换未接通：远端还不能凭码注册，协议层只做格式校验',
+    '设备令牌未接通：还没签发/校验逐设备令牌，吊销目前只是本机停派发',
+    '加密传输未接通：TLS / 端到端加密还没接，接通前不传本体数据'
+  ];
+
+  // 配对码格式校验（只验格式，不兑换）：后端现行 8 位十六进制大写码。
+  // 注意：约 32 bit 熵偏弱，开放兑换前必须加长或改一次性令牌 + 限流（见 docs）。
+  function normalizePairingCode(input) {
+    var code = String(input == null ? '' : input).replace(/[\s-]/g, '').toUpperCase();
+    if (!/^[0-9A-F]{8}$/.test(code)) {
+      return { ok: false, code: '', reason: '配对码格式不对：应为 8 位十六进制字符' };
+    }
+    return { ok: true, code: code, reason: '' };
+  }
+
+  function sanitizeCapabilities(list) {
+    var accepted = [], rejected = [];
+    (Array.isArray(list) ? list : []).forEach(function (c) {
+      if (CAPABILITIES.indexOf(c) >= 0) {
+        if (accepted.indexOf(c) < 0) accepted.push(c);
+      } else if (rejected.indexOf(String(c)) < 0) rejected.push(String(c));
+    });
+    return { accepted: accepted, rejected: rejected };
+  }
+
+  function payloadBytes(payload) {
+    var text;
+    try { text = JSON.stringify(payload == null ? null : payload); }
+    catch (e) { return -1; }
+    if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(text).length;
+    return text.length;
+  }
+
+  // 组信封：类型/设备/序号/大小任一不合格就拒绝组包（fail-closed）。
+  function buildEnvelope(input) {
+    input = input || {};
+    var now = input.nowMs == null ? Date.now() : input.nowMs;
+    if (MESSAGE_TYPES.indexOf(input.type) < 0) {
+      return { ok: false, reason: '消息类型不在白名单：' + String(input.type || '空') };
+    }
+    if (!input.deviceId || typeof input.deviceId !== 'string') {
+      return { ok: false, reason: '缺设备 id' };
+    }
+    if (!Number.isInteger(input.seq) || input.seq < 1) {
+      return { ok: false, reason: '序号必须是正整数' };
+    }
+    var bytes = payloadBytes(input.payload);
+    if (bytes < 0) return { ok: false, reason: '载荷不能序列化' };
+    if (bytes > CHANNEL.maxPayloadBytes) {
+      return { ok: false, reason: '载荷超过上限 ' + CHANNEL.maxPayloadBytes + ' 字节' };
+    }
+    var ttl = input.ttlMs == null ? CHANNEL.messageTtlMs : input.ttlMs;
+    if (!(ttl > 0) || ttl > CHANNEL.messageTtlMs) {
+      return { ok: false, reason: '有效期必须在 0 到 ' + CHANNEL.messageTtlMs + ' 毫秒之间' };
+    }
+    return { ok: true, envelope: {
+      protocol: CHANNEL.protocol,
+      message_id: input.messageId || ('msg-' + input.deviceId + '-' + input.seq),
+      type: input.type,
+      device_id: input.deviceId,
+      seq: input.seq,
+      issued_at: new Date(now).toISOString(),
+      expires_at: new Date(now + ttl).toISOString(),
+      payload: input.payload == null ? null : input.payload
+    } };
+  }
+
+  // 验信封：协议/类型/设备/序号防重放/过期/时钟偏移/大小，任一不过就拒绝。
+  // lastSeqByDevice 是调用方保存的每设备已收最大序号；本函数不落盘、不联网。
+  function verifyEnvelope(env, opts) {
+    opts = opts || {};
+    var now = opts.nowMs == null ? Date.now() : opts.nowMs;
+    if (!env || typeof env !== 'object') return { ok: false, reason: '信封为空' };
+    if (env.protocol !== CHANNEL.protocol) return { ok: false, reason: '协议版本不认识' };
+    if (MESSAGE_TYPES.indexOf(env.type) < 0) return { ok: false, reason: '消息类型不在白名单' };
+    if (!env.device_id || typeof env.device_id !== 'string') return { ok: false, reason: '缺设备 id' };
+    if (opts.expectedDeviceId && env.device_id !== opts.expectedDeviceId) {
+      return { ok: false, reason: '设备 id 与预期不符' };
+    }
+    if (!env.message_id) return { ok: false, reason: '缺 message_id' };
+    if (!Number.isInteger(env.seq) || env.seq < 1) return { ok: false, reason: '序号必须是正整数' };
+    var last = (opts.lastSeqByDevice || {})[env.device_id] || 0;
+    if (env.seq <= last) return { ok: false, reason: '序号已见过，疑似重放' };
+    var issued = Date.parse(env.issued_at), expires = Date.parse(env.expires_at);
+    if (isNaN(issued) || isNaN(expires)) return { ok: false, reason: '时间戳无法解析' };
+    if (issued - now > CHANNEL.clockSkewMs) return { ok: false, reason: '发出时间在未来太远' };
+    if (expires <= now) return { ok: false, reason: '消息已过期' };
+    if (expires - issued > CHANNEL.messageTtlMs) return { ok: false, reason: '有效期过长' };
+    var bytes = payloadBytes(env.payload);
+    if (bytes < 0 || bytes > CHANNEL.maxPayloadBytes) return { ok: false, reason: '载荷过大或不能序列化' };
+    return { ok: true, reason: '' };
+  }
+
+  // 心跳新鲜度：与后端 15 分钟在线窗口同口径；已吊销/身份丢失一律不算新鲜。
+  function heartbeatFreshness(device, nowMs) {
+    var now = nowMs == null ? Date.now() : nowMs;
+    if (!device || device.removed || device.identity_lost) {
+      return { fresh: false, ageMs: null, label: '不可用（已吊销/身份丢失/无设备）' };
+    }
+    if (device.is_local) return { fresh: true, ageMs: 0, label: '本机在线' };
+    var t = Date.parse(device.last_seen_at || '');
+    if (isNaN(t)) return { fresh: false, ageMs: null, label: '从未上报心跳' };
+    var age = now - t;
+    var fresh = age >= -CHANNEL.clockSkewMs && age <= CHANNEL.heartbeatWindowMs;
+    return { fresh: fresh, ageMs: age,
+      label: fresh ? '心跳新鲜（15 分钟窗口内）' : '心跳已过期（超过 15 分钟）' };
+  }
+
+  // 通道状态：协议层就绪、网络未接通。canSend 恒 false，界面不得据此派活。
+  function channelStatus(devices, nowMs) {
+    var remotes = remoteDevices(devices);
+    var online = remotes.filter(function (d) {
+      return heartbeatFreshness(d, nowMs).fresh;
+    }).length;
+    return {
+      protocol: CHANNEL.protocol, transport: CHANNEL.transport,
+      wired: false, canSend: false,
+      remoteCount: remotes.length, onlineRemoteCount: online,
+      messageTypes: MESSAGE_TYPES.slice(),
+      maxPayloadBytes: CHANNEL.maxPayloadBytes,
+      notWired: CHANNEL_NOT_WIRED.slice(),
+      reason: '协议层已备，网络传输还没接通：现在不能向远端设备发消息'
+    };
+  }
+
+  // 本机回环队列：只供协议自检（组包→验包→防重放），不出本机、不是网络通道。
+  function createLoopbackChannel() {
+    var queue = [], lastSeqByDevice = {};
+    return {
+      kind: 'loopback_only_not_network',
+      send: function (env, nowMs) {
+        var v = verifyEnvelope(env, { nowMs: nowMs, lastSeqByDevice: lastSeqByDevice });
+        if (!v.ok) return v;
+        lastSeqByDevice[env.device_id] = env.seq;
+        queue.push(env);
+        return { ok: true, queued: queue.length };
+      },
+      drain: function () { var out = queue; queue = []; return out; },
+      size: function () { return queue.length; }
+    };
+  }
+
   var api = { esc: esc, stateLabel: stateLabel, isRevocable: isRevocable,
-    remoteDevices: remoteDevices, formatExpiry: formatExpiry, PAIRING_HONESTY: PAIRING_HONESTY };
+    remoteDevices: remoteDevices, formatExpiry: formatExpiry, PAIRING_HONESTY: PAIRING_HONESTY,
+    CHANNEL: CHANNEL, MESSAGE_TYPES: MESSAGE_TYPES, CAPABILITIES: CAPABILITIES,
+    CHANNEL_NOT_WIRED: CHANNEL_NOT_WIRED, normalizePairingCode: normalizePairingCode,
+    sanitizeCapabilities: sanitizeCapabilities, buildEnvelope: buildEnvelope,
+    verifyEnvelope: verifyEnvelope, heartbeatFreshness: heartbeatFreshness,
+    channelStatus: channelStatus, createLoopbackChannel: createLoopbackChannel };
   if (typeof window !== 'undefined') window.__block9Remote = api;
   if (typeof document === 'undefined') return;
 
@@ -71,6 +240,21 @@
           + '<button data-revoke="' + esc(d.id) + '">吊销这台设备</button></div>'
         : '')
       + '</section>';
+  }
+
+
+  // 传输通道卡：只展示真实状态，不提供“发送”按钮冒充已接通。
+  function channelCard(devices) {
+    var st = channelStatus(devices);
+    return '<section class="b9r-card"><h3>传输通道（最小版 · 协议层）</h3>'
+      + '<p class="b9r-warn">' + esc(st.reason) + '。</p>'
+      + '<p class="b9r-muted">协议 ' + esc(st.protocol) + ' · 传输 ' + esc(st.transport)
+      + ' · 可发送：否 · 远端设备 ' + st.remoteCount + ' 台（心跳新鲜 ' + st.onlineRemoteCount + ' 台）<br>'
+      + '允许的消息类型：' + esc(st.messageTypes.join('、')) + '；单条载荷上限 '
+      + st.maxPayloadBytes + ' 字节；序号防重放、5 分钟过期。'
+      + '本机回环队列只供协议自检，不出本机，不是网络通道。</p>'
+      + '<ul class="b9r-list">' + st.notWired.map(function (n) {
+          return '<li>' + esc(n) + '</li>'; }).join('') + '</ul></section>';
   }
 
   async function render() {
@@ -104,7 +288,8 @@
           : '<p>还没有远端设备配对成功。</p><p class="b9r-muted">这不是加载失败：'
             + '当前后端只登记了本机（' + localCount + ' 台），远端注册通道未接通前这里会一直为空，'
             + '不会拿示例设备冒充。</p>'))
-      + '</section>';
+      + '</section>'
+      + channelCard(devices);
 
     var create = $('#b9r-create');
     if (create) create.onclick = async function () {
