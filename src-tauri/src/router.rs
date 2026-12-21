@@ -189,6 +189,20 @@ struct OpenAIMessage {
     content: String,
 }
 
+/// 已安装模型清单是否含目标模型：精确匹配，或目标未带标签时同名任意标签
+/// （Ollama 清单里是 qwen2.5:latest 这类带标签名，配置可能只写 qwen2.5）。
+fn local_model_installed(installed: &[String], wanted: &str) -> bool {
+    let wanted = wanted.trim();
+    if wanted.is_empty() {
+        return false;
+    }
+    installed.iter().any(|name| {
+        name == wanted
+            || (!wanted.contains(':')
+                && name.split(':').next() == Some(wanted))
+    })
+}
+
 impl Router {
     pub fn route_for(&self, history: &[(String, String)], risk: &str) -> &'static str {
         if matches!(risk.to_uppercase().as_str(), "L2" | "L3")
@@ -202,6 +216,101 @@ impl Router {
     }
     pub fn active_provider(&self) -> String {
         self.active.clone()
+    }
+
+    /// 派活/对话前置检查（PR #22 P1）：无可用模型时立即诚实报错落终态，
+    /// 不进 running 无限转圈。本机路由查 /api/tags 真实模型清单（默认地址
+    /// 未启动时先代为拉起，与 call_ollama 同口径）；云路由查配置与密钥。
+    /// 只做可用性判定，不发推理请求、不计费。
+    pub async fn ensure_model_available(
+        &self,
+        history: &[(String, String)],
+        risk: &str,
+    ) -> Result<(), String> {
+        if self.route_for(history, risk) == "cloud" {
+            let provider = self
+                .providers
+                .iter()
+                .find(|p| p.name == self.active)
+                .ok_or_else(|| {
+                    "还没连接 AI 模型：当前云模型配置不存在。先在设置里连接一个模型，再派活。"
+                        .to_string()
+                })?;
+            if provider.api_key.trim().is_empty() || provider.model.trim().is_empty() {
+                return Err(
+                    "还没连接 AI 模型：云模型还没填好。先在设置里连接一个模型，再派活。"
+                        .to_string(),
+                );
+            }
+            return Ok(());
+        }
+        let base = self.local_url.trim_end_matches('/');
+        let models = match self.fetch_local_model_names(base).await {
+            Some(models) => models,
+            None => {
+                // 默认本机地址且端口未监听：代为拉起已安装的 Ollama 再查一次；
+                // 未安装/拉不起/自定义地址不可达，一律诚实报未连接，不假装在生成。
+                let started = base == "http://127.0.0.1:11434"
+                    && std::net::TcpStream::connect_timeout(
+                        &"127.0.0.1:11434".parse().unwrap(),
+                        std::time::Duration::from_millis(300),
+                    )
+                    .is_err()
+                    && start_installed_ollama().is_ok();
+                let mut found = None;
+                if started {
+                    for _ in 0..12 {
+                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                        if let Some(models) = self.fetch_local_model_names(base).await {
+                            found = Some(models);
+                            break;
+                        }
+                    }
+                }
+                found.ok_or_else(|| {
+                    "还没连接 AI 模型：本机 AI 没有在运行。先在设置里连接云模型，或安装并打开本机 AI，再派活。"
+                        .to_string()
+                })?
+            }
+        };
+        if local_model_installed(&models, &self.local_model) {
+            Ok(())
+        } else {
+            Err(format!(
+                "还没连接 AI 模型：本机 AI 里没有模型 {}（已安装：{}）。先在设置里连接云模型，或给本机 AI 装上这个模型，再派活。",
+                self.local_model,
+                if models.is_empty() {
+                    "无".to_string()
+                } else {
+                    models.join("、")
+                }
+            ))
+        }
+    }
+
+    async fn fetch_local_model_names(&self, base: &str) -> Option<Vec<String>> {
+        let client = ollama_client(base)
+            .timeout(std::time::Duration::from_secs(3))
+            .build()
+            .ok()?;
+        let tags = client
+            .get(format!("{base}/api/tags"))
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?
+            .json::<serde_json::Value>()
+            .await
+            .ok()?;
+        Some(
+            tags["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| entry["name"].as_str().map(str::to_string))
+                .collect(),
+        )
     }
 
     pub async fn chat(&self, prompt: &str) -> Result<String, String> {
@@ -402,7 +511,7 @@ impl Router {
 
 #[cfg(test)]
 mod local_chat_tests {
-    use super::{resolve_ollama_candidate, Router};
+    use super::{local_model_installed, resolve_ollama_candidate, Router};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -420,6 +529,29 @@ mod local_chat_tests {
             Some(first)
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn local_model_installed_matches_exact_and_untagged_names() {
+        let installed = vec!["qwen2.5:3b".to_string(), "llama3:latest".to_string()];
+        assert!(local_model_installed(&installed, "qwen2.5:3b"));
+        assert!(local_model_installed(&installed, "llama3"));
+        assert!(!local_model_installed(&installed, "qwen2.5:7b"));
+        assert!(!local_model_installed(&installed, "mistral"));
+        assert!(!local_model_installed(&[], "qwen2.5:3b"));
+        assert!(!local_model_installed(&installed, ""));
+    }
+
+    #[tokio::test]
+    async fn ensure_model_available_rejects_cloud_without_key() {
+        // 默认 active=deepseek 且无密钥：前置检查应立即诚实报错，不发请求。
+        let router = Router::default();
+        let history = vec![("user".into(), "整理下载文件夹".into())];
+        let error = router
+            .ensure_model_available(&history, "L0")
+            .await
+            .unwrap_err();
+        assert!(error.contains("还没连接 AI 模型"), "{error}");
     }
 
     #[tokio::test]

@@ -1096,6 +1096,7 @@ async function refreshOntologySpaceView(mode) {
   if (currentView === 'today') refreshToday();
   loadTasks();
   loadApprovals();
+  optimisticMessages = []; // 切空间不把上一空间的乐观回显带过去
   for (const id of ['chat-messages', 'fs-chat-messages']) {
     document.getElementById(id)?.replaceChildren();
   }
@@ -2664,17 +2665,59 @@ async function correctMorningReport(date) {
 }
 
 // ── Message history ────────────────────────────────────────────
+// 乐观回显（PR #22 P2）：刚提交的用户原文/回执先上屏并记在这里；
+// loadMessages 全量重绘时把历史里还没有的补回去，切页不消失、不重复
+// （按 role+content 计数去重，历史落库后自动只剩历史那一条）。
+let optimisticMessages = [];
+function appendOptimisticMessage(role, content) {
+  optimisticMessages.push({ role, content });
+  return ['chat-messages', 'fs-chat-messages']
+    .map(cid => appendMessage(cid, role, content));
+}
+function removeOptimisticMessage(role, content) {
+  const index = optimisticMessages.map(m => m.role + '\n' + m.content)
+    .lastIndexOf(role + '\n' + content);
+  if (index >= 0) optimisticMessages.splice(index, 1);
+}
+function openModelSettings() {
+  switchView('settings');
+  const group = document.getElementById('settings-group-ai');
+  if (group) group.open = true;
+  group?.scrollIntoView({ block: 'center' });
+}
+function appendModelConnectButton(bubble) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'btn btn-primary';
+  button.textContent = uiText('去连接模型');
+  button.addEventListener('click', openModelSettings);
+  bubble.appendChild(document.createElement('br'));
+  bubble.appendChild(button);
+}
+
 async function loadMessages() {
   const refreshSeq = ontologySpaceRefreshSeq;
   try {
     const msgs = await invoke('cmd_get_messages');
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
     const containers = ['chat-messages', 'fs-chat-messages'];
+    const inHistory = new Map();
+    msgs.forEach(m => {
+      const key = m.role + '\n' + m.content;
+      inHistory.set(key, (inHistory.get(key) || 0) + 1);
+    });
+    const pending = optimisticMessages.filter(m => {
+      const key = m.role + '\n' + m.content;
+      const count = inHistory.get(key) || 0;
+      if (count > 0) { inHistory.set(key, count - 1); return false; }
+      return true;
+    });
     containers.forEach(cid => {
       const el = document.getElementById(cid);
       if (!el) return;
       el.innerHTML = '';
       msgs.forEach(m => appendMessage(cid, m.role, m.content, m.ts));
+      pending.forEach(m => appendMessage(cid, m.role, m.content));
     });
   } catch(e) {}
 }
@@ -4206,41 +4249,63 @@ async function sendChat(inputId, containerId, retryMessage = null) {
   if (!msg) return;
   if (retryMessage === null) {
     input.value = '';
-    activeExecution = { inputId, message: msg, action: null, userMessage: appendMessage(containerId, 'user', msg) };
+    // 用户原文立即回显到两个对话容器（PR #22 P2），切页重绘不消失。
+    activeExecution = { inputId, message: msg, action: null, userMessage: appendOptimisticMessage('user', msg) };
   } else {
     activeExecution = { inputId, message: msg, action: null, userMessage: null };
   }
   beginExecution(inputId, msg, activeExecution.userMessage);
-  const thinkingDiv = document.createElement('div');
-  thinkingDiv.className = 'msg msg-assistant';
-  thinkingDiv.innerHTML = '<div class="msg-bubble" style="color:var(--muted)">管家思考中…</div>';
-  document.getElementById(containerId).appendChild(thinkingDiv);
-  document.getElementById(containerId).scrollTop = 999999;
+  const thinkingDivs = ['chat-messages', 'fs-chat-messages'].map(cid => {
+    const div = document.createElement('div');
+    div.className = 'msg msg-assistant';
+    div.innerHTML = '<div class="msg-bubble" style="color:var(--muted)">' + uiText('管家思考中…') + '</div>';
+    const container = document.getElementById(cid);
+    container.appendChild(div);
+    container.scrollTop = container.scrollHeight;
+    return div;
+  });
   try {
     const reply = await invoke('cmd_chat', { message: msg, retry: retryMessage !== null });
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
-    thinkingDiv.querySelector('.msg-bubble').innerHTML = esc(reply);
-    thinkingDiv.querySelector('.msg-bubble').style.color = '';
-    addWritingDraftAction(thinkingDiv, reply);
+    optimisticMessages.push({ role: 'assistant', content: reply });
+    thinkingDivs.forEach(div => {
+      const bubble = div.querySelector('.msg-bubble');
+      bubble.innerHTML = esc(reply);
+      bubble.style.color = '';
+      addWritingDraftAction(div, reply);
+    });
   } catch(e) {
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
-    const bubble = thinkingDiv.querySelector('.msg-bubble');
-    if (String(e).includes('已停止当前任务')) {
-      bubble.textContent = uiText('任务已停止');
+    const errorText = String(e);
+    if (errorText.includes('已停止当前任务')) {
+      thinkingDivs.forEach(div => {
+        div.querySelector('.msg-bubble').textContent = uiText('任务已停止');
+      });
       return;
     }
-    bubble.textContent = String(e);
-    const retry = document.createElement('button');
-    retry.type = 'button';
-    retry.textContent = uiText('重试');
-    retry.addEventListener('click', () => {
-      thinkingDiv.remove();
-      sendChat(inputId, containerId, msg);
-    }, { once: true });
-    bubble.appendChild(document.createElement('br'));
-    bubble.appendChild(retry);
+    // 失败终态如实上屏且不消失（PR #22 P1/P2）：无模型时直接给连接入口。
+    optimisticMessages.push({ role: 'assistant', content: errorText });
+    thinkingDivs.forEach(div => {
+      const bubble = div.querySelector('.msg-bubble');
+      bubble.textContent = errorText;
+      bubble.style.color = '';
+      if (errorText.includes('还没连接 AI 模型')) appendModelConnectButton(bubble);
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.textContent = uiText('重试');
+      retry.addEventListener('click', () => {
+        thinkingDivs.forEach(d => d.remove());
+        removeOptimisticMessage('assistant', errorText);
+        sendChat(inputId, containerId, msg);
+      }, { once: true });
+      bubble.appendChild(document.createElement('br'));
+      bubble.appendChild(retry);
+    });
   } finally { finishExecution(); }
-  document.getElementById(containerId).scrollTop = 999999;
+  ['chat-messages', 'fs-chat-messages'].forEach(cid => {
+    const container = document.getElementById(cid);
+    container.scrollTop = container.scrollHeight;
+  });
 }
 
 // 哲学⑧⑨：对话入口一键派活——一句话建任务，审批与执行走 cmd_submit_intent 既有闸门；
@@ -4251,27 +4316,50 @@ async function dispatchTask(inputId, containerId) {
   if (!msg) { input.focus(); return; }
   const refreshSeq = ontologySpaceRefreshSeq;
   input.value = '';
-  const userMessage = appendMessage(containerId, 'user', msg);
+  // 派活原文立即回显两个对话容器（PR #22 P2）；首页派活也先切到对话页，
+  // 用户当场确认指令已被接收，不对着旧会话猜。
+  appendOptimisticMessage('user', msg);
+  if (currentView === 'today') switchView('panel');
   try {
     await invoke('cmd_submit_intent', { input: msg });
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
-    appendMessage(containerId, 'assistant', uiText('已创建任务；若需审批会先来问你，进度在任务进度里。'));
+    appendOptimisticMessage('assistant', uiText('已创建任务；若需审批会先来问你，进度在任务进度里。'));
     showToast(uiText('已创建任务；若需审批会先来问你，进度在任务进度里。'));
     await loadTasks();
     if (currentView === 'today') refreshToday();
   } catch (error) {
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
-    userMessage?.remove();
+    // 失败不删回显（PR #22 P1/P2）：原文保留，失败原因上屏，
+    // 无模型时给一键连接入口；原文同时回到输入框方便改完重发。
+    const errorText = String(error);
+    appendOptimisticMessage('assistant', errorText).forEach(div => {
+      if (errorText.includes('还没连接 AI 模型')) {
+        appendModelConnectButton(div.querySelector('.msg-bubble'));
+      }
+    });
     input.value = msg;
-    showToast(String(error));
+    showToast(errorText);
+    await loadTasks();
   }
 }
 
+let executionElapsedTimer = null;
 function beginExecution(inputId, message, userMessage) {
-  activeExecution = { inputId, message, action: null, userMessage };
+  activeExecution = { inputId, message, action: null, userMessage, startedAt: Date.now() };
   document.getElementById('execution-title').textContent = uiText('正在处理');
   document.getElementById('execution-detail').textContent = uiText('正在理解目标并选择执行路径');
   document.getElementById('execution-overlay').hidden = false;
+  // 等待反馈（PR #22 P1）：超过 30 秒显示已等待时长，用户知道没卡死、
+  // 可以停止；终态由后端超时/报错保证，不无限转圈。
+  clearInterval(executionElapsedTimer);
+  executionElapsedTimer = setInterval(() => {
+    if (!activeExecution) return;
+    const seconds = Math.floor((Date.now() - activeExecution.startedAt) / 1000);
+    if (seconds >= 30) {
+      document.getElementById('execution-detail').textContent =
+        uiText('已等待') + ' ' + seconds + ' ' + uiText('秒，还在处理；等不及可以点停止');
+    }
+  }, 1000);
 }
 
 // ── 多智能体与群聊（产品定义第七章；哲学⑩：单一助手入口，管理与群聊是高级视图） ──
@@ -4667,6 +4755,8 @@ function backToGroupHome() {
 
 function finishExecution() {
   activeExecution = null;
+  clearInterval(executionElapsedTimer);
+  executionElapsedTimer = null;
   document.getElementById('execution-overlay').hidden = true;
 }
 
@@ -4685,7 +4775,10 @@ async function controlExecution(action) {
       : originalInput;
     if (input && !input.value.trim()) input.value = activeExecution.message;
     input?.focus();
-    activeExecution.userMessage?.remove();
+    (Array.isArray(activeExecution.userMessage)
+      ? activeExecution.userMessage
+      : [activeExecution.userMessage]).forEach(div => div?.remove());
+    removeOptimisticMessage('user', activeExecution.message);
   }
   try { await invoke('cmd_stop_current_chat'); }
   finally {
@@ -4708,6 +4801,7 @@ document.getElementById('chat-input').addEventListener('keydown', e => {
 document.getElementById('chat-clear').addEventListener('click', async () => {
   if (!confirm(uiText('清空当前空间的对话历史？'))) return;
   await invoke('cmd_clear_chat');
+  optimisticMessages = [];
   await loadMessages();
   showToast(uiText('对话已清空'));
 });

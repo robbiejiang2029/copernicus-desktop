@@ -4933,6 +4933,56 @@ async fn run_task_model_step(
     }
 }
 
+/// 无模型前置检查（PR #22 P1）：提交派活与真正执行前各查一次（审批等待
+/// 期间模型可能被断开）。无可用模型立即报错，不让任务挂在 running 转圈。
+async fn check_model_available(
+    app: &AppHandle,
+    input: &str,
+    risk: &RiskLevel,
+) -> Result<(), String> {
+    let daemon = app.state::<Daemon>();
+    let router = daemon.router.lock().await;
+    let history = [("user".to_string(), input.to_string())];
+    router.ensure_model_available(&history, risk.as_str()).await
+}
+
+/// 任务落 failed 终态并通知界面（无模型等前置拒绝共用）：只改未终态任务，
+/// 不覆盖用户已停止/已完成的任务；审计与 task-updated 事件齐全。
+fn mark_task_failed_terminal(
+    app: &AppHandle,
+    task_id: &str,
+    space: &str,
+    result: &str,
+    audit_action: &str,
+    risk: &RiskLevel,
+) {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    let updated = db.execute(
+        "UPDATE tasks SET status='failed',result=?1,updated_at=?2 \
+         WHERE id=?3 AND space=?4 AND status IN ('running','wait_approval','pending')",
+        rusqlite::params![
+            result,
+            chrono::Utc::now().to_rfc3339(),
+            task_id,
+            space
+        ],
+    );
+    if matches!(updated, Ok(1)) {
+        write_audit(
+            &db,
+            audit_action,
+            &format!("task_id={task_id}; {result}"),
+            risk,
+        );
+        app.emit(
+            "task-updated",
+            serde_json::json!({"id": task_id, "status": "failed", "space": space, "deferred": false}),
+        )
+        .ok();
+    }
+}
+
 /// 派活多步最小版（Issue #10）：一句话目标 → 计划拆解（模型拆、失败确定性
 /// 兜底并如实标注）→ 逐步骤接力执行（每步带前步产出、步间查暂停/停止）→
 /// 成果落真实 Markdown 文件 → attach 回链 + 验证记录（文件存在/字节/步数）。
@@ -4972,6 +5022,19 @@ fn spawn_task_execution(
                 .ok();
                 return;
             }
+        }
+        // 无模型前置检查（PR #22 P1）：审批等待后真正执行前再查一次，
+        // 无可用模型直接落 failed 终态并诚实说明，不进计划/步骤转圈。
+        if let Err(error) = check_model_available(&app, &input, &risk).await {
+            mark_task_failed_terminal(
+                &app,
+                &task_id,
+                &space,
+                &error,
+                "task_no_model",
+                &risk,
+            );
+            return;
         }
         // ① 计划拆解：模型拆计划；模型不可用/格式不可解析时确定性兜底，
         // 来源写审计并在结果中如实标注，不冒充模型计划。
@@ -5387,6 +5450,13 @@ pub async fn cmd_submit_intent(app: AppHandle, input: String) -> Result<String, 
             "INSERT INTO tasks(id,title,employee,status,created_at,updated_at,space,assistant_mode) VALUES(?1,?2,?3,?4,?5,?5,?6,?7)",
             rusqlite::params![task_id, input, assigned_employee, status, now, space, assistant_mode],
         ).map_err(|e| e.to_string())?;
+        // 派活原文落对话历史（PR #22 P2）：切页/重开后回显仍在，
+        // 不只靠前端乐观气泡（loadMessages 全量重绘会抹掉它）。
+        db.execute(
+            "INSERT INTO messages(id,role,content,ts,space) VALUES(?1,'user',?2,?3,?4)",
+            rusqlite::params![Uuid::new_v4().to_string(), input, now, space],
+        )
+        .map_err(|e| e.to_string())?;
         (space, assistant_mode)
     };
     app.emit("task-created", &task_id).ok();
@@ -5394,6 +5464,22 @@ pub async fn cmd_submit_intent(app: AppHandle, input: String) -> Result<String, 
         w.hide().ok();
     }
 
+    // 无模型前置检查（PR #22 P1）：还没连接模型就不建审批、不进 running，
+    // 任务直接落 failed 终态，原因同时落对话历史，前端如实展示并给连接入口。
+    if let Err(error) = check_model_available(&app, &input, &risk).await {
+        mark_task_failed_terminal(&app, &task_id, &space, &error, "task_no_model", &risk);
+        let daemon = app.state::<Daemon>();
+        let _ = daemon.db.lock().unwrap().execute(
+            "INSERT INTO messages(id,role,content,ts,space) VALUES(?1,'assistant',?2,?3,?4)",
+            rusqlite::params![
+                Uuid::new_v4().to_string(),
+                error,
+                chrono::Utc::now().to_rfc3339(),
+                space
+            ],
+        );
+        return Err(error);
+    }
     if risk.needs_pre_approval() {
         let approval_id = Uuid::new_v4().to_string();
         {
@@ -5513,6 +5599,13 @@ pub async fn cmd_chat(
     };
     let mut conversation = vec![("system".to_string(), mode_prompt)];
     conversation.extend(history);
+    // 无模型前置检查（PR #22 P1）：首页发送与派活同口径。用户原文已落库
+    // （回显不丢、可重试），无模型立即诚实报错，不进「正在生成结果」转圈。
+    {
+        let daemon = app.state::<Daemon>();
+        let router = daemon.router.lock().await;
+        router.ensure_model_available(&conversation, "L0").await?;
+    }
     let execution = async {
         let daemon = app.state::<Daemon>();
         let router = daemon.router.lock().await;
@@ -5590,6 +5683,11 @@ pub async fn cmd_chat(
         _ = wait_for_chat_cancel(chat_cancel_requested) => {
             ("cancelled".into(), Err("已停止当前任务".into()))
         }
+        // 总超时终态（PR #22 P1）：单请求已有本机 180s/云 90s 超时，
+        // 这里再兜住语义检索等环节，任何路径都不无限转圈。
+        _ = tokio::time::sleep(std::time::Duration::from_secs(240)) => {
+            ("timeout".into(), Err("模型超过 4 分钟无响应，已停止等待。可以重试，或在设置里换一个模型。".into()))
+        }
     };
     let daemon = app.state::<Daemon>();
     record_model_call(&daemon.db.lock().unwrap(), "chat", &route, reply.is_ok());
@@ -5603,7 +5701,13 @@ pub async fn cmd_chat(
             .map_err(|db_error| db_error.to_string())?;
             return Err(error);
         }
-        result => result.map_err(|e| format!("模型暂不可用：{e}"))?,
+        result => result.map_err(|e| {
+            if e.starts_with("还没连接 AI 模型") || e.starts_with("模型超过") {
+                e
+            } else {
+                format!("模型暂不可用：{e}")
+            }
+        })?,
     };
 
     // Save assistant reply
