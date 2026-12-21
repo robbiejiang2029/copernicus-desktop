@@ -1,0 +1,76 @@
+ok - lib.rs 注册 nightly 模块
+ok - lib.rs 注册 cmd_get_nightly_status
+ok - lib.rs 注册 cmd_set_nightly_config
+ok - lib.rs 注册 cmd_run_nightly_now
+ok - lib.rs 注册 cmd_list_nightly_suggestions
+ok - lib.rs 注册 cmd_resolve_nightly_suggestion
+ok - lib.rs 注册 cmd_undo_nightly_stale_evidence
+ok - 启动时挂夜间监控
+ok - 休眠不可工作如实声明
+ok - 错过窗口有唤醒补跑路径
+ok - 补跑有宽限期（2 小时）
+ok - 零长度窗口不运行
+ok - Windows 用系统真实输入判空闲
+ok - 非 Windows 无空闲检测时如实返回 None（不用假数据）
+ok - 状态页如实标注空闲检测不可用
+ok - 建议入库表
+ok - 同一来源不重复建建议
+ok - 应用走既有合并（可撤销）
+ok - 未支持类型如实拒绝
+ok - 全部动作写审计
+ok - 失效证据纯函数在位
+ok - 失效证据扫描接入夜间维护
+ok - 失效证据建议独立类型
+ok - 建议记录失效文件路径（应用时定位证据边）
+ok - 应用=删除失效证据边+快照留存
+ok - 清理可撤销（快照恢复+审计）
+ok - 对象保留、只清理证据（最小副作用）
+ok - 报告含失效证据计数
+ok - 失效证据纯函数单测在位
+ok - 前端按建议类型区分按钮文案
+ok - 夜间触发既有静默重扫
+ok - 夜间触发语义索引
+ok - 三个纯函数单测在位
+ok - i18n 有清理失效证据键
+ok - Cargo.toml 注入 windows-sys（GetLastInputInfo）
+ok - 设置页夜间开关
+ok - 安静时段选择器
+ok - 资料页建议列表容器
+ok - 四个前端函数在位
+ok - 命令调用接线
+ok - 进设置页自动加载状态
+ok - 进资料页自动加载建议
+ok - 今天页拉取夜间状态
+ok - 今天页夜间发现入口
+ok - 入口跳到资料页建议折叠区
+ok - i18n 键存在：夜间整理
+ok - i18n 键 夜间整理 七种语言齐全
+ok - i18n 键存在：上次整理
+ok - i18n 键 上次整理 七种语言齐全
+ok - i18n 键存在：尚未运行
+ok - i18n 键 尚未运行 七种语言齐全
+ok - i18n 键存在：夜间发现
+ok - i18n 键 夜间发现 七种语言齐全
+ok - i18n 键存在：条本体整理建议
+ok - i18n 键 条本体整理建议 七种语言齐全
+ok - i18n 键存在：应用建议
+ok - i18n 键 应用建议 七种语言齐全
+ok - i18n 键存在：忽略
+ok - i18n 键 忽略 七种语言齐全
+ok - i18n 键存在：条重复对象建议
+ok - i18n 键 条重复对象建议 七种语言齐全
+ok - i18n 键存在：清理失效证据
+ok - i18n 键 清理失效证据 七种语言齐全
+ok - i18n 键存在：暂无夜间发现。夜间整理会在安静时段检查重复对象与失效证据。
+ok - i18n 键 暂无夜间发现。夜间整理会在安静时段检查重复对象与失效证据。 七种语言齐全
+ok - 让出资源态：spawn_scheduled_rescan 带 yield_when_active 参数
+ok - 让出资源态：每个来源前探测系统空闲
+ok - 让出资源态：用户回来（空闲<3 分钟）即停
+ok - 让出资源态：让出写审计可核对
+ok - 离线态：不可达来源写审计
+ok - 离线态：报告汇总离线来源清单
+ok - 离线态：报告注明本轮跳过与保留口径
+ok - 夜间入口开启让出资源；启动入口保持 false
+ok - 启动入口不启用让出（静默增量语义不变）
+
+全部通过：74 项断言

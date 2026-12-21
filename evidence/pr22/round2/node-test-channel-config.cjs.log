@@ -1,0 +1,6 @@
+Channel configuration contract passed
+成熟客户端 redaction pattern: audit + last_error sanitized
+Permission-limited state: probe + three-state persistence + i18n
+Slack real data sync: command + honest provider gate + i18n
+Auth-rejected state: classify + four-state persistence + recovery + i18n x7
+Disconnect scope declaration: real counts + keep-list + third-party scope + i18n x7

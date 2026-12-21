@@ -1,0 +1,47 @@
+ok - 隔离≠释放空间口径写进代码注释与审计
+ok - 隔离返回 honest_note（完成页诚实文案）
+ok - 真删后才累计 purged_bytes（实测释放）
+ok - dist/build/out 降级需确认（审查必改②）
+ok - 符号链接/联接点不跟随不清理（审查必改③）
+ok - 跨卷/占用失败逐项如实报（审查必改③）
+ok - manifest 路径规范化校验防穿越（审查必改③）
+ok - 恢复重建父目录（审查必改③）
+ok - 扫描范围写死：Agent 工作区+授权目录，不全盘扫（审查必改④）
+ok - mtime 口径：理由说「最后修改」不说「未访问」（审查必改④）
+ok - 立即真删白名单只限安全类（审查必改①）
+ok - 重复下载保留最新一份且路径可见（审查必改②）
+ok - cleaner_candidates 建表
+ok - 批次表区分隔离字节/真删字节
+ok - cleaner_history 建表
+ok - lib.rs 注册 cmd_cleaner_scan
+ok - lib.rs 注册 cmd_list_cleaner_candidates
+ok - lib.rs 注册 cmd_cleaner_quarantine
+ok - lib.rs 注册 cmd_cleaner_purge
+ok - lib.rs 注册 cmd_cleaner_restore
+ok - lib.rs 注册 cmd_list_cleaner_history
+ok - 扫描按钮真实调用
+ok - 清理/真删真实调用
+ok - 完成页如实说明隔离不释放空间
+ok - 完成页说明 30 天后真删才释放
+ok - 安全类立即真删入口
+ok - 真删二次确认不可恢复警示
+ok - 真删完成页展示实测释放字节数
+ok - 恢复入口在完成页直接可见（不藏二级菜单）
+ok - 恢复/历史真实调用
+ok - 需确认项折叠区（高风险逐项确认）
+ok - 前端不出现「已释放」宣称（文案诚实）
+ok - 一键清理不用原生 confirm，页面内二次确认（WebView2 抑制问题）
+ok - 立即真删不用原生 confirm，页面内二次确认
+ok - 候选/历史列表有搜索框定位文件
+ok - 清理历史可恢复范围扩到 2000 条（不再只有最近 30 条）
+ok - 连接器预设卡整卡可点（迷惑点修复）
+ok - 语言键 ×7：扫描垃圾文件
+ok - 语言键 ×7：已隔离
+ok - 语言键 ×7：隔离不会立即释放磁盘空间；30 天后真删才真正释放。
+ok - 语言键 ×7：立即真删释放空间（安全类）
+ok - 语言键 ×7：实际释放磁盘空间：
+ok - 语言键 ×7：误删了？查看清理历史并恢复
+ok - 语言键 ×7：清理历史（可恢复）
+ok - 语言键 ×7：需要确认的项
+
+All disk cleaner M1 contract checks passed.

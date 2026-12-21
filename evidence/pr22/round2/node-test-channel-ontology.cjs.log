@@ -1,0 +1,47 @@
+ok - 确认进本体=人工确认态
+ok - 人工确认置信度 1.0
+ok - 确认前校验条目真实属于通道且未删除
+ok - 超长事实诚实跳过
+ok - 确认后回填 source_items.metadata.ontology_node
+ok - 确认写审计 channel_fact_confirmed
+ok - 冲突落显式冲突表（不自动合并）
+ok - 冲突写审计 channel_fact_conflict
+ok - 冲突裁决二选一（保留本体版本/采用通道版本）
+ok - 采用通道版本时原来源留痕 previous_source
+ok - 裁决写审计 channel_conflict_resolved
+ok - 裁决后冲突闭环不再重复弹出
+ok - 来源中性化纪律：模块无参考产品名
+ok - schema 含冲突表
+ok - 冲突表防重复记录
+ok - lib.rs 注册 cmd_list_channel_pending_items
+ok - lib.rs 注册 cmd_confirm_channel_facts
+ok - lib.rs 注册 cmd_list_channel_conflicts
+ok - lib.rs 注册 cmd_resolve_channel_conflict
+ok - 通道卡有「待确认进本体」入口
+ok - 面板拉真实待确认条目
+ok - 面板确认走真实命令
+ok - 面板列真实冲突
+ok - 裁决两路径真实调用
+ok - 前端 fact 输入限长与后端一致
+ok - 语言键齐备（7 语言值）：通道数据进本体
+ok - 语言键齐备（7 语言值）：待确认进本体
+ok - 语言键齐备（7 语言值）：待确认条目
+ok - 语言键齐备（7 语言值）：确认所选进本体
+ok - 语言键齐备（7 语言值）：冲突待裁决
+ok - 语言键齐备（7 语言值）：保留本体版本
+ok - 语言键齐备（7 语言值）：采用通道版本
+ok - 语言键齐备（7 语言值）：裁决
+ok - 语言键齐备（7 语言值）：暂无待确认条目——先同步数据
+ok - 语言键齐备（7 语言值）：暂无待裁决冲突
+ok - 语言键齐备（7 语言值）：已按既有版本保留
+ok - 语言键齐备（7 语言值）：已采用通道版本
+ok - 语言键齐备（带参数）：已确认 %1 条，跳过 %2 条
+ok - 语言键齐备（带参数）：有 %1 条同名冲突待裁决
+ok - 语言键齐备（带参数）：本体已有来自 %1 的同名事实
+ok - 语言键齐备（带参数）：勾选后可修改进入本体的表述
+ok - 前端实际使用键：确认所选进本体
+ok - 前端实际使用键：待确认进本体
+ok - 前端实际使用键：通道数据进本体
+ok - 前端实际使用键：冲突待裁决
+
+channel-ontology contract: all assertions passed
