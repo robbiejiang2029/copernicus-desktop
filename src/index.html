@@ -755,6 +755,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       <div class="settings-section">
         <h2>连接器</h2>
         <p>连接你导出的标准日历或邮件文件夹。数据只在本机整理，成果会进入助手与个人本体。</p>
+        <div id="connector-autoscan" aria-live="polite" style="margin-bottom:10px"></div>
         <div id="connector-preset-catalog" class="preset-catalog" aria-live="polite"></div>
         <!-- 哲学⑧：ICS/EML 文件类连接器是技术参数路径，收进高级设置；主路径是预设卡片点选 -->
         <details id="connector-advanced" style="margin-top:10px">
@@ -891,7 +892,8 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       <div class="settings-section">
         <h2>🧹 Agent 磁盘清理</h2>
         <p style="font-size:12px;color:var(--muted);margin-bottom:10px">扫描 Agent 工作区与你授权过的目录里的垃圾文件（临时文件、包缓存、旧日志、重复下载等）。清理=先移入隔离区，此时不释放磁盘空间，30 天后真删才真正释放；安全类可以立即真删。误删可随时从清理历史恢复。</p>
-        <button class="btn btn-primary" id="cleaner-scan-button" onclick="runCleanerScan()">扫描垃圾文件</button>
+        <div id="cleaner-status" aria-live="polite" style="font-size:12px;color:var(--muted);margin-bottom:8px"></div>
+        <button class="btn btn-primary" id="cleaner-scan-button" onclick="runCleanerScan()">扫描垃圾文件</button> <button class="btn" id="cleaner-reclaim-button" onclick="reclaimExpiredCleaner()">回收隔离区到期文件</button>
         <div id="cleaner-scan-summary" aria-live="polite" style="margin-top:8px;font-size:12px;color:var(--muted)"></div>
         <div id="cleaner-list" style="margin-top:10px"></div>
         <div id="cleaner-complete" aria-live="polite" style="margin-top:10px;font-size:12px"></div>
@@ -1231,7 +1233,7 @@ async function loadAll() {
     loadOntologyRejections(),
     loadSecretaryDrafts(),
     loadConnectorInsights(),
-    loadConnectorConfigs(),
+    loadConnectorConfigs(), loadConnectorAutoscan(), loadCleanerStatus(),
     loadChannelConfigs(),
     loadConnectionOverview(),
     loadPermissionCapabilities(),
@@ -3080,6 +3082,61 @@ async function vacuumDatabase() {
   btn.disabled = false;
 }
 // ── Agent 磁盘清理（M1：规则扫描+隔离区；隔离≠释放空间，文案诚实） ──────────
+
+async function loadConnectorAutoscan() {
+  const el = document.getElementById('connector-autoscan');
+  if (!el) return;
+  try {
+    const data = await invoke('cmd_connector_autoscan');
+    const items = data.items || [];
+    el.innerHTML = '';
+    const head = document.createElement('div');
+    head.style.cssText = 'font-size:12px;color:var(--muted);margin-bottom:6px';
+    head.textContent = items.length ? uiText('已自动扫描本机：能拿到的已一次扫完，下面点一次授权即可，不用输入任何东西。') : uiText('已自动扫描本机，暂未发现可直接连接的日历/邮件文件夹。');
+    el.append(head);
+    for (const item of items) {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line,#eee);font-size:12px;flex-wrap:wrap';
+      const text = document.createElement('span');
+      text.style.cssText = 'flex:1;min-width:200px;overflow-wrap:anywhere';
+      text.textContent = `${item.name}${item.count != null ? ` · ${item.count} ${uiText('项')}` : ''} · ${item.note}`;
+      row.append(text);
+      if (item.needs_authorization) {
+        const btn = document.createElement('button');
+        btn.className = 'btn btn-primary';
+        btn.textContent = uiText('一次授权连接');
+        btn.onclick = async () => {
+          btn.disabled = true;
+          try {
+            const saved = await invoke('cmd_save_connector_config', { config: { id:'', name:item.name, kind:item.kind, path:item.path, space:'work', enabled:true } });
+            await invoke('cmd_test_connector_config', { id: saved.id });
+            showToast(`${item.name} ${uiText('已连接')}`);
+            await Promise.all([loadConnectorConfigs(), loadConnectionOverview()]);
+          } catch (error) { showToast(uiText('连接失败：') + error); btn.disabled = false; }
+        };
+        row.append(btn);
+      }
+      el.append(row);
+    }
+  } catch (error) { el.textContent = uiText('自动扫描失败：') + error; }
+}
+async function loadCleanerStatus() {
+  const el = document.getElementById('cleaner-status');
+  if (!el) return;
+  try {
+    const st = await invoke('cmd_cleaner_status');
+    el.textContent = `${uiText('隔离区占用')} ${formatBytes(st.quarantine_bytes || 0)}${st.expired_count ? ` · ${st.expired_count} ${uiText('项已超过 30 天，可回收释放')} ${formatBytes(st.expired_bytes || 0)}` : ''} · ${uiText('隔离不释放空间，到期回收真删才释放')}`;
+  } catch (_) { el.textContent = ''; }
+}
+async function reclaimExpiredCleaner() {
+  if (!confirm(uiText('确认回收隔离区中超过 30 天的文件？真删后不可恢复，完成后才真正释放磁盘空间。'))) return;
+  try {
+    const out = await invoke('cmd_cleaner_reclaim_expired');
+    showToast(`${uiText('已回收')} ${out.reclaimed_count || 0} ${uiText('项，实际释放')} ${formatBytes(out.freed_bytes || 0)}`);
+    await loadCleanerStatus();
+  } catch (error) { showToast(uiText('回收失败：') + error); }
+}
+
 let cleanerItems = [];
 const cleanerCategoryNames = {
   temp: '临时文件', cache: '包管理缓存', build: '构建产物', log: '旧日志',

@@ -1108,6 +1108,118 @@ pub async fn cmd_list_cleaner_history(
     list_history(&db, limit.unwrap_or(50))
 }
 
+// ── 水位与自动回收（#15 后续）──────────────────────────────────────────────
+/// 隔离区水位：占用字节、到期（>30天）可回收字节/件数。只统计真实存在文件。
+pub fn cleaner_status(db: &Connection, trash_root: &Path) -> Result<serde_json::Value, String> {
+    let cutoff = (chrono::Utc::now() - chrono::Duration::days(30)).to_rfc3339();
+    let mut stmt = db
+        .prepare("SELECT dest_path,bytes,at FROM cleaner_history WHERE action='quarantine'")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    let (mut total, mut expired_bytes, mut expired_count) = (0i64, 0i64, 0i64);
+    for (dest, bytes, at) in rows {
+        if Path::new(&dest).exists() && Path::new(&dest).starts_with(trash_root) {
+            total += bytes;
+            if at < cutoff {
+                expired_bytes += bytes;
+                expired_count += 1;
+            }
+        }
+    }
+    Ok(
+        serde_json::json!({"quarantine_bytes":total,"expired_bytes":expired_bytes,
+        "expired_count":expired_count,"retention_days":30,
+        "honest_note":"隔离区占用仍在磁盘上；到期回收真删后才释放空间"}),
+    )
+}
+
+/// 自动回收：只真删隔离区内超过 30 天的条目，逐项校验路径在隔离区内。
+pub fn reclaim_expired(
+    db: &mut Connection,
+    trash_root: &Path,
+) -> Result<serde_json::Value, String> {
+    let cutoff = (chrono::Utc::now() - chrono::Duration::days(30)).to_rfc3339();
+    let now = chrono::Utc::now().to_rfc3339();
+    let rows: Vec<(String, String, i64)> = {
+        let mut stmt = db.prepare(
+            "SELECT item_path,dest_path,bytes FROM cleaner_history WHERE action='quarantine' AND at<?1")
+            .map_err(|e| e.to_string())?;
+        let v = stmt
+            .query_map([&cutoff], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        v
+    };
+    let (mut freed, mut count) = (0i64, 0i64);
+    let mut errors = Vec::new();
+    for (item, dest, bytes) in rows {
+        let dp = Path::new(&dest);
+        if !dp.starts_with(trash_root) {
+            errors.push(serde_json::json!({"path":dest,"error":"不在隔离区内，拒绝删除"}));
+            continue;
+        }
+        if !dp.exists() {
+            continue;
+        }
+        let res = if dp.is_dir() {
+            std::fs::remove_dir_all(dp)
+        } else {
+            std::fs::remove_file(dp)
+        };
+        match res {
+            Ok(()) => {
+                freed += bytes;
+                count += 1;
+                let _ = db.execute("INSERT INTO cleaner_history(id,batch_id,action,item_path,dest_path,bytes,at,audit_id) VALUES(?1,'','reclaim_expired',?2,?3,?4,?5,'')",
+                    rusqlite::params![uuid::Uuid::new_v4().to_string(), item, dest, bytes, now]);
+                let _ = db.execute("UPDATE cleaner_candidates SET status='purged' WHERE path=?1 AND status='quarantined'", [&item]);
+            }
+            Err(e) => errors.push(serde_json::json!({"path":dest,"error":e.to_string()})),
+        }
+    }
+    let _ = db.execute("INSERT INTO audit_logs(id,event,detail,risk,created_at) VALUES(?1,'cleaner_reclaim_expired',?2,'L1',?3)",
+        rusqlite::params![uuid::Uuid::new_v4().to_string(), format!("reclaimed={count}; freed_bytes={freed}"), now]);
+    Ok(
+        serde_json::json!({"reclaimed_count":count,"freed_bytes":freed,"errors":errors,
+        "honest_note":"只真删了隔离区内超过 30 天的条目，以上为实际释放空间"}),
+    )
+}
+
+#[tauri::command]
+pub async fn cmd_cleaner_status(app: AppHandle) -> Result<serde_json::Value, String> {
+    let daemon = app.state::<crate::daemon::Daemon>();
+    let trash = daemon
+        .db_path
+        .parent()
+        .map(|p| p.join("cleaner_trash"))
+        .ok_or("无法确定隔离区目录")?;
+    let db = daemon.db.lock().unwrap();
+    cleaner_status(&db, &trash)
+}
+
+#[tauri::command]
+pub async fn cmd_cleaner_reclaim_expired(app: AppHandle) -> Result<serde_json::Value, String> {
+    let daemon = app.state::<crate::daemon::Daemon>();
+    let trash = daemon
+        .db_path
+        .parent()
+        .map(|p| p.join("cleaner_trash"))
+        .ok_or("无法确定隔离区目录")?;
+    let mut db = daemon.db.lock().unwrap();
+    reclaim_expired(&mut db, &trash)
+}
+
 // ── 测试 ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]

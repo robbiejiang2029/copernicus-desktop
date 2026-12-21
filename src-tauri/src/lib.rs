@@ -1,3 +1,4 @@
+pub mod autoscan;
 pub mod brain;
 pub mod channel_ontology;
 pub mod cloud_presets;
@@ -244,6 +245,9 @@ pub fn run() {
             disk_cleaner::cmd_cleaner_purge,
             disk_cleaner::cmd_cleaner_restore,
             disk_cleaner::cmd_list_cleaner_history,
+            disk_cleaner::cmd_cleaner_status,
+            disk_cleaner::cmd_cleaner_reclaim_expired,
+            autoscan::cmd_connector_autoscan,
             router::cmd_cloud_profile,
             brain::cmd_search_ontology,
             brain::cmd_search_document_text,

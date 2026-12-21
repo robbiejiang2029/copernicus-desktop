@@ -31,7 +31,8 @@ impl FromStr for TaskStatus {
         Ok(match s {
             "running" => TaskStatus::Running,
             "wait_approval" => TaskStatus::WaitApproval,
-            "done" => TaskStatus::Done,
+            // B12：历史 CLI 任务曾写 completed，与枚举 done 不一致；读侧兼容旧行，写侧已统一 done。
+            "done" | "completed" => TaskStatus::Done,
             "failed" => TaskStatus::Failed,
             "cancelled" => TaskStatus::Cancelled,
             _ => TaskStatus::Pending,

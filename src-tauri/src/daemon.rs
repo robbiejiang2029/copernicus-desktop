@@ -706,6 +706,12 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
         "UPDATE settings SET value='work' WHERE key='workMode' AND value='focus'",
         [],
     )?;
+    // B12：CLI 任务终态曾写 completed，与 TaskStatus 枚举 done 不一致，
+    // 导致列表回退 pending、统计漏计、不可删除。存量行统一归一为 done。
+    let _ = conn.execute(
+        "UPDATE tasks SET status='done' WHERE status='completed'",
+        [],
+    );
     let _ = conn.execute("ALTER TABLE approvals ADD COLUMN task_id TEXT", []);
     let _ = conn.execute("ALTER TABLE approvals ADD COLUMN decision TEXT", []);
     let _ = conn.execute("ALTER TABLE approvals ADD COLUMN payload TEXT", []);
@@ -4463,6 +4469,122 @@ fn show_main(handle: &AppHandle) {
 
 // ── Commands ──────────────────────────────────────────────────────────────────
 
+/// B3 真暂停/真停止：执行路径必须查任务行标志，不能只写标志假装停了。
+/// Run=可执行；Paused=用户暂停（执行路径等待恢复，不发模型调用）；
+/// Stopped=已停止/已结束/任务不存在（执行路径立即放弃，不再计费）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TaskExecutionGate {
+    Run,
+    Paused,
+    Stopped,
+}
+
+fn task_execution_gate(db: &Connection, id: &str, space: &str) -> TaskExecutionGate {
+    let row = db
+        .query_row(
+            "SELECT status,paused FROM tasks WHERE id=?1 AND space=?2",
+            rusqlite::params![id, space],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? != 0)),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    match row {
+        Some((status, paused)) if task_is_active(&status) => {
+            if paused {
+                TaskExecutionGate::Paused
+            } else {
+                TaskExecutionGate::Run
+            }
+        }
+        _ => TaskExecutionGate::Stopped,
+    }
+}
+
+/// 轮询任务标志直到执行被打断：停止必打断；暂停是否打断由调用方决定
+/// （模型任务暂停打断后等恢复重跑；CLI 进程暂停不打断，见 run_cli_adapter）。
+async fn wait_task_interrupted(
+    app: AppHandle,
+    task_id: String,
+    space: String,
+    interrupt_on_pause: bool,
+) -> TaskExecutionGate {
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let gate = {
+            let daemon = app.state::<Daemon>();
+            let db = daemon.db.lock().unwrap();
+            task_execution_gate(&db, &task_id, &space)
+        };
+        match gate {
+            TaskExecutionGate::Stopped => return gate,
+            TaskExecutionGate::Paused if interrupt_on_pause => return gate,
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod trust_gate_tests {
+    use super::{finish_agent_task, init_schema, task_execution_gate, TaskExecutionGate};
+    use rusqlite::Connection;
+
+    fn db_with_task(status: &str, paused: i64) -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        db.execute(
+            "INSERT INTO tasks(id,space,title,status,paused,created_at,updated_at) VALUES('t1','work','任务',?1,?2,'now','now')",
+            rusqlite::params![status, paused],
+        )
+        .unwrap();
+        db
+    }
+
+    #[test]
+    fn execution_gate_reflects_pause_and_stop_flags() {
+        // B3：执行路径闸门必须真实反映暂停/停止标志。
+        assert_eq!(
+            task_execution_gate(&db_with_task("running", 0), "t1", "work"),
+            TaskExecutionGate::Run
+        );
+        assert_eq!(
+            task_execution_gate(&db_with_task("running", 1), "t1", "work"),
+            TaskExecutionGate::Paused
+        );
+        assert_eq!(
+            task_execution_gate(&db_with_task("cancelled", 0), "t1", "work"),
+            TaskExecutionGate::Stopped
+        );
+        assert_eq!(
+            task_execution_gate(&db_with_task("done", 0), "t1", "work"),
+            TaskExecutionGate::Stopped
+        );
+        // 异空间/不存在一律 Stopped，不误执行。
+        assert_eq!(
+            task_execution_gate(&db_with_task("running", 0), "t1", "life"),
+            TaskExecutionGate::Stopped
+        );
+    }
+
+    #[test]
+    fn completed_terminal_status_is_normalized_to_done() {
+        // B12：写侧归一 + 存量迁移，终态只认 done。
+        let db = db_with_task("running", 0);
+        finish_agent_task(&db, "t1", "completed", "结果");
+        let status: String = db
+            .query_row("SELECT status FROM tasks WHERE id='t1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(status, "done");
+        db.execute("UPDATE tasks SET status='completed' WHERE id='t1'", [])
+            .unwrap();
+        init_schema(&db);
+        let status: String = db
+            .query_row("SELECT status FROM tasks WHERE id='t1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(status, "done", "存量 completed 行应被迁移归一");
+    }
+}
+
 fn spawn_task_execution(
     app: AppHandle,
     task_id: String,
@@ -4498,16 +4620,53 @@ fn spawn_task_execution(
                 return;
             }
         }
-        let sys_prompt = { employee_system_prompt(&employee, &assistant_mode) };
-        let (route, result) = {
-            let daemon = app.state::<Daemon>();
-            let router = daemon.router.lock().await;
-            let history = [
-                ("system".into(), sys_prompt),
-                ("user".into(), format!("用户的指令：{input}")),
-            ];
-            let route = router.route_for(&history, risk.as_str()).to_string();
-            (route, router.chat_with_risk(&history, risk.as_str()).await)
+        // B3：派发前与模型调用中都查暂停/停止标志。暂停=不发调用等恢复；
+        // 调用中暂停/停止=丢弃在途请求（真打断，不再等它跑完计费），
+        // 暂停恢复后重新执行，停止则直接放弃、结果不覆盖 cancelled。
+        let (route, result) = loop {
+            loop {
+                let gate = {
+                    let daemon = app.state::<Daemon>();
+                    let db = daemon.db.lock().unwrap();
+                    task_execution_gate(&db, &task_id, &space)
+                };
+                match gate {
+                    TaskExecutionGate::Run => break,
+                    TaskExecutionGate::Stopped => return,
+                    TaskExecutionGate::Paused => {
+                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    }
+                }
+            }
+            let sys_prompt = employee_system_prompt(&employee, &assistant_mode);
+            let execution = async {
+                let daemon = app.state::<Daemon>();
+                let router = daemon.router.lock().await;
+                let history = [
+                    ("system".into(), sys_prompt),
+                    ("user".into(), format!("用户的指令：{input}")),
+                ];
+                let route = router.route_for(&history, risk.as_str()).to_string();
+                (route, router.chat_with_risk(&history, risk.as_str()).await)
+            };
+            tokio::select! {
+                finished = execution => break finished,
+                gate = wait_task_interrupted(app.clone(), task_id.clone(), space.clone(), true) => {
+                    let daemon = app.state::<Daemon>();
+                    let db = daemon.db.lock().unwrap();
+                    write_audit(
+                        &db,
+                        "task_execution_interrupted",
+                        &format!("task_id={task_id}; gate={gate:?}; 在途模型请求已丢弃"),
+                        &risk,
+                    );
+                    if gate == TaskExecutionGate::Stopped {
+                        return;
+                    }
+                    // Paused：回到等待循环，恢复后重新执行原指令。
+                    continue;
+                }
+            }
         };
         let now = chrono::Utc::now().to_rfc3339();
         let (status, result_text) = match result {
@@ -8329,6 +8488,12 @@ fn start_agent_task(
 }
 
 fn finish_agent_task(db: &Connection, task_id: &str, status: &str, result: &str) {
+    // B12：终态枚举只认 done；completed 一律归一，防生产方再写出假状态。
+    let status = if status == "completed" {
+        "done"
+    } else {
+        status
+    };
     let _ = db.execute(
         // 状态闸门：任务已被用户停止（cancelled）时，迟到的进程结果
         // 不再覆盖用户可见的停止状态。
@@ -9049,17 +9214,40 @@ async fn run_cli_adapter(
         )?;
         (task_id, space)
     };
-    let output = timeout(
-        Duration::from_secs(30),
-        Command::new(&executable)
-            .args(&args)
-            .current_dir(&workspace)
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await;
+    // B3 真停止：用户停止任务时丢弃在途进程 future，kill_on_drop 随之
+    // 终止子进程，不再等它跑满 30 秒。暂停不打断 CLI（进程无恢复点，
+    // 暂停标志在模型任务路径生效；此处如实只接停止）。
+    let output = tokio::select! {
+        finished = timeout(
+            Duration::from_secs(30),
+            Command::new(&executable)
+                .args(&args)
+                .current_dir(&workspace)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+                .kill_on_drop(true)
+                .output(),
+        ) => Some(finished),
+        _gate = wait_task_interrupted(app.clone(), task_id.clone(), task_space.clone(), false) => None,
+    };
+    let Some(output) = output else {
+        let daemon = app.state::<Daemon>();
+        let db = daemon.db.lock().unwrap();
+        // 进程真实启动过，预算如实累加；任务行已是 cancelled，不覆盖。
+        record_agent_run(&db, id);
+        write_audit(
+            &db,
+            "cli_execution_stopped",
+            &format!("adapter_id={id}; task_id={task_id}; 用户停止，子进程已终止"),
+            &risk,
+        );
+        app.emit(
+            "task-updated",
+            serde_json::json!({"id": task_id, "status": "cancelled", "space": task_space, "deferred": false}),
+        )
+        .ok();
+        return Err("任务已停止，CLI 进程已终止".into());
+    };
     let (stdout, stderr, exit_code, timed_out) = match output {
         Ok(Ok(out)) => (
             String::from_utf8_lossy(&out.stdout[..out.stdout.len().min(64 * 1024)]).into_owned(),
@@ -9094,7 +9282,7 @@ async fn run_cli_adapter(
         ("cancelled", "执行超过 30 秒，进程已终止".to_string())
     } else {
         (
-            "completed",
+            "done",
             format!(
                 "退出码 {exit_code:?}\n{}",
                 if stdout.is_empty() {
