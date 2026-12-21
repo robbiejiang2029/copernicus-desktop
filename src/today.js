@@ -27,7 +27,7 @@ async function editProgress(selectedId = '') {
     projectSelect.onchange();
     progressDialog.showModal();
     (selectedId ? projectNext : projectName).focus();
-  } catch (error) { showToast(uiText('打开项目失败：') + error); }
+  } catch (error) { showToast(uiText('打开项目失败：') + humanError(error)); }
 }
 
 projectSelect.onchange = () => {
@@ -56,7 +56,7 @@ document.getElementById('progress-form').onsubmit = async event => {
     await refreshToday();
     showToast(uiText('已保存项目进度'));
   } catch (error) {
-    if (version === editorVersion) document.getElementById('progress-error').textContent = String(error);
+    if (version === editorVersion) document.getElementById('progress-error').textContent = humanError(error);
   } finally { event.submitter.disabled = false; }
 };
 
@@ -179,7 +179,10 @@ function guideCard(icon, title, body, actionLabel, onClick) {
   card.append(head, p, btn);
   return card;
 }
-function renderGuide({ approvals, connectors, cleanerCount }) {
+function renderGuide({ approvals, connectors, cleanerCount, failed = {} }) {
+  // 失败态不冒充空状态（界面六轮 T2）：读不到就说读不到+给重试，
+  // 不能告诉已连接的用户「还没连接」、有待拍板却显示「没有」。
+  const failBody = () => uiText('暂时读不到，不代表没有。点重试再看。');
   const guide = document.getElementById('day-guide');
   if (!guide) return;
   guide.replaceChildren();
@@ -189,23 +192,23 @@ function renderGuide({ approvals, connectors, cleanerCount }) {
   grid.className = 'guide-grid';
   grid.append(
     guideCard('approvals', uiText('待你拍板'),
-      approvals > 0 ? approvals + ' ' + uiText('项等你决定') : uiText('没有待拍板事项'),
-      uiText('去看看'), () => {
+      failed.approvals ? failBody() : approvals > 0 ? approvals + ' ' + uiText('项等你决定') : uiText('没有待拍板事项'),
+      failed.approvals ? uiText('重试') : uiText('去看看'), failed.approvals ? refreshToday : () => {
         switchView('panel');
         loadApprovals();
         document.getElementById('approval-list-panel')?.scrollIntoView({block:'nearest'});
       }),
     guideCard('connect', uiText('连接邮箱和日历'),
-      connectors > 0 ? connectors + ' ' + uiText('个连接已配置') : uiText('还没有连接邮箱和日历'),
-      uiText('去连接'), () => {
+      failed.connectors ? failBody() : connectors > 0 ? connectors + ' ' + uiText('个连接已配置') : uiText('还没有连接邮箱和日历'),
+      failed.connectors ? uiText('重试') : uiText('去连接'), failed.connectors ? refreshToday : () => {
         switchView('settings');
         const group = document.getElementById('settings-group-connect');
         if (group) group.open = true;
         document.getElementById('connector-preset-catalog')?.scrollIntoView({block:'center'});
       }),
     guideCard('cleaner', uiText('AI 智能清理 Agent 产生的垃圾'),
-      cleanerCount > 0 ? cleanerCount + ' ' + uiText('项候选等你确认') : uiText('还没有扫描结果，先扫一遍看看'),
-      uiText('去清理'), () => {
+      failed.cleaner ? failBody() : cleanerCount > 0 ? cleanerCount + ' ' + uiText('项候选等你确认') : uiText('还没有扫描结果，先扫一遍看看'),
+      failed.cleaner ? uiText('重试') : uiText('去清理'), failed.cleaner ? refreshToday : () => {
         switchView('settings');
         const group = document.getElementById('settings-group-privacy');
         if (group) group.open = true;
@@ -235,10 +238,15 @@ async function refreshToday() {
   renderGuide({
     approvals: approvals.value?.length || 0,
     connectors: connectors.value?.length || 0,
-    cleanerCount: Array.isArray(cleanerItems) ? cleanerItems.length : 0
+    cleanerCount: Array.isArray(cleanerItems) ? cleanerItems.length : 0,
+    failed: {
+      approvals: approvals.status === 'rejected',
+      connectors: connectors.status === 'rejected',
+      cleaner: cleaner.status === 'rejected'
+    }
   });
   // 连接引导：还没有任何连接器时，今天页给出唯一的入口（哲学⑧：不用去设置页里翻）
-  if (!(connectors.value || []).length) {
+  if (connectors.status === 'fulfilled' && !(connectors.value || []).length) {
     dayRow(uiText('连接'), uiText('把日历、邮箱接入哥白尼，成果进对话与本体'), uiText('去连接'), () => {
       switchView('settings');
       const group = document.getElementById('settings-group-connect');
@@ -269,7 +277,7 @@ async function refreshToday() {
           showToast(uiText('任务已恢复，原指令不变'));
           await refreshToday();
         } catch (error) {
-          showToast(uiText('恢复失败：') + error);
+          showToast(uiText('恢复失败：') + humanError(error));
         }
       };
       dayItems.append(button);
@@ -301,7 +309,7 @@ async function refreshToday() {
   for (const task of (tasks.value || []).slice(0, 3 - dayItems.childElementCount)) {
     dayRow(taskLabel(task.status), task.title, uiText('查看任务'), () => showTaskResult(task.id));
   }
-  if ([messages,tasks,approvals,progress,carryover,nightly,connectors].some(item => item.status === 'rejected')) {
+  if ([messages,tasks,approvals,progress,carryover,nightly,connectors,cleaner].some(item => item.status === 'rejected')) {
     dayRow(uiText('加载失败'), uiText('部分记录暂时无法读取'), uiText('重试'), refreshToday);
   } else if (!dayItems.childElementCount && !progressEntries.length) {
     const example = {

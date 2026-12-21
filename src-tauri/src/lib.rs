@@ -56,7 +56,12 @@ pub fn run() {
             let d = daemon::Daemon::new(&handle);
             // 派活无终态修复：清扫上次退出遗留的 running 任务。
             block8::sweep_orphan_running_tasks(&d.db.lock().unwrap());
+            // 审批超时默认拒绝：软件没开着期间到期的，启动第一件事清扫
+            // 落为「没答应，不做了」，审批箱汇总告知，绝不默认同意。
+            daemon::sweep_expired_approvals(&d.db.lock().unwrap(), &chrono::Utc::now());
             app.manage(d);
+            // 运行期间每分钟清扫过期审批。
+            daemon::spawn_approval_timeout_sweep(handle.clone());
 
             // 启动后自动补跑增量语义索引（延迟 45s 给本机 AI 自动唤醒留时间；
             // 无待索引文档时静默退出，Embedding 不可用时如实发事件）。
@@ -144,6 +149,8 @@ pub fn run() {
             daemon::cmd_get_pending_approvals,
             daemon::cmd_get_audit_logs,
             daemon::cmd_resolve_approval,
+            daemon::cmd_get_timed_out_approvals,
+            daemon::cmd_reapply_approval,
             daemon::cmd_request_action,
             daemon::cmd_register_cli_adapter,
             daemon::cmd_list_cli_adapters,
@@ -262,6 +269,7 @@ pub fn run() {
             brain::cmd_search_document_text,
             semantic::cmd_build_semantic_index,
             semantic::cmd_semantic_search,
+            updater::cmd_get_app_version,
             updater::cmd_check_update,
             updater::cmd_install_update,
             version_gate::cmd_get_version_gate,

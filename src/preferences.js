@@ -3,9 +3,44 @@ const localeNames = ['简体中文','繁體中文','English','日本語','한국
 const rootElement = document.documentElement;
 function uiText(key) {
   const column = locales.indexOf(rootElement.lang) - 1;
+  // 精确键优先：带前导空格的片段键（如 ' 次 · 未设上限'）trim 后查不到会漏译（六轮截图抓到）
+  const exact = translations[key]?.[column];
+  if (exact) return exact;
   const value = translations[key.trim()]?.[column];
   return value ? key.replace(key.trim(), () => value) : key;
 }
+
+// 错误说人话（界面六轮 C3/L4）：原始报错（Rust/网络/Error: mock）不直接上屏，
+// 按类型映射成「发生了什么 + 下一步怎么办」；后端已写好的人话中文原样保留；
+// 原始信息进 console 供报障，不丢。
+function humanError(error) {
+  const raw = String((error && error.message) || error || '').trim();
+  if (raw) console.error('[copernicus]', raw);
+  const rules = [
+    [/mock|__TAURI__|invoke|后端未就绪|后端通道不可用|后端命令不可用|not ready/i,
+     '本机后端还没就绪。稍等几秒再试；一直这样就重启哥白尼。'],
+    [/permission denied|unauthorized|forbidden|\b401\b|\b403\b|没有权限|无权限|未授权/i,
+     '没有权限做这件事。可以去设置里检查授权，授权后再试。'],
+    [/no space|disk full|空间不足|磁盘已满/i,
+     '磁盘空间不够了。先清理一些空间，再试一次。'],
+    [/resource busy|being used|locked|占用|锁定/i,
+     '文件正被别的程序占用。关掉占用它的程序，再试一次。'],
+    [/already exists|已存在/i,
+     '已经有同名的了，换个名字或先处理已有的。'],
+    [/not found|no such file|enoent|不存在|找不到/i,
+     '找不到要用的文件或记录，可能已被移动或删除。刷新一下再试。'],
+    [/network|fetch|timeout|timed out|econn|connection|连接失败|连接被|无法连接|11434|ollama/i,
+     '没连上需要的服务。检查网络，或确认本机 AI 已启动，再试一次。'],
+    [/invalid|parse|格式|解析失败/i,
+     '这份内容格式不对，换一份或检查后再试。'],
+  ];
+  for (const [pattern, key] of rules) if (pattern.test(raw)) return uiText(key);
+  // 后端已写好的人话（短中文、无技术痕迹）原样给用户，不二次加工。
+  if (/[\u4e00-\u9fff]/.test(raw) && raw.length <= 90 &&
+      !/Error:|panic|\.rs:\d|:\d+:\d+|[A-Za-z]:\\|\/(usr|home|Users)\//.test(raw)) return raw;
+  return uiText('这一步没成功，稍后再试一次。');
+}
+window.humanError = humanError;
 
 function setAppearance() {
   const theme = localStorage.getItem('copernicus.theme') === 'silver' ? 'silver' : 'mint';
@@ -72,11 +107,33 @@ document.addEventListener('DOMContentLoaded', () => {
   setLanguage();
 });
 
-// Footer version follows the release version (index.html is too large to patch via API).
-document.addEventListener('DOMContentLoaded', () => {
+// 版本号显示（2026-12-22 robbie：界面中间加版本号）：顶栏正中徽标 +
+// 设置页脚，数值都从后端打包元数据读（cmd_get_app_version），前端不写死；
+// 读不到就不显示，绝不冒充一个版本号。index.html 太大走 API 补丁不便，
+// 徽标由这里创建、样式在 design-system.css。
+document.addEventListener('DOMContentLoaded', async () => {
+  const topbar = document.getElementById('topbar');
+  if (!topbar) return;
+  const badge = document.createElement('span');
+  badge.id = 'app-version';
+  badge.hidden = true;
+  topbar.append(badge);
+  let version = '';
+  try {
+    version = await window.__TAURI__.core.invoke('cmd_get_app_version');
+  } catch (_) { return; }
+  if (!version) return;
+  const label = () => {
+    badge.textContent = 'v' + version;
+    badge.title = uiText('当前版本 v') + version;
+    badge.setAttribute('aria-label', uiText('当前版本 v') + version);
+  };
+  label();
+  badge.hidden = false;
+  window.addEventListener('languagechange-ui', label);
   document.querySelectorAll('p').forEach(el => {
     if (el.textContent.includes('Copernicus 0.6.0')) {
-      el.textContent = el.textContent.replace('Copernicus 0.6.0', 'Copernicus 0.6.1');
+      el.textContent = el.textContent.replace('Copernicus 0.6.0', 'Copernicus ' + version);
     }
   });
 });
@@ -135,7 +192,16 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     relabel();
   };
-  move();
-  const timer = setInterval(() => { move(); if (dock.children.length >= 9) clearInterval(timer); }, 300);
-  setTimeout(() => clearInterval(timer), 10000);
+  // dock 实测高度写进 CSS 变量（界面六轮 G1）：英文/窄屏 dock 变高时，
+  // 各页底部留白跟着实测走，不再靠写死 124/148px 猜。
+  const measure = () => {
+    const h = dock.getBoundingClientRect().height;
+    if (h > 0) document.documentElement.style.setProperty('--dock-h', Math.ceil(h) + 'px');
+  };
+  if (typeof ResizeObserver === 'function') new ResizeObserver(measure).observe(dock);
+  window.addEventListener('resize', measure);
+  window.addEventListener('languagechange-ui', () => requestAnimationFrame(measure));
+  move(); measure();
+  const timer = setInterval(() => { move(); measure(); if (dock.children.length >= 9) clearInterval(timer); }, 300);
+  setTimeout(() => { clearInterval(timer); measure(); }, 10000);
 });

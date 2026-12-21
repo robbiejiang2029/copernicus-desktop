@@ -168,7 +168,7 @@ function parseCloudPaste(text) {
       setModelOptions(ids, field('model').value);
       status.textContent = uiText('已获取模型列表，点选一个模型：') + ids.length;
     } catch (error) {
-      status.textContent = String(error);
+      status.textContent = humanError(error);
     } finally {
       button.disabled = false;
     }
@@ -218,7 +218,7 @@ function parseCloudPaste(text) {
       updateStatusBar(await invoke('cmd_get_state'));
     } catch (error) {
       active.value = previous;
-      status.textContent = uiText(String(error));
+      status.textContent = humanError(error);
     } finally {
       active.disabled = false;
       for (const el of editor.elements) el.disabled = false;
@@ -239,5 +239,5 @@ function parseCloudPaste(text) {
     if (active.options.length) active.options[0].text = uiText('仅本机');
     if (list.options.length) list.options[0].text = uiText('新增配置');
   });
-  refresh().catch(error => { status.textContent = String(error); });
+  refresh().catch(error => { status.textContent = humanError(error); });
 })();

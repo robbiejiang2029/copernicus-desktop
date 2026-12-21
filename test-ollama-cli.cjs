@@ -37,7 +37,7 @@ ok(html.includes("invoke('cmd_install_ollama_cli'"), '前端未接安装命令')
 ok(html.includes('onclick="installOllamaCli()"'), '设置页缺一键安装按钮');
 ok(html.includes('来自官方 GitHub Release，安装在本机应用数据目录'), '确认框未如实告知来源与目录');
 ok(html.includes("listen('ollama-install-progress'"), '前端未监听安装进度');
-ok(html.includes("uiText('安装失败：') + error"), '安装失败未如实展示');
+ok(html.includes("uiText('安装失败：') + humanError(error)"), '安装失败未如实展示（人话）');
 ok(html.includes('autoWakeLocalModel(false)'), '装好后未自动接入');
 ok(html.includes('id="ollama-install-status"'), '缺安装状态展示区');
 ok(html.includes('id="btn-ollama-cli-install"'), '缺安装按钮 id');

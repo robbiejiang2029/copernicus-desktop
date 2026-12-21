@@ -29,6 +29,7 @@ pub struct InboxItem {
     pub task_id: Option<String>,
     pub created_at: String,
     pub needs_double_confirm: bool,
+    pub expires_at: Option<String>,
 }
 
 /// 统一审批箱：当前空间全部待拍板事项汇到一处（桌面/手机快捷回复同一入口）。
@@ -36,9 +37,11 @@ pub struct InboxItem {
 pub async fn cmd_get_approval_inbox(app: AppHandle) -> Result<Vec<InboxItem>, String> {
     let daemon = app.state::<crate::daemon::Daemon>();
     let db = daemon.db.lock().unwrap();
+    // 读审批箱前先清扫过期：没答应 = 不做，绝不默认同意。
+    crate::daemon::sweep_expired_approvals(&db, &chrono::Utc::now());
     let space = crate::brain::selected_ontology_space(&db);
     let mut stmt = db
-        .prepare("SELECT id,employee,action,detail,risk,task_id,created_at FROM approvals WHERE resolved=0 AND space=?1 ORDER BY CASE risk WHEN 'L3' THEN 0 WHEN 'L2' THEN 1 ELSE 2 END, created_at ASC")
+        .prepare("SELECT id,employee,action,detail,risk,task_id,created_at,expires_at FROM approvals WHERE resolved=0 AND space=?1 ORDER BY CASE risk WHEN 'L3' THEN 0 WHEN 'L2' THEN 1 ELSE 2 END, created_at ASC")
         .map_err(|e| e.to_string())?;
     let items = stmt
         .query_map([space], |r| {
@@ -51,6 +54,7 @@ pub async fn cmd_get_approval_inbox(app: AppHandle) -> Result<Vec<InboxItem>, St
                 task_id: r.get(5)?,
                 created_at: r.get(6)?,
                 needs_double_confirm: r.get::<_, String>(4)? == "L3",
+                expires_at: r.get(7)?,
             })
         })
         .map_err(|e| e.to_string())?

@@ -311,3 +311,35 @@ a{color:var(--text);text-underline-offset:3px}
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none!important;transition:none!important}
 }
+
+/* ── 第六轮（2026-12-22）：dock 遮挡与窄屏（G1/I4）──
+   根因：dock 英文/窄屏换两行变高，写死留白不够，对话页输入行没留白。
+   修法：preferences.js 实测 dock 高度写 --dock-h，各滚动区与输入行按实测留白；
+   窄屏 dock 改单行横滚（不再两行吃屏高），按钮不缩。 */
+:root{--dock-h:56px}
+.day-content,#settings-body,.library-body{padding-bottom:calc(var(--dock-h) + 36px)!important}
+#panel-sidebar{padding-bottom:calc(var(--dock-h) + 28px)}
+#chat-input-row{padding-bottom:calc(var(--dock-h) + 26px)!important}
+#chat-messages{padding-bottom:24px}
+@media(max-width:900px){
+  #fab-dock{flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;
+    width:auto;max-width:calc(100vw - 16px);scrollbar-width:none}
+  #fab-dock::-webkit-scrollbar{display:none}
+  #fab-dock>button{flex:none}
+}
+@media(max-width:760px){
+  /* 窄屏对话页：侧栏在输入行下方，dock 留白同样按实测，不再写死 16px */
+  #chat-input-row{padding-bottom:calc(var(--dock-h) + 26px)!important}
+  #panel-sidebar{max-height:38%}
+}
+
+/* ── 顶栏正中版本号徽标（2026-12-22）──
+   绝对居中于顶栏第一行，不参与 flex 排布，左右控件增减都不挤它；
+   窄屏导航折到第二行时徽标仍在第一行正中。纯展示，不可点。 */
+#topbar{position:relative}
+#app-version{position:absolute;left:50%;top:28px;transform:translate(-50%,-50%);
+  font-size:12px;font-weight:650;letter-spacing:.04em;color:var(--muted);
+  background:var(--surface2);border:1px solid var(--border);border-radius:999px;
+  padding:3px 10px;white-space:nowrap;pointer-events:none;z-index:1}
+#app-version[hidden]{display:none}
+@media(max-width:720px){#app-version{font-size:11.5px;padding:2px 8px}}

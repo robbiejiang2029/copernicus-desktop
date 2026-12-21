@@ -17,6 +17,7 @@
   'use strict';
 
   const WARN_RATIO = 0.8;
+  const T = (s) => (typeof uiText === 'function' ? uiText(s) : s);
 
   function esc(value) {
     return String(value == null ? '' : value).replace(/[&<>"]/g, (c) => ({
@@ -98,7 +99,7 @@
     const reported = records.filter((r) => r.reported);
     const byProvider = {};
     for (const r of reported) {
-      const key = r.provider || r.route || '未知来源';
+      const key = r.provider || r.route || T('未知来源');
       if (!byProvider[key]) {
         byProvider[key] = { provider: key, calls: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0 };
       }
@@ -176,18 +177,18 @@
   // 任何情况下不显示金额、不估算。
   function renderTokenHtml(summary) {
     if (!summary || !summary.reportedCalls) {
-      return '<p class="b9-token-note">token 用量尚未采集到：现在只按可核对的执行次数计量，' +
-        '不显示金额，也不按次数估算 token 或费用。模型调用返回真实 usage 后，这里会按真实数展示。</p>';
+      return '<p class="b9-token-note">' + T('token 用量尚未采集到：现在只按可核对的执行次数计量，不显示金额，也不按次数估算 token 或费用。模型调用返回真实 usage 后，这里会按真实数展示。') + '</p>';
     }
     const coverage = summary.coveragePercent == null ? ''
-      : '（近 30 天成功调用里 ' + summary.reportedCalls + ' / ' + summary.totalCalls +
-        ' 次有真实 usage，覆盖 ' + summary.coveragePercent + '%；没采集到的不估算）';
-    return '<section class="b9-tokens"><h3>近 30 天 token 用量（服务商真实返回）</h3>' +
-      '<div class="b9-row"><span>输入 token</span><strong>' + esc(formatTokens(summary.inputTokens)) + '</strong></div>' +
-      '<div class="b9-row"><span>输出 token</span><strong>' + esc(formatTokens(summary.outputTokens)) + '</strong></div>' +
-      '<div class="b9-row"><span>合计 token</span><strong>' + esc(formatTokens(summary.totalTokens)) + '</strong></div>' +
+      : T('（近 30 天成功调用里 {a} / {b} 次有真实 usage，覆盖 {p}%；没采集到的不估算）')
+          .replace('{a}', summary.reportedCalls).replace('{b}', summary.totalCalls)
+          .replace('{p}', summary.coveragePercent);
+    return '<section class="b9-tokens"><h3>' + T('近 30 天 token 用量（服务商真实返回）') + '</h3>' +
+      '<div class="b9-row"><span>' + T('输入 token') + '</span><strong>' + esc(formatTokens(summary.inputTokens)) + '</strong></div>' +
+      '<div class="b9-row"><span>' + T('输出 token') + '</span><strong>' + esc(formatTokens(summary.outputTokens)) + '</strong></div>' +
+      '<div class="b9-row"><span>' + T('合计 token') + '</span><strong>' + esc(formatTokens(summary.totalTokens)) + '</strong></div>' +
       '<p class="b9-muted">' + esc(coverage) + '</p>' +
-      '<p class="b9-token-note">费用尚未接通：没有带版本的价格表之前不显示金额，也不按 token 估算费用。</p></section>';
+      '<p class="b9-token-note">' + T('费用尚未接通：没有带版本的价格表之前不显示金额，也不按 token 估算费用。') + '</p></section>';
   }
 
   return {

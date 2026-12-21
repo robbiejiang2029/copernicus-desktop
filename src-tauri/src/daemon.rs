@@ -179,6 +179,305 @@ pub struct ApprovalRequest {
     pub risk: String,
     pub created_at: String,
     pub needs_double_confirm: bool,
+    /// 截止时间（RFC3339）：到点没答应 = 不做，绝不默认同意。
+    pub expires_at: Option<String>,
+    pub decision: Option<String>,
+    pub resolved_at: Option<String>,
+}
+
+/// 审批超时默认拒绝（竞品 P0-2）：时长按风险写死，不进设置。
+/// L3 不可逆操作 2 小时，L2 24 小时，L1 及以下 72 小时。
+pub(crate) fn approval_ttl_hours(risk: &str) -> i64 {
+    match risk.to_uppercase().as_str() {
+        "L3" => 2,
+        "L2" => 24,
+        _ => 72,
+    }
+}
+
+/// 由创建时间算截止时间；创建时间解析不了时以当前时间为起点，
+/// 保证每条审批都有截止时间，不存在无限期挂着的审批。
+pub(crate) fn approval_expires_at(risk: &str, created_at: &str) -> String {
+    let base = chrono::DateTime::parse_from_rfc3339(created_at)
+        .map(|d| d.with_timezone(&chrono::Utc))
+        .unwrap_or_else(|_| chrono::Utc::now());
+    (base + chrono::Duration::hours(approval_ttl_hours(risk))).to_rfc3339()
+}
+
+/// 清扫已过期的待审批：原子落为 rejected_timeout（没答应 = 不做），
+/// 写审计，关联任务挂起（paused=1，不失败、不继续执行不可逆步骤）。
+/// 与用户恰好同时点批准的竞态靠 resolved=0 条件裁决，先到者胜。
+/// 返回本轮清扫掉的审批 id。启动时、定时、读审批列表前都调它，
+/// 软件没开着期间到期的，启动第一件事就清扫，不静默消失。
+pub(crate) fn sweep_expired_approvals(
+    db: &Connection,
+    now: &chrono::DateTime<chrono::Utc>,
+) -> Vec<String> {
+    let now_text = now.to_rfc3339();
+    let rows: Vec<(String, String, Option<String>, String, String)> = {
+        let Ok(mut stmt) = db.prepare(
+            "SELECT id,risk,task_id,space,expires_at FROM approvals              WHERE resolved=0 AND expires_at IS NOT NULL",
+        ) else {
+            return Vec::new();
+        };
+        let Ok(mapped) = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        }) else {
+            return Vec::new();
+        };
+        mapped.filter_map(|r| r.ok()).collect()
+    };
+    let mut swept = Vec::new();
+    for (id, risk, task_id, space, expires_at) in rows {
+        let expired = chrono::DateTime::parse_from_rfc3339(&expires_at)
+            .map(|d| d.with_timezone(&chrono::Utc) <= *now)
+            .unwrap_or(false);
+        if !expired {
+            continue;
+        }
+        let changed = db
+            .execute(
+                "UPDATE approvals SET resolved=1,decision='rejected_timeout',resolved_at=?1                  WHERE id=?2 AND resolved=0",
+                rusqlite::params![now_text, id],
+            )
+            .unwrap_or(0);
+        if changed != 1 {
+            continue; // 用户抢先批准/拒绝了，以先到者为准。
+        }
+        write_audit(
+            db,
+            "approval_timeout_rejected",
+            &format!("approval_id={id}; 你没答应，这件事没做"),
+            &RiskLevel::from_str(&risk),
+        );
+        if let Some(task_id) = task_id {
+            let _ = db.execute(
+                "UPDATE tasks SET paused=1,result='你没答应，这件事没做。可以重新申请。',updated_at=?1                  WHERE id=?2 AND space=?3 AND status IN ('pending','running','wait_approval')",
+                rusqlite::params![now_text, task_id, space],
+            );
+        }
+        swept.push(id);
+    }
+    swept
+}
+
+/// 重新申请：只允许对超时落态的审批生成一条新审批（新截止时间），
+/// 旧记录保留可查，不复活旧审批。关联任务解除挂起、回到等拍板。
+pub(crate) fn reapply_approval_in_space(
+    db: &Connection,
+    old_id: &str,
+    space: &str,
+    new_id: &str,
+    now: &str,
+) -> Result<String, String> {
+    let (assistant_mode, employee, action, detail, risk, task_id, payload, decision) = db
+        .query_row(
+            "SELECT assistant_mode,employee,action,detail,risk,task_id,payload,decision              FROM approvals WHERE id=?1 AND space=?2",
+            rusqlite::params![old_id, space],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                    r.get::<_, Option<String>>(6)?,
+                    r.get::<_, Option<String>>(7)?,
+                ))
+            },
+        )
+        .map_err(|_| "审批记录不存在".to_string())?;
+    if decision.as_deref() != Some("rejected_timeout") {
+        return Err("只有超时没做的事才能重新申请".into());
+    }
+    let expires_at = approval_expires_at(&risk, now);
+    db.execute(
+        "INSERT INTO approvals(id,space,assistant_mode,employee,action,detail,risk,resolved,task_id,payload,created_at,expires_at)          VALUES(?1,?2,?3,?4,?5,?6,?7,0,?8,?9,?10,?11)",
+        rusqlite::params![
+            new_id,
+            space,
+            assistant_mode,
+            employee,
+            action,
+            detail,
+            risk,
+            task_id,
+            payload,
+            now,
+            expires_at
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    if let Some(task_id) = &task_id {
+        let _ = db.execute(
+            "UPDATE tasks SET paused=0,status='wait_approval',updated_at=?1              WHERE id=?2 AND space=?3 AND status IN ('pending','running','wait_approval')",
+            rusqlite::params![now, task_id, space],
+        );
+    }
+    write_audit(
+        db,
+        "approval_reapplied",
+        &format!("approval_id={new_id}; reapplied_from={old_id}"),
+        &RiskLevel::from_str(&risk),
+    );
+    Ok(expires_at)
+}
+
+/// 定时清扫过期审批（每分钟）：没人答应就落为不做，并通知界面刷新。
+pub fn spawn_approval_timeout_sweep(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            let swept = {
+                let daemon = app.state::<Daemon>();
+                let db = daemon.db.lock().unwrap();
+                sweep_expired_approvals(&db, &chrono::Utc::now())
+            };
+            if !swept.is_empty() {
+                app.emit(
+                    "approval-timeout",
+                    serde_json::json!({ "count": swept.len() }),
+                )
+                .ok();
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod approval_timeout_tests {
+    use super::{
+        approval_expires_at, approval_ttl_hours, init_schema, reapply_approval_in_space,
+        sweep_expired_approvals,
+    };
+    use rusqlite::Connection;
+
+    fn at(text: &str) -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::parse_from_rfc3339(text)
+            .unwrap()
+            .with_timezone(&chrono::Utc)
+    }
+
+    #[test]
+    fn ttl_is_fixed_by_risk() {
+        assert_eq!(approval_ttl_hours("L3"), 2);
+        assert_eq!(approval_ttl_hours("L2"), 24);
+        assert_eq!(approval_ttl_hours("L1"), 72);
+        assert_eq!(
+            approval_expires_at("L3", "2026-12-22T10:00:00+00:00"),
+            "2026-12-22T12:00:00+00:00"
+        );
+        assert_eq!(
+            approval_expires_at("L2", "2026-12-22T10:00:00+00:00"),
+            "2026-12-23T10:00:00+00:00"
+        );
+        // 创建时间解析不了也必须有截止时间，不无限期挂着。
+        assert!(!approval_expires_at("L2", "now").is_empty());
+    }
+
+    fn db_with_approvals() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        db.execute(
+            "INSERT INTO tasks(id,space,title,employee,status,created_at,updated_at)              VALUES('task-1','work','删一批文件','it','wait_approval','2026-12-22T10:00:00+00:00','2026-12-22T10:00:00+00:00')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO approvals(id,space,employee,action,detail,risk,resolved,task_id,created_at,expires_at) VALUES              ('expired','work','it','删除文件','一批','L3',0,'task-1','2026-12-22T10:00:00+00:00','2026-12-22T12:00:00+00:00'),              ('fresh','work','it','发送邮件','给客户','L2',0,NULL,'2026-12-22T10:00:00+00:00','2026-12-23T10:00:00+00:00'),              ('approved','work','it','删除文件','已批准','L3',1,NULL,'2026-12-22T10:00:00+00:00','2026-12-22T12:00:00+00:00')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE approvals SET decision='approved' WHERE id='approved'",
+            [],
+        )
+        .unwrap();
+        db
+    }
+
+    #[test]
+    fn sweep_rejects_expired_by_default_and_hangs_task() {
+        let db = db_with_approvals();
+        let swept = sweep_expired_approvals(&db, &at("2026-12-22T12:00:01+00:00"));
+        assert_eq!(swept, vec!["expired".to_string()]);
+        let (resolved, decision): (i64, Option<String>) = db
+            .query_row(
+                "SELECT resolved,decision FROM approvals WHERE id='expired'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((resolved, decision.as_deref()), (1, Some("rejected_timeout")));
+        // 未到期与已批准的不受影响；重复清扫不重复落态。
+        let fresh: i64 = db
+            .query_row("SELECT resolved FROM approvals WHERE id='fresh'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(fresh, 0);
+        assert!(sweep_expired_approvals(&db, &at("2026-12-22T12:00:02+00:00")).is_empty());
+        // 任务挂起不失败，审计留痕。
+        let (status, paused): (String, i64) = db
+            .query_row("SELECT status,paused FROM tasks WHERE id='task-1'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((status.as_str(), paused), ("wait_approval", 1));
+        let audits: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM audit_logs WHERE event='approval_timeout_rejected'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(audits, 1);
+    }
+
+    #[test]
+    fn reapply_creates_new_approval_and_keeps_old_record() {
+        let db = db_with_approvals();
+        sweep_expired_approvals(&db, &at("2026-12-22T12:00:01+00:00"));
+        let expires = reapply_approval_in_space(
+            &db,
+            "expired",
+            "work",
+            "expired-2",
+            "2026-12-22T13:00:00+00:00",
+        )
+        .unwrap();
+        assert_eq!(expires, "2026-12-22T15:00:00+00:00");
+        let (old_decision, new_resolved, new_expires): (Option<String>, i64, Option<String>) = db
+            .query_row(
+                "SELECT (SELECT decision FROM approvals WHERE id='expired'),                         (SELECT resolved FROM approvals WHERE id='expired-2'),                         (SELECT expires_at FROM approvals WHERE id='expired-2')",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(old_decision.as_deref(), Some("rejected_timeout"));
+        assert_eq!(new_resolved, 0);
+        assert_eq!(new_expires.as_deref(), Some("2026-12-22T15:00:00+00:00"));
+        let paused: i64 = db
+            .query_row("SELECT paused FROM tasks WHERE id='task-1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(paused, 0);
+        // 没超时的不能走重新申请。
+        assert!(reapply_approval_in_space(
+            &db,
+            "fresh",
+            "work",
+            "fresh-2",
+            "2026-12-22T13:00:00+00:00"
+        )
+        .is_err());
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -308,7 +607,8 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             decision TEXT,
             payload TEXT,
             resolved_at TEXT,
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            expires_at TEXT
         );
         CREATE TABLE IF NOT EXISTS messages (
             id TEXT PRIMARY KEY,
@@ -743,6 +1043,31 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
     let _ = conn.execute("ALTER TABLE approvals ADD COLUMN decision TEXT", []);
     let _ = conn.execute("ALTER TABLE approvals ADD COLUMN payload TEXT", []);
     let _ = conn.execute("ALTER TABLE approvals ADD COLUMN resolved_at TEXT", []);
+    let _ = conn.execute("ALTER TABLE approvals ADD COLUMN expires_at TEXT", []);
+    // 老审批回填截止时间（created_at + 对应风险时长）；已超期的由启动清扫
+    // 落超时态并在审批箱汇总告知，不静默消失，也不无限期挂着。
+    let backfill: Vec<(String, String, String)> = (|| {
+        let mut stmt = conn
+            .prepare("SELECT id,risk,created_at FROM approvals WHERE expires_at IS NULL")
+            .ok()?;
+        let mapped = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .ok()?;
+        Some(mapped.filter_map(|r| r.ok()).collect())
+    })()
+    .unwrap_or_default();
+    for (id, risk, created_at) in backfill {
+        let _ = conn.execute(
+            "UPDATE approvals SET expires_at=?1 WHERE id=?2 AND expires_at IS NULL",
+            rusqlite::params![approval_expires_at(&risk, &created_at), id],
+        );
+    }
     let _ = conn.execute(
         "ALTER TABLE index_scan_results ADD COLUMN skipped INTEGER NOT NULL DEFAULT 0",
         [],
@@ -5549,8 +5874,8 @@ fn record_action_approval(
     now: &str,
 ) -> rusqlite::Result<()> {
     db.execute(
-        "INSERT INTO approvals(id,space,assistant_mode,employee,action,detail,risk,resolved,payload,created_at)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,0,?8,?9)",
+        "INSERT INTO approvals(id,space,assistant_mode,employee,action,detail,risk,resolved,payload,created_at,expires_at)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,0,?8,?9,?10)",
         rusqlite::params![
             id,
             space,
@@ -5560,7 +5885,8 @@ fn record_action_approval(
             detail,
             risk,
             payload,
-            now
+            now,
+            approval_expires_at(risk, now)
         ],
     )?;
     Ok(())
@@ -5702,8 +6028,8 @@ pub async fn cmd_submit_intent(app: AppHandle, input: String) -> Result<String, 
         {
             let daemon = app.state::<Daemon>();
             daemon.db.lock().unwrap().execute(
-                "INSERT INTO approvals(id,employee,action,detail,risk,resolved,task_id,created_at,space,assistant_mode) VALUES(?1,?2,?3,?4,?5,0,?6,?7,?8,?9)",
-                rusqlite::params![approval_id, assigned_employee, "执行用户指令", input, risk.as_str(), task_id, now, space, assistant_mode],
+                "INSERT INTO approvals(id,employee,action,detail,risk,resolved,task_id,created_at,space,assistant_mode,expires_at) VALUES(?1,?2,?3,?4,?5,0,?6,?7,?8,?9,?10)",
+                rusqlite::params![approval_id, assigned_employee, "执行用户指令", input, risk.as_str(), task_id, now, space, assistant_mode, approval_expires_at(risk.as_str(), &now)],
             ).map_err(|e| e.to_string())?;
             write_audit(
                 &daemon.db.lock().unwrap(),
@@ -6714,8 +7040,8 @@ mod delete_task_tests {
         )
         .unwrap();
         db.execute(
-            "INSERT INTO approvals(id,space,employee,action,detail,risk,resolved,task_id,created_at)
-             VALUES('approval','work','it','旧操作','详情','L2',1,'failed','now')",
+            "INSERT INTO approvals(id,space,employee,action,detail,risk,resolved,task_id,created_at,expires_at)
+             VALUES('approval','work','it','旧操作','详情','L2',1,'failed','now','later')",
             [],
         )
         .unwrap();
@@ -8150,8 +8476,10 @@ pub async fn cmd_get_pending_approvals(app: AppHandle) -> Result<Vec<ApprovalReq
 }
 
 fn approvals_in_space(db: &Connection, space: &str) -> Result<Vec<ApprovalRequest>, String> {
+    // 读列表前先清扫：过期审批绝不以「待拍板」姿态出现，更不默认同意。
+    sweep_expired_approvals(db, &chrono::Utc::now());
     let mut stmt = db.prepare(
-        "SELECT id,employee,action,detail,risk,created_at FROM approvals WHERE resolved=0 AND space=?1 ORDER BY created_at DESC",
+        "SELECT id,employee,action,detail,risk,created_at,expires_at,decision,resolved_at FROM approvals WHERE resolved=0 AND space=?1 ORDER BY created_at DESC",
     ).map_err(|e| e.to_string())?;
     let items = stmt
         .query_map([space], |r| {
@@ -8163,12 +8491,70 @@ fn approvals_in_space(db: &Connection, space: &str) -> Result<Vec<ApprovalReques
                 risk: r.get(4)?,
                 created_at: r.get(5)?,
                 needs_double_confirm: r.get::<_, String>(4)? == "L3",
+                expires_at: r.get(6)?,
+                decision: r.get(7)?,
+                resolved_at: r.get(8)?,
             })
         })
         .map_err(|e| e.to_string())?
         .filter_map(|r| r.ok())
         .collect();
     Ok(items)
+}
+
+/// 超时没做的事（最近 20 条）：审批箱与简报可见，可一键重新申请。
+#[tauri::command]
+pub async fn cmd_get_timed_out_approvals(
+    app: AppHandle,
+) -> Result<Vec<ApprovalRequest>, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    sweep_expired_approvals(&db, &chrono::Utc::now());
+    let space = crate::brain::selected_ontology_space(&db);
+    let mut stmt = db
+        .prepare(
+            "SELECT id,employee,action,detail,risk,created_at,expires_at,decision,resolved_at              FROM approvals WHERE resolved=1 AND decision='rejected_timeout' AND space=?1              ORDER BY resolved_at DESC LIMIT 20",
+        )
+        .map_err(|e| e.to_string())?;
+    let items = stmt
+        .query_map([space], |r| {
+            Ok(ApprovalRequest {
+                id: r.get(0)?,
+                employee: r.get(1)?,
+                action: r.get(2)?,
+                detail: r.get(3)?,
+                risk: r.get(4)?,
+                created_at: r.get(5)?,
+                needs_double_confirm: r.get::<_, String>(4)? == "L3",
+                expires_at: r.get(6)?,
+                decision: r.get(7)?,
+                resolved_at: r.get(8)?,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(items)
+}
+
+/// 重新申请一条超时没做的事：生成新审批（新截止时间），旧记录保留。
+#[tauri::command]
+pub async fn cmd_reapply_approval(
+    app: AppHandle,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    let daemon = app.state::<Daemon>();
+    let db = daemon.db.lock().unwrap();
+    sweep_expired_approvals(&db, &chrono::Utc::now());
+    let space = crate::brain::selected_ontology_space(&db);
+    let new_id = Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let expires_at = reapply_approval_in_space(&db, &id, &space, &new_id, &now)?;
+    Ok(serde_json::json!({
+        "approval_id": new_id,
+        "expires_at": expires_at,
+        "message": "已重新申请，等你拍板。超时不答应，还是不做。",
+    }))
 }
 
 #[tauri::command]
@@ -8205,6 +8591,8 @@ pub async fn cmd_resolve_approval(
     let (risk, task_id, already_resolved, approval_payload, employee, space) = {
         let daemon = app.state::<Daemon>();
         let db = daemon.db.lock().unwrap();
+        // 过期瞬间点批准也算没答应：先清扫落超时态，绝不默认同意。
+        sweep_expired_approvals(&db, &chrono::Utc::now());
         let current_space = crate::brain::selected_ontology_space(&db);
         db.query_row(
             "SELECT risk,task_id,resolved,payload,employee,space FROM approvals WHERE id=?1 AND space=?2",
@@ -8223,7 +8611,7 @@ pub async fn cmd_resolve_approval(
         .map_err(|_| "审批记录不存在".to_string())?
     };
     if already_resolved {
-        return Err("审批已经处理，不能重复操作".into());
+        return Err("这件事已经处理过了。超时没答应的不会做，可以在审批箱重新申请。".into());
     }
     if RiskLevel::from_str(&risk).needs_double_confirm() && approved && confirmed != Some(true) {
         return Err("L3 操作需要二次确认".into());

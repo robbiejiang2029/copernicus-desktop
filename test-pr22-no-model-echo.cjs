@@ -69,7 +69,7 @@ ok(dispatch.includes("appendOptimisticMessage('user', msg)"),
   '派活提交应立即回显原文');
 ok(!dispatch.includes('userMessage?.remove()'),
   '派活失败不得删回显');
-ok(dispatch.includes("appendOptimisticMessage('assistant', errorText)"),
+ok(dispatch.includes("appendOptimisticMessage('assistant', humanError(error))"),
   '派活失败原因应上屏保留');
 ok(dispatch.includes('appendModelConnectButton'),
   '无模型失败应给一键连接入口');
