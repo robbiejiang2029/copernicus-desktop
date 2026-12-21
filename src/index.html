@@ -336,6 +336,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
 }
 .report-date { font-size: 11px; color: var(--muted); font-weight: 600; }
 .report-summary { font-size: 13px; font-weight: 500; margin-top: 3px; line-height: 1.5; }
+.high-risk-confirm{position:fixed;inset:0;background:rgba(17,17,19,.45);display:flex;align-items:center;justify-content:center;z-index:9999;padding:16px}.high-risk-card{background:#fff;color:#111113;border-radius:14px;padding:20px;max-width:420px;width:100%}.high-risk-check{display:flex;gap:8px;align-items:flex-start;margin:14px 0;cursor:pointer}.high-risk-card .btn[disabled]{opacity:.45;cursor:not-allowed}
 </style>
 <link rel="stylesheet" href="today.css?v=0.5.0">
 <link rel="stylesheet" href="appearance.css?v=0.5.0">
@@ -358,7 +359,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       <select id="language" aria-label="语言"></select>
       <span class="status-dot dot-off" id="dot-local" title="本地模型"></span>
       <span style="font-size:11px;color:var(--muted)" id="lbl-provider">-</span>
-      <button id="pill-settings" class="settings-btn" aria-label="设置" title="设置" onclick="switchView('settings')">⚙</button>
+      <button id="pill-settings" class="settings-btn" aria-label="设置" title="设置" onclick="switchView('settings')"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg></button>
     </div>
   </div>
 
@@ -390,6 +391,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         <div id="progress-list"></div>
         <div id="day-items" aria-live="polite"></div>
       </section>
+      <section id="day-guide" aria-live="polite"></section>
     </div>
   </main>
   <dialog id="progress-dialog" aria-labelledby="progress-title">
@@ -440,6 +442,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
     <!-- Chat -->
     <div id="panel-chat">
       <div id="chat-messages" class="scroll"></div>
+      <div id="chat-empty"><p class="chat-empty-title">想让管家帮你做什么？</p><p class="chat-empty-hint">直接在下面说一句话就行，比如整理文件、写一封邮件、看看今天有什么安排。</p></div>
       <div id="chat-input-row">
         <textarea id="chat-input" placeholder="告诉管家你想做什么…"></textarea>
         <button class="btn btn-primary" id="chat-send">发送</button>
@@ -617,7 +620,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
           <p style="font-size:12px;color:var(--muted);margin-bottom:12px">选择文件夹后，Copernicus 会在本机整理文件，并把文件、人物、项目、事件和关系纳入个人本体。每条结果都可回到来源文件。</p>
           <div class="form-row">
             <div class="form-label">选择要连接的文件夹</div>
-            <input type="text" id="index-path" placeholder="点击选择文件夹，或输入文件夹位置" />
+            <input type="text" id="index-path" readonly placeholder="点「选择文件夹…」授权，不用输入" />
             <button class="btn btn-ghost" onclick="chooseIndexDirectory()">选择文件夹…</button>
           </div>
           <button class="btn btn-primary" id="btn-index" onclick="indexDirectory()">开始整理资料</button>
@@ -651,17 +654,17 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         <h2>默认打开方式</h2>
         <div class="shell-cards">
           <div class="shell-card" id="card-spotlight" onclick="selectMode('spotlight')">
-            <div class="shell-icon">🔍</div>
+            <div class="shell-icon"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg></div>
             <div class="shell-name">意图条</div>
             <div class="shell-desc">快捷键唤出悬浮输入框，最轻量</div>
           </div>
           <div class="shell-card" id="card-panel" onclick="selectMode('panel')">
-            <div class="shell-icon">↔️</div>
+            <div class="shell-icon"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></div>
             <div class="shell-name">侧边面板</div>
             <div class="shell-desc">对话、任务进度与待确认事项</div>
           </div>
           <div class="shell-card" id="card-fullscreen" onclick="selectMode('fullscreen')">
-            <div class="shell-icon">⬛</div>
+            <div class="shell-icon"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M9 9v11"/></svg></div>
             <div class="shell-name">全屏工作台</div>
             <div class="shell-desc">三栏全屏，深度 AI 体验</div>
           </div>
@@ -726,7 +729,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       </div>
 
       <div class="settings-section" id="agents-section">
-        <h2>🤝 智能体管理</h2>
+        <h2>智能体管理</h2>
         <p style="font-size:12px;color:var(--muted);margin-bottom:10px">哥白尼仍是唯一入口：普通对话不需要管这些。这里为高级协作准备有明确职责的智能体——可邀请进群聊分工讨论；权限档位、调用预算与操作审计照常生效。</p>
         <div class="row" id="agent-templates" style="flex-wrap:wrap;gap:6px"></div>
         <form id="agent-editor" onsubmit="event.preventDefault();saveSmartAgent()" style="margin-top:10px">
@@ -783,6 +786,8 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
           <button class="btn btn-primary" type="button" onclick="quickConnectChannel('feishu')">连接飞书</button>
           <button class="btn btn-primary" type="button" onclick="quickConnectChannel('wecom')">连接企业微信</button>
           <button class="btn btn-primary" type="button" onclick="quickConnectChannel('slack')">连接 Slack</button>
+          <button class="btn btn-primary" type="button" onclick="quickConnectChannel('todoist')">连接 Todoist</button>
+          <button class="btn btn-primary" type="button" onclick="quickConnectChannel('linear')">连接 Linear</button>
         </div>
         <details id="channel-advanced" style="margin-top:10px">
           <summary>高级设置</summary>
@@ -790,17 +795,26 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
             <input type="hidden" id="channel-id">
             <label>一段码连接（可选）<input id="channel-paste" autocomplete="off" placeholder="粘贴 应用标识:密钥，自动拆分填充"></label>
             <label>通道名称<input id="channel-name" maxlength="80" required placeholder="例如：公司飞书"></label>
-            <label>服务<select id="channel-provider"><option value="feishu">飞书</option><option value="wecom">企业微信</option><option value="slack">Slack</option><option value="notion">Notion</option></select></label>
+            <label>服务<select id="channel-provider"><option value="feishu">飞书</option><option value="wecom">企业微信</option><option value="slack">Slack</option><option value="notion">Notion</option><option value="todoist">Todoist</option><option value="linear">Linear</option></select></label>
             <label>应用标识<input id="channel-account" required placeholder="飞书 App ID、企业微信 Corp ID；Slack 可填工作区名称"></label>
             <label>应用密钥或令牌<input id="channel-secret" type="password" autocomplete="off" placeholder="留空沿用已保存的凭证"></label>
             <label>所属空间<select id="channel-space"><option value="work">工作</option><option value="life">生活</option></select></label>
             <label><input type="checkbox" id="channel-enabled" checked style="width:auto"> 启用此通道</label>
             <div class="row"><button class="btn btn-primary" type="submit">保存通道</button><button class="btn" type="button" onclick="clearChannelEditor()">新建</button></div>
+            <fieldset style="margin-top:12px">
+              <legend>链接授权（OAuth）</legend>
+              <p style="font-size:11px;color:var(--muted)">先保存通道，再点链接授权：系统浏览器打开授权页，你点确认即可，不用复制密钥。扫码授权需渠道开放平台支持，当前走链接授权。</p>
+              <label>授权页地址<input id="channel-oauth-auth-url" placeholder="https://…/authorize（高级设置）"></label>
+              <label>令牌端点<input id="channel-oauth-token-url" placeholder="https://…/token（高级设置）"></label>
+              <div class="row"><button class="btn" type="button" onclick="startChannelLinkAuth()">链接授权</button>
+              <button class="btn btn-ghost" type="button" onclick="cancelChannelLinkAuth()">取消授权</button></div>
+              <output id="channel-oauth-result" aria-live="polite"></output>
+            </fieldset>
             <output id="channel-result" aria-live="polite"></output>
           </form>
         </details>
         <div id="channel-configs-fold" style="margin-top:12px"></div>
-        <p style="font-size:11px;color:var(--muted)">个人微信等待官方开放能力或稳定、可回执的用户控制路径，不使用非官方接口。扫码 / OAuth 接入需在渠道开放平台配置回调，当前版本尚未接入；一段码粘贴是本版的一键路径。</p>
+        <p style="font-size:11px;color:var(--muted)">个人微信等待官方开放能力或稳定、可回执的用户控制路径，不使用非官方接口。链接授权在高级设置里；一段码粘贴是最快的一键路径。</p>
       </div>
 
       <div class="settings-section">
@@ -872,7 +886,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       </div>
 
       <div class="settings-section">
-        <h2>🛡️ 备份与恢复</h2>
+        <h2>备份与恢复</h2>
         <p style="font-size:12px;color:var(--muted);margin-bottom:10px">备份包含哥白尼保存的资料摘要、搜索内容、任务、对话和设置，不会复制你的原始文件。备份可能含隐私信息，请存放在安全位置。恢复会替换当前哥白尼数据；完成后请退出并重新打开应用。</p>
         <button class="btn btn-primary" onclick="backupLocalDatabase()">创建完整备份…</button>
         <button class="btn btn-ghost" onclick="restoreLocalDatabase()">从备份恢复…</button>
@@ -880,7 +894,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       </div>
 
       <div class="settings-section">
-        <h2>💾 本机空间</h2>
+        <h2>本机空间</h2>
         <p style="font-size:12px;color:var(--muted);margin-bottom:10px">查看哥白尼的资料、搜索数据和本机 AI 模型占用。清理操作只移除不再对应现有文件的搜索缓存，不会删除原始文件、已整理的资料或模型。</p>
         <div id="storage-status" aria-live="polite" style="font-size:12px;color:var(--muted)">正在读取存储用量…</div>
         <button class="btn btn-ghost" onclick="loadStorageStatus()">刷新用量</button>
@@ -889,8 +903,8 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         <button class="btn btn-ghost" id="vacuum-db-button" onclick="vacuumDatabase()">压缩数据库</button>
       </div>
 
-      <div class="settings-section">
-        <h2>🧹 Agent 磁盘清理</h2>
+      <div class="settings-section" id="cleaner-section">
+        <h2>Agent 磁盘清理</h2>
         <p style="font-size:12px;color:var(--muted);margin-bottom:10px">扫描 Agent 工作区与你授权过的目录里的垃圾文件（临时文件、包缓存、旧日志、重复下载等）。清理=先移入隔离区，此时不释放磁盘空间，30 天后真删才真正释放；安全类可以立即真删。误删可随时从清理历史恢复。</p>
         <div id="cleaner-status" aria-live="polite" style="font-size:12px;color:var(--muted);margin-bottom:8px"></div>
         <button class="btn btn-primary" id="cleaner-scan-button" onclick="runCleanerScan()">扫描垃圾文件</button> <button class="btn" id="cleaner-reclaim-button" onclick="reclaimExpiredCleaner()">回收隔离区到期文件</button>
@@ -1096,6 +1110,7 @@ async function refreshOntologySpaceView(mode) {
   if (currentView === 'today') refreshToday();
   loadTasks();
   loadApprovals();
+  optimisticMessages = []; // 切空间不把上一空间的乐观回显带过去
   for (const id of ['chat-messages', 'fs-chat-messages']) {
     document.getElementById(id)?.replaceChildren();
   }
@@ -1897,6 +1912,16 @@ const PRESET_CREDENTIAL_STEPS = {
     '在要同步的页面点右上「···」→「连接」→ 选择该集成（只读默认权限）',
     '回到这里把 Integration Secret（ntn_ 开头）粘贴到密钥输入框'
   ],
+  todoist: [
+    '打开 Todoist 设置 → 集成 → 开发者，复制 API 令牌',
+    '回到这里把令牌粘贴到密钥输入框（不用填应用标识）',
+    '保存后自动测试并同步你的任务'
+  ],
+  linear: [
+    '打开 Linear 设置 → API，创建 Personal API Key 并复制',
+    '回到这里把 Key 粘贴到密钥输入框（不用填应用标识）',
+    '保存后自动测试并同步你负责的议题'
+  ],
   local_folder: [
     '把导出的 .ics（日历）或 .eml（邮件）文件放进同一个文件夹',
     '点「选择…」授权该文件夹',
@@ -1926,7 +1951,9 @@ function openPresetIntro(preset) {
     feishu: 'https://open.feishu.cn/app',
     wecom: 'https://work.weixin.qq.com/wework_admin/frame#apps',
     slack: 'https://api.slack.com/apps',
-    notion: 'https://www.notion.so/my-integrations'
+    notion: 'https://www.notion.so/my-integrations',
+    todoist: 'https://todoist.com/app/settings/integrations/developer',
+    linear: 'https://linear.app/settings/api'
   };
   const consoleRow = document.getElementById('preset-intro-console-row');
   const consoleUrl = CONSOLE_URLS[preset.id];
@@ -1997,7 +2024,7 @@ document.getElementById('connector-editor').onsubmit = async event => {
 };
 
 function channelProviderLabel(provider) {
-  return {feishu:uiText('飞书'),wecom:uiText('企业微信'),slack:'Slack',notion:'Notion'}[provider] || provider;
+  return {feishu:uiText('飞书'),wecom:uiText('企业微信'),slack:'Slack',notion:'Notion',todoist:'Todoist',linear:'Linear'}[provider] || provider;
 }
 function clearChannelEditor() {
   for (const id of ['channel-id','channel-name','channel-account','channel-secret','channel-paste']) document.getElementById(id).value = '';
@@ -2165,12 +2192,16 @@ async function loadChannelConfigs() {
         button(uiText('测试认证'),async()=>{try{const report=await invoke('cmd_test_channel_config',{id:config.id});showChannelTestResult(report, config.name);}catch(error){showToast(String(error));}await loadChannelConfigs();});
         // 真实能力才进界面（哲学⑪）：Slack/飞书消息、企微通讯录、Notion 页面已接线真实同步；
         // 其他对象（如企微群消息存档=企业付费接口）不画假入口。
-        if (config.provider === 'slack' || config.provider === 'feishu' || config.provider === 'wecom' || config.provider === 'notion') {
-          button(config.provider === 'wecom' ? uiText('同步通讯录') : config.provider === 'notion' ? uiText('同步页面') : uiText('同步消息'),async()=>{
+        if (['slack','feishu','wecom','notion','todoist','linear'].includes(config.provider)) {
+          button(config.provider === 'wecom' ? uiText('同步通讯录') : config.provider === 'notion' ? uiText('同步页面') : config.provider === 'todoist' ? uiText('同步任务') : config.provider === 'linear' ? uiText('同步议题') : uiText('同步消息'),async()=>{
             try{
               const count=await invoke('cmd_sync_channel_data',{id:config.id});
-              const unit=config.provider === 'wecom' ? uiText('个成员') : config.provider === 'notion' ? uiText('个页面') : uiText('条消息');
-              showToast(`${config.name} ${uiText('已同步')} ${count} ${unit}`);
+              const unit=config.provider === 'wecom' ? uiText('个成员') : config.provider === 'notion' ? uiText('个页面') : config.provider === 'todoist' ? uiText('个任务') : config.provider === 'linear' ? uiText('个议题') : uiText('条消息');
+              // 截断提示：只同步了一部分必须说清，不冒充全量（A11）
+              let note='';
+              try{const sum=await invoke('cmd_get_channel_sync_summary',{id:config.id});
+                if(sum.truncated) note=' · '+uiText('本次未同步全部：')+(sum.sync_note||'');}catch(_){}
+              showToast(`${config.name} ${uiText('已同步')} ${count} ${unit}${note}`);
             }catch(error){showToast(String(error));}
             await loadChannelConfigs();
           });
@@ -2201,6 +2232,46 @@ async function loadChannelConfigs() {
     host.replaceChildren(details);
   } catch(error) { host.textContent=uiText('通道配置读取失败：')+error; }
 }
+// 链接授权前端：登记 pending -> 系统浏览器打开授权页 -> 轮询状态。
+// state 只在发起时拼进授权 URL，回调交换在后端完成，令牌不出后端。
+let channelOauthPoll = null;
+async function startChannelLinkAuth() {
+  const out = document.getElementById('channel-oauth-result');
+  const channelId = document.getElementById('channel-id').value;
+  const authUrl = document.getElementById('channel-oauth-auth-url').value.trim();
+  const tokenUrl = document.getElementById('channel-oauth-token-url').value.trim();
+  const clientId = document.getElementById('channel-account').value.trim();
+  if (!channelId) { out.textContent = uiText('先保存通道，再点链接授权'); return; }
+  if (!authUrl || !tokenUrl || !clientId) { out.textContent = uiText('请在高级设置填写授权页地址、令牌端点和应用标识'); return; }
+  try {
+    const started = await invoke('cmd_start_channel_oauth', { channelId, tokenUrl, clientId, redirectUri: null });
+    const sep = authUrl.includes('?') ? '&' : '?';
+    const url = `${authUrl}${sep}response_type=code&client_id=${encodeURIComponent(clientId)}&state=${encodeURIComponent(started.state)}`;
+    await invoke('cmd_open_external_link', { url, mode: 'open', allowGeneration: null });
+    out.textContent = uiText('已在系统浏览器打开授权页，点确认后回到这里，正在等待授权结果…');
+    clearInterval(channelOauthPoll);
+    channelOauthPoll = setInterval(async () => {
+      try {
+        const st = await invoke('cmd_get_channel_oauth_status', { channelId });
+        if (!st || st.status === 'waiting') return;
+        clearInterval(channelOauthPoll);
+        out.textContent = st.status === 'exchanged'
+          ? uiText('授权成功，凭证已保存到系统凭证库')
+          : uiText('授权未完成：') + (st.error_reason || st.status);
+        await loadChannelConfigs();
+      } catch (_) { clearInterval(channelOauthPoll); }
+    }, 3000);
+  } catch (error) { out.textContent = String(error); }
+}
+async function cancelChannelLinkAuth() {
+  const channelId = document.getElementById('channel-id').value;
+  clearInterval(channelOauthPoll);
+  if (!channelId) return;
+  try {
+    await invoke('cmd_cancel_channel_oauth', { channelId });
+    document.getElementById('channel-oauth-result').textContent = uiText('已取消本次授权');
+  } catch (error) { showToast(String(error)); }
+}
 document.getElementById('channel-editor').onsubmit = async event => {
   event.preventDefault();
   const input={id:document.getElementById('channel-id').value,name:document.getElementById('channel-name').value,provider:document.getElementById('channel-provider').value,account_id:document.getElementById('channel-account').value,secret:document.getElementById('channel-secret').value,space:document.getElementById('channel-space').value,enabled:document.getElementById('channel-enabled').checked};
@@ -2222,10 +2293,10 @@ document.getElementById('channel-editor').onsubmit = async event => {
           : uiText('已保存并自动测试认证通过：可见') + ' ' + report.session_count + ' ' + uiText('个会话');
       // B9（信任线）：保存后自动同步（有真实同步路径的四通道），用户不用再找同步按钮；
       // 同步失败不否定认证通过，结果行如实展示原因（哲学⑪）。
-      if (['slack','feishu','wecom','notion'].includes(saved.provider)) {
+      if (['slack','feishu','wecom','notion','todoist','linear'].includes(saved.provider)) {
         try {
           const count = await invoke('cmd_sync_channel_data',{id:saved.id});
-          const unit = saved.provider === 'wecom' ? uiText('个成员') : saved.provider === 'notion' ? uiText('个页面') : uiText('条消息');
+          const unit = saved.provider === 'wecom' ? uiText('个成员') : saved.provider === 'notion' ? uiText('个页面') : saved.provider === 'todoist' ? uiText('个任务') : saved.provider === 'linear' ? uiText('个议题') : uiText('条消息');
           document.getElementById('channel-result').textContent += '\n' + `${uiText('已同步')} ${count} ${unit}`;
         } catch (syncError) {
           document.getElementById('channel-result').textContent += '\n' + uiText('首次自动同步失败：') + syncError;
@@ -2270,7 +2341,7 @@ async function loadSecretaryDrafts() {
   const states = new Map(reviews.map(review => [review.draft_id, review.state]));
   const target = document.getElementById('secretary-drafts');
   target.replaceChildren();
-  if (!drafts.length) { target.textContent = uiText('暂无草稿'); return; }
+  if (!drafts.length) { target.textContent = uiText('还没有草稿。在对话里让管家帮你写一封邮件或安排日程，写好的草稿会出现在这里，等你看过再发。'); return; }
   for (const draft of drafts) {
     const box = document.createElement('div');
     box.className = 'task-item';
@@ -2322,7 +2393,7 @@ async function loadAuditLogs() {
           <span class="tag tag-${safeClass(entry.risk)}">${esc(riskLabel(entry.risk))}</span>
         </div>
         <div style="font-size:10px;color:var(--muted);margin-top:3px;word-break:break-all">${esc(entry.detail)}</div>
-      </div>`).join('') : '<div class="empty-state">暂无审计记录</div>';
+      </div>`).join('') : '<div class="empty-state">' + esc(uiText('还没有操作记录。管家替你做过的事都会记在这里，你随时能查。')) + '</div>';
     renderInto(['audit-log-list', 'panel-audit-log-list'], html);
   } catch (error) {
     renderInto(['audit-log-list', 'panel-audit-log-list'], '<p style="font-size:11px;color:var(--danger)">' + esc(String(error)) + '</p>');
@@ -2343,7 +2414,7 @@ function riskLabel(risk) {
 function renderApprovals(id, approvals) {
   const el = document.getElementById(id);
   if (!el) return;
-  if (!approvals.length) { el.innerHTML = '<div class="empty-state">无待审批事项</div>'; return; }
+  if (!approvals.length) { el.innerHTML = '<div class="empty-state">' + esc(uiText('没有等你确认的事。需要你拍板时会出现在这里，不会背着你执行。')) + '</div>'; return; }
   el.innerHTML = approvals.map(a => `
     <div class="approval-item">
       <div class="row" style="justify-content:space-between;margin-bottom:4px">
@@ -2357,21 +2428,44 @@ function renderApprovals(id, approvals) {
       </div>
     </div>`).join('');
 }
+
+// 高风险二次确认：勾选 + 按钮，不让用户手输任何文字（各语言都能走通）。
+function confirmHighRisk() {
+  return new Promise(done => {
+    const wrap = document.createElement('div');
+    wrap.className = 'high-risk-confirm';
+    wrap.setAttribute('role', 'dialog');
+    wrap.setAttribute('aria-modal', 'true');
+    wrap.innerHTML = `<div class="high-risk-card">
+      <h3>${esc(uiText('重要操作 · 二次确认'))}</h3>
+      <p>${esc(uiText('这是可能产生不可逆影响的重要操作。批准后将继续执行。'))}</p>
+      <label class="high-risk-check"><input type="checkbox"> ${esc(uiText('我已看清这项操作，确认批准执行'))}</label>
+      <div class="approval-btns">
+        <button class="btn btn-reject" data-act="cancel">${esc(uiText('取消'))}</button>
+        <button class="btn btn-approve" data-act="ok" disabled>${esc(uiText('确认执行'))}</button>
+      </div></div>`;
+    const box = wrap.querySelector('input[type=checkbox]');
+    const ok = wrap.querySelector('[data-act=ok]');
+    box.onchange = () => { ok.disabled = !box.checked; };
+    const close = v => { wrap.remove(); done(v); };
+    wrap.querySelector('[data-act=cancel]').onclick = () => close(false);
+    ok.onclick = () => { if (box.checked) close(true); };
+    wrap.onclick = e => { if (e.target === wrap) close(false); };
+    document.body.appendChild(wrap);
+    box.focus();
+  });
+}
+window.confirmHighRisk = confirmHighRisk;
 async function resolve(id, approved, needsDoubleConfirm) {
   let confirmed = false;
   if (approved) {
     const warning = needsDoubleConfirm
       ? uiText('这是可能产生不可逆影响的重要操作。批准后将继续执行，是否进入二次确认？')
       : uiText('确认批准这项操作并继续执行？');
-    if (!window.confirm(warning)) return;
     if (needsDoubleConfirm) {
-      const typed = window.prompt('为避免误操作，请输入“确认执行”');
-      if (typed !== '确认执行') {
-        showToast(uiText('输入不匹配，未批准'));
-        return;
-      }
+      if (!await confirmHighRisk()) return;
       confirmed = true;
-    }
+    } else if (!window.confirm(warning)) return;
   }
   try {
     await invoke('cmd_resolve_approval', { id, approved, confirmed });
@@ -2537,6 +2631,18 @@ async function showTaskResult(id) {
       btn.onclick = () => verifyVideoInModal(detail.id, detail.artifact_path);
       actions.appendChild(btn);
     }
+    // 任务闭环入口：看完结果可就这件事继续派活（目标预填，不让用户重打）
+    const follow = document.createElement ? document.createElement('button') : null;
+    if (follow) {
+    follow.className = 'btn btn-primary';
+    follow.textContent = uiText('就这件事继续派活');
+    follow.onclick = () => {
+      document.getElementById('task-modal').style.display = 'none';
+      const input = document.getElementById('chat-input');
+      if (input) { input.value = detail.goal || ''; input.focus(); }
+      showToast(uiText('已带入原目标，补充一句新要求点派活即可'));
+    };
+    if (actions.appendChild) actions.appendChild(follow); }
     if (detail.verification && detail.verification.length) {
       lines.push(`${uiText('验证记录')}：`);
       detail.verification.forEach(v => lines.push(`· ${v.method}：${v.result}${v.at ? `（${v.at}）` : ''}`));
@@ -2664,17 +2770,59 @@ async function correctMorningReport(date) {
 }
 
 // ── Message history ────────────────────────────────────────────
+// 乐观回显（PR #22 P2）：刚提交的用户原文/回执先上屏并记在这里；
+// loadMessages 全量重绘时把历史里还没有的补回去，切页不消失、不重复
+// （按 role+content 计数去重，历史落库后自动只剩历史那一条）。
+let optimisticMessages = [];
+function appendOptimisticMessage(role, content) {
+  optimisticMessages.push({ role, content });
+  return ['chat-messages', 'fs-chat-messages']
+    .map(cid => appendMessage(cid, role, content));
+}
+function removeOptimisticMessage(role, content) {
+  const index = optimisticMessages.map(m => m.role + '\n' + m.content)
+    .lastIndexOf(role + '\n' + content);
+  if (index >= 0) optimisticMessages.splice(index, 1);
+}
+function openModelSettings() {
+  switchView('settings');
+  const group = document.getElementById('settings-group-ai');
+  if (group) group.open = true;
+  group?.scrollIntoView({ block: 'center' });
+}
+function appendModelConnectButton(bubble) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'btn btn-primary';
+  button.textContent = uiText('去连接模型');
+  button.addEventListener('click', openModelSettings);
+  bubble.appendChild(document.createElement('br'));
+  bubble.appendChild(button);
+}
+
 async function loadMessages() {
   const refreshSeq = ontologySpaceRefreshSeq;
   try {
     const msgs = await invoke('cmd_get_messages');
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
     const containers = ['chat-messages', 'fs-chat-messages'];
+    const inHistory = new Map();
+    msgs.forEach(m => {
+      const key = m.role + '\n' + m.content;
+      inHistory.set(key, (inHistory.get(key) || 0) + 1);
+    });
+    const pending = optimisticMessages.filter(m => {
+      const key = m.role + '\n' + m.content;
+      const count = inHistory.get(key) || 0;
+      if (count > 0) { inHistory.set(key, count - 1); return false; }
+      return true;
+    });
     containers.forEach(cid => {
       const el = document.getElementById(cid);
       if (!el) return;
       el.innerHTML = '';
       msgs.forEach(m => appendMessage(cid, m.role, m.content, m.ts));
+      pending.forEach(m => appendMessage(cid, m.role, m.content));
     });
   } catch(e) {}
 }
@@ -2747,8 +2895,8 @@ async function saveLocalModelConfig() {
 async function loadLocalModelConfig() {
   try {
     const config = await invoke('cmd_get_local_model_config');
-    document.getElementById('ollama-url').value = config.base_url;
-    document.getElementById('ollama-model').value = config.model;
+    document.getElementById('ollama-url').value = config?.base_url || '';
+    document.getElementById('ollama-model').value = config?.model || '';
   } catch (error) {
     console.error('load local model config failed', error);
   }
@@ -3132,7 +3280,7 @@ async function loadCleanerStatus() {
   if (!el) return;
   try {
     const st = await invoke('cmd_cleaner_status');
-    el.textContent = `${uiText('隔离区占用')} ${formatBytes(st.quarantine_bytes || 0)}${st.expired_count ? ` · ${st.expired_count} ${uiText('项已超过 30 天，可回收释放')} ${formatBytes(st.expired_bytes || 0)}` : ''} · ${uiText('隔离不释放空间，到期回收真删才释放')}`;
+    el.textContent = `${st.alert_level && st.alert_level !== 'none' ? '⚠ ' + uiText(st.alert_note || '') + ' · ' : ''}${uiText('隔离区占用')} ${formatBytes(st.quarantine_bytes || 0)}${st.expired_count ? ` · ${st.expired_count} ${uiText('项已超过 30 天，可回收释放')} ${formatBytes(st.expired_bytes || 0)}` : ''} · ${uiText('隔离不释放空间，到期回收真删才释放')}`;
   } catch (_) { el.textContent = ''; }
 }
 async function reclaimExpiredCleaner() {
@@ -3188,7 +3336,11 @@ function cleanerRow(item) {
   box.dataset.category = item.category;
   const text = document.createElement('span');
   const size = item.bytes ? ` · ${formatBytes(item.bytes)}` : '';
-  text.innerHTML = `<strong>${cleanerCategoryName(item.category)}${size}</strong><br><span style="color:var(--muted)">${String(item.path).replace(/</g,'&lt;')}</span><br><span style="color:var(--muted)">${String(item.reason).replace(/</g,'&lt;')}</span>`;
+  // 防编造：理由校验不过只显示实测事实（大小/最后修改/命中规则），不展示编造理由
+  const reasonText = item.reason_grounded === false
+    ? `${uiText('实测')} ${formatBytes(item.bytes || 0)} · ${uiText('最后修改')} ${String(item.measured?.mtime || '').slice(0,10)}`
+    : String(item.reason);
+  text.innerHTML = `<strong>${cleanerCategoryName(item.category)}${size}</strong><br><span style="color:var(--muted)">${String(item.path).replace(/</g,'&lt;')}</span><br><span style="color:var(--muted)">${reasonText.replace(/</g,'&lt;')}</span>`;
   label.append(box, text);
   return label;
 }
@@ -3322,7 +3474,7 @@ async function renderCleanerHistory() {
 async function loadUsageMetrics() {  const el = document.getElementById('usage-metrics');
   try {
     const m = await invoke('cmd_get_usage_metrics');
-    const days = m.daily_interactions.map(day => `${day.date.slice(5)} ${day.count ? '●' : '○'}`).join('  ');
+    const days = (m.daily_interactions || []).map(day => `${day.date.slice(5)} ${day.count ? '●' : '○'}`).join('  ');
     const calls = m.local_calls_30 + m.cloud_calls_30;
     const ratio = calls ? `${Math.round(m.local_calls_30 / calls * 100)}%` : uiText('暂无数据');
     el.textContent = `近 14 天活跃 ${m.active_days_14}/14 天 · 近 7 天完成 ${m.completed_tasks_7} 项任务\n近 30 天本地处理比例 ${ratio}（本地 ${m.local_calls_30} / 云端 ${m.cloud_calls_30} 次）\n${days}`;
@@ -3349,7 +3501,7 @@ async function searchOntology() {
         <span class="tag">${esc(nodeKindLabel(n.kind))}</span>
         <span class="tag">${esc(reviewLabel(n.props?.review_status))} · ${Math.round((n.props?.confidence ?? 0.5)*100)}%</span>
       </div>`).join('')
-      : '<div class="empty-state">没有匹配的对象或关联文件</div>';
+      : '<div class="empty-state">' + esc(uiText('没找到匹配的资料。换个说法再搜，或先连接一个文件夹让哥白尼认识你的文件。')) + '</div>';
   } catch (error) { el.textContent = uiText('搜索失败：') + error; }
 }
 async function searchDocumentText() {
@@ -3577,7 +3729,7 @@ async function loadOntologySpaceGrants() {
     const grants = await invoke('cmd_list_ontology_space_grants');
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
     el.replaceChildren();
-    if (!grants.length) { el.textContent = uiText('暂无跨空间授权'); return; }
+    if (!grants.length) { el.textContent = uiText('还没有跨空间共享。生活和工作资料默认分开，只有你明确授权才会互通。'); return; }
     for (const grant of grants) {
       const row = document.createElement('div'); row.className = 'info-row';
       const label = document.createElement('span'); label.style.flex='1'; label.textContent=`${grant.label} · ${grant.from_space} → ${grant.to_space}`;
@@ -3610,7 +3762,7 @@ async function loadOntologyRejections() {
     const items = await invoke('cmd_list_ontology_rejections');
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
     el.replaceChildren();
-    if (!items.length) { el.textContent = uiText('暂无排除记录'); return; }
+    if (!items.length) { el.textContent = uiText('还没有排除过任何资料。你排除的内容会出现在这里，随时能恢复。'); return; }
     for (const item of items) {
       const row = document.createElement('div'); row.className = 'info-row';
       const label = document.createElement('span'); label.style.flex = '1';
@@ -3638,7 +3790,7 @@ async function loadOntologyEdges() {
     const edges = await invoke('cmd_list_ontology_edges');
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
     if (!edges.length) {
-      el.innerHTML = '<div class="empty-state">暂无关系（解析文件正文后自动生成）</div>';
+      el.innerHTML = '<div class="empty-state">' + esc(uiText('还没有整理出资料之间的关系。连接文件夹后，哥白尼读过文件正文就会自动生成。')) + '</div>';
       return;
     }
     el.replaceChildren();
@@ -3702,7 +3854,7 @@ function nodeKindLabel(k) {
 }
 
 async function exportOntology() {
-  const path = prompt(uiText('导出到哪个文件？'), '~/Desktop/copernicus-brain.json');
+  const path = await invoke('cmd_pick_ontology_export_destination');
   if (!path) return;
   try {
     const r = await invoke('cmd_export_ontology', { path });
@@ -3711,9 +3863,9 @@ async function exportOntology() {
 }
 
 async function importOntology() {
-  const path = prompt(uiText('输入 Copernicus 本体 JSON 路径：'), '~/Desktop/copernicus-brain.json');
+  const path = await invoke('cmd_pick_ontology_import_source');
   if (!path) return;
-  if (!confirm(uiText('导入会按 ID 更新同一节点和关系，不会删除当前本体。是否继续？'))) return;
+  // 二次确认在「本体导出 · 职业模板」面板内完成（原生 confirm 可能被 WebView2 抑制）
   try {
     const result = await invoke('cmd_import_ontology', { path });
     showToast(result);
@@ -4206,41 +4358,63 @@ async function sendChat(inputId, containerId, retryMessage = null) {
   if (!msg) return;
   if (retryMessage === null) {
     input.value = '';
-    activeExecution = { inputId, message: msg, action: null, userMessage: appendMessage(containerId, 'user', msg) };
+    // 用户原文立即回显到两个对话容器（PR #22 P2），切页重绘不消失。
+    activeExecution = { inputId, message: msg, action: null, userMessage: appendOptimisticMessage('user', msg) };
   } else {
     activeExecution = { inputId, message: msg, action: null, userMessage: null };
   }
   beginExecution(inputId, msg, activeExecution.userMessage);
-  const thinkingDiv = document.createElement('div');
-  thinkingDiv.className = 'msg msg-assistant';
-  thinkingDiv.innerHTML = '<div class="msg-bubble" style="color:var(--muted)">管家思考中…</div>';
-  document.getElementById(containerId).appendChild(thinkingDiv);
-  document.getElementById(containerId).scrollTop = 999999;
+  const thinkingDivs = ['chat-messages', 'fs-chat-messages'].map(cid => {
+    const div = document.createElement('div');
+    div.className = 'msg msg-assistant';
+    div.innerHTML = '<div class="msg-bubble" style="color:var(--muted)">' + uiText('管家思考中…') + '</div>';
+    const container = document.getElementById(cid);
+    container.appendChild(div);
+    container.scrollTop = container.scrollHeight;
+    return div;
+  });
   try {
     const reply = await invoke('cmd_chat', { message: msg, retry: retryMessage !== null });
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
-    thinkingDiv.querySelector('.msg-bubble').innerHTML = esc(reply);
-    thinkingDiv.querySelector('.msg-bubble').style.color = '';
-    addWritingDraftAction(thinkingDiv, reply);
+    optimisticMessages.push({ role: 'assistant', content: reply });
+    thinkingDivs.forEach(div => {
+      const bubble = div.querySelector('.msg-bubble');
+      bubble.innerHTML = esc(reply);
+      bubble.style.color = '';
+      addWritingDraftAction(div, reply);
+    });
   } catch(e) {
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
-    const bubble = thinkingDiv.querySelector('.msg-bubble');
-    if (String(e).includes('已停止当前任务')) {
-      bubble.textContent = uiText('任务已停止');
+    const errorText = String(e);
+    if (errorText.includes('已停止当前任务')) {
+      thinkingDivs.forEach(div => {
+        div.querySelector('.msg-bubble').textContent = uiText('任务已停止');
+      });
       return;
     }
-    bubble.textContent = String(e);
-    const retry = document.createElement('button');
-    retry.type = 'button';
-    retry.textContent = uiText('重试');
-    retry.addEventListener('click', () => {
-      thinkingDiv.remove();
-      sendChat(inputId, containerId, msg);
-    }, { once: true });
-    bubble.appendChild(document.createElement('br'));
-    bubble.appendChild(retry);
+    // 失败终态如实上屏且不消失（PR #22 P1/P2）：无模型时直接给连接入口。
+    optimisticMessages.push({ role: 'assistant', content: errorText });
+    thinkingDivs.forEach(div => {
+      const bubble = div.querySelector('.msg-bubble');
+      bubble.textContent = errorText;
+      bubble.style.color = '';
+      if (errorText.includes('还没连接 AI 模型')) appendModelConnectButton(bubble);
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.textContent = uiText('重试');
+      retry.addEventListener('click', () => {
+        thinkingDivs.forEach(d => d.remove());
+        removeOptimisticMessage('assistant', errorText);
+        sendChat(inputId, containerId, msg);
+      }, { once: true });
+      bubble.appendChild(document.createElement('br'));
+      bubble.appendChild(retry);
+    });
   } finally { finishExecution(); }
-  document.getElementById(containerId).scrollTop = 999999;
+  ['chat-messages', 'fs-chat-messages'].forEach(cid => {
+    const container = document.getElementById(cid);
+    container.scrollTop = container.scrollHeight;
+  });
 }
 
 // 哲学⑧⑨：对话入口一键派活——一句话建任务，审批与执行走 cmd_submit_intent 既有闸门；
@@ -4251,27 +4425,50 @@ async function dispatchTask(inputId, containerId) {
   if (!msg) { input.focus(); return; }
   const refreshSeq = ontologySpaceRefreshSeq;
   input.value = '';
-  const userMessage = appendMessage(containerId, 'user', msg);
+  // 派活原文立即回显两个对话容器（PR #22 P2）；首页派活也先切到对话页，
+  // 用户当场确认指令已被接收，不对着旧会话猜。
+  appendOptimisticMessage('user', msg);
+  if (currentView === 'today') switchView('panel');
   try {
     await invoke('cmd_submit_intent', { input: msg });
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
-    appendMessage(containerId, 'assistant', uiText('已创建任务；若需审批会先来问你，进度在任务进度里。'));
+    appendOptimisticMessage('assistant', uiText('已创建任务；若需审批会先来问你，进度在任务进度里。'));
     showToast(uiText('已创建任务；若需审批会先来问你，进度在任务进度里。'));
     await loadTasks();
     if (currentView === 'today') refreshToday();
   } catch (error) {
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
-    userMessage?.remove();
+    // 失败不删回显（PR #22 P1/P2）：原文保留，失败原因上屏，
+    // 无模型时给一键连接入口；原文同时回到输入框方便改完重发。
+    const errorText = String(error);
+    appendOptimisticMessage('assistant', errorText).forEach(div => {
+      if (errorText.includes('还没连接 AI 模型')) {
+        appendModelConnectButton(div.querySelector('.msg-bubble'));
+      }
+    });
     input.value = msg;
-    showToast(String(error));
+    showToast(errorText);
+    await loadTasks();
   }
 }
 
+let executionElapsedTimer = null;
 function beginExecution(inputId, message, userMessage) {
-  activeExecution = { inputId, message, action: null, userMessage };
+  activeExecution = { inputId, message, action: null, userMessage, startedAt: Date.now() };
   document.getElementById('execution-title').textContent = uiText('正在处理');
   document.getElementById('execution-detail').textContent = uiText('正在理解目标并选择执行路径');
   document.getElementById('execution-overlay').hidden = false;
+  // 等待反馈（PR #22 P1）：超过 30 秒显示已等待时长，用户知道没卡死、
+  // 可以停止；终态由后端超时/报错保证，不无限转圈。
+  clearInterval(executionElapsedTimer);
+  executionElapsedTimer = setInterval(() => {
+    if (!activeExecution) return;
+    const seconds = Math.floor((Date.now() - activeExecution.startedAt) / 1000);
+    if (seconds >= 30) {
+      document.getElementById('execution-detail').textContent =
+        uiText('已等待') + ' ' + seconds + ' ' + uiText('秒，还在处理；等不及可以点停止');
+    }
+  }, 1000);
 }
 
 // ── 多智能体与群聊（产品定义第七章；哲学⑩：单一助手入口，管理与群聊是高级视图） ──
@@ -4667,6 +4864,8 @@ function backToGroupHome() {
 
 function finishExecution() {
   activeExecution = null;
+  clearInterval(executionElapsedTimer);
+  executionElapsedTimer = null;
   document.getElementById('execution-overlay').hidden = true;
 }
 
@@ -4685,7 +4884,10 @@ async function controlExecution(action) {
       : originalInput;
     if (input && !input.value.trim()) input.value = activeExecution.message;
     input?.focus();
-    activeExecution.userMessage?.remove();
+    (Array.isArray(activeExecution.userMessage)
+      ? activeExecution.userMessage
+      : [activeExecution.userMessage]).forEach(div => div?.remove());
+    removeOptimisticMessage('user', activeExecution.message);
   }
   try { await invoke('cmd_stop_current_chat'); }
   finally {
@@ -4708,6 +4910,7 @@ document.getElementById('chat-input').addEventListener('keydown', e => {
 document.getElementById('chat-clear').addEventListener('click', async () => {
   if (!confirm(uiText('清空当前空间的对话历史？'))) return;
   await invoke('cmd_clear_chat');
+  optimisticMessages = [];
   await loadMessages();
   showToast(uiText('对话已清空'));
 });

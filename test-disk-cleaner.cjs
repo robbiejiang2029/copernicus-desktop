@@ -21,7 +21,7 @@ ok(cleaner.includes('跨卷复制失败') && cleaner.includes('可能被占用')
 ok(cleaner.includes('canonicalize') && cleaner.includes('ParentDir'), 'manifest 路径规范化校验防穿越（审查必改③）');
 ok(cleaner.includes('重建父目录失败'), '恢复重建父目录（审查必改③）');
 ok(cleaner.includes('AGENT_WORKSPACE_DIRS') && cleaner.includes('indexed_roots'), '扫描范围写死：Agent 工作区+授权目录，不全盘扫（审查必改④）');
-ok(cleaner.includes('最后修改') && !cleaner.split('#[cfg(test)]')[0].includes('未访问'), 'mtime 口径：理由说「最后修改」不说「未访问」（审查必改④）');
+ok(cleaner.includes('最后修改') && cleaner.includes('reason_is_grounded'), 'mtime 口径：理由说「最后修改」不说「未访问」，防编造校验拦截未访问断言（审查必改④⑤）');
 ok(cleaner.includes('"temp", "cache", "log", "duplicate"') && cleaner.includes('白名单'), '立即真删白名单只限安全类（审查必改①）');
 ok(cleaner.includes('保留最新一份'), '重复下载保留最新一份且路径可见（审查必改②）');
 

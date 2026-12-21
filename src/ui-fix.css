@@ -1,0 +1,88 @@
+/* 设置/资料界面遮挡修复（2026-12-21 用户实测：弹框压住选择文件夹等多处）
+   原则：固定层不压操作区；表单控件纵向/网格排布永不重叠；内容区留足滚动余量。 */
+*,*::before,*::after{box-sizing:border-box}
+input,select,textarea{max-width:100%;min-width:0}
+button{max-width:100%}
+
+/* 1) 执行状态弹框：原 fixed top-right 压住顶栏导航 → 移到左下，不挡顶栏与右下按钮 */
+#execution-overlay{top:auto!important;right:auto!important;left:18px;bottom:18px;z-index:55;width:min(380px,calc(100vw - 36px))}
+
+/* 2) 提示条：原 bottom 居中压住文件夹选择区 → 移到顶栏下方居中，短暂出现不挡操作区 */
+#toast{bottom:auto!important;top:122px;z-index:90;max-width:calc(100vw - 32px);text-align:center}
+
+/* 3) 三个悬浮入口按钮：缩小、降层级，内容区底部留白保证滚动后不被压住 */
+#b5-fab,#b6-fab,#b7-fab{z-index:40!important;padding:8px 13px!important;font-size:12px;opacity:.92}
+#b5-panel,#b6-panel,#b7-panel{z-index:70!important}
+.library-body,#settings-body{padding-bottom:190px!important}
+
+/* 4) 表单行：输入框与按钮同排网格，按钮不再压住输入框右端；窄屏自动上下排 */
+.form-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
+.form-row>.form-label{grid-column:1/-1}
+.form-row>input,.form-row>select,.form-row>textarea{grid-column:1;min-width:0}
+.form-row>button{grid-column:2;white-space:nowrap;flex-shrink:0}
+.form-row:not(:has(>button))>input,.form-row:not(:has(>button))>select,.form-row:not(:has(>button))>textarea{grid-column:1/-1}
+@media(max-width:560px){.form-row{grid-template-columns:minmax(0,1fr)}.form-row>button{grid-column:1;justify-self:start}}
+
+/* 5) 设置区网格窄屏不挤压重叠 */
+.shell-cards{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))!important}
+.provider-row{grid-template-columns:minmax(72px,100px) minmax(0,1fr) auto!important}
+@media(max-width:560px){.provider-row{grid-template-columns:minmax(0,1fr)}.provider-row>*{min-width:0}}
+#settings-body,.library-body{max-width:min(920px,100%)!important}
+@media(max-width:720px){#settings-body,.library-body{padding:20px 16px 190px!important}.settings-section{padding:16px!important}}
+.settings-section,.source-card,.preset-card{overflow-wrap:anywhere;min-width:0}
+.row{flex-wrap:wrap}
+.row>input{flex:1 1 180px;min-width:0}
+
+/* 6) 弹框/对话框：限高可滚，不溢出屏幕压住外层 */
+dialog{max-width:calc(100vw - 32px);max-height:calc(100vh - 32px);overflow:auto}
+#task-modal>div{max-width:calc(100vw - 32px)!important;max-height:calc(100vh - 32px);overflow:auto}
+
+/* 7) 顶栏窄屏换行时不与内容重叠 */
+#topbar{position:relative;z-index:20}
+
+/* ── 全界面审计（2026-12-21）：所有页面多尺寸截图后修复 ──
+   8) 三个悬浮入口原右下竖排压住各页内容（审批拒绝钮/搜索钮/卡片文字）
+      → 收进底部居中 dock 横排（preferences.js 移入 #fab-dock），各滚动区留白避让 */
+#fab-dock{position:fixed;left:50%;transform:translateX(-50%);bottom:12px;z-index:65;
+  display:flex;gap:8px;max-width:calc(100vw - 16px);overflow-x:auto;padding:4px;
+  background:color-mix(in srgb,var(--surface,#fff) 82%,transparent);border:1px solid var(--border,#e4e4e7);
+  border-radius:999px;box-shadow:0 10px 30px rgba(0,0,0,.16);backdrop-filter:blur(8px)}
+#fab-dock #b5-fab,#fab-dock #b6-fab,#fab-dock #b7-fab{position:static!important;flex:none;white-space:nowrap}
+.day-content{padding-bottom:96px!important}
+#panel-sidebar{padding-bottom:84px}
+#chat-messages{padding-bottom:24px}
+#chat-input-row{padding-bottom:84px!important;flex-wrap:wrap}
+#chat-input{flex:1 1 160px;min-width:0}
+.library-body,#settings-body{padding-bottom:110px!important}
+@media(max-width:720px){.library-body,#settings-body{padding-bottom:110px!important}}
+
+/* 9) 对话页窄屏：原侧栏占一半多、聊天输入被挤截断 → 上下排，侧栏限高可滚 */
+@media(max-width:760px){
+  #view-panel{flex-direction:column}
+  #panel-chat{flex:1;min-height:0;border-right:0}
+  #panel-sidebar{width:auto;flex:none;max-height:42%;overflow-y:auto;border-top:1px solid var(--border)}
+  .msg{max-width:92%}
+}
+
+/* 10) 顶栏窄屏：语言下拉过宽挤压 → 限宽，logo 不换行 */
+#topbar .logo{white-space:nowrap}
+@media(max-width:720px){
+  #language{max-width:104px}
+  #lbl-provider{display:none}
+  .mode-pill button{padding-left:10px;padding-right:10px}
+}
+
+/* 11) 连接器/预设卡片窄屏单列，文字不再挤成竖条 */
+@media(max-width:720px){.preset-catalog{grid-template-columns:minmax(0,1fr)!important}}
+
+/* 12) 审批卡/任务行：标题与风险标签窄屏换行不重叠，长文案断行 */
+.approval-item .row{flex-wrap:wrap;gap:6px}
+.approval-action,.approval-detail{overflow-wrap:anywhere;min-width:0}
+.approval-btns{display:flex;gap:8px;flex-wrap:wrap}
+.task-item{overflow-wrap:anywhere;min-width:0}
+
+/* 13) block 面板窄屏贴边留白，卡片单列 */
+@media(max-width:560px){
+  #b5-panel,#b6-panel,#b7-panel{inset:2vh 2vw!important;padding:14px!important}
+  .b5-grid,.b6-grid,.b7-grid{grid-template-columns:minmax(0,1fr)!important}
+}

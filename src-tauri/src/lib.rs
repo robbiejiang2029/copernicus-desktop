@@ -1,3 +1,6 @@
+pub mod block5_memory;
+pub mod block6_orca;
+pub mod block8;
 pub mod autoscan;
 pub mod brain;
 pub mod channel_ontology;
@@ -11,6 +14,7 @@ pub mod employees;
 pub mod external_links;
 pub mod multi_agent;
 pub mod nightly;
+pub mod ontology_port;
 pub mod ollama_install;
 pub mod permissions;
 pub mod privacy;
@@ -49,6 +53,8 @@ pub fn run() {
 
             // Init daemon state
             let d = daemon::Daemon::new(&handle);
+            // 派活无终态修复：清扫上次退出遗留的 running 任务。
+            block8::sweep_orphan_running_tasks(&d.db.lock().unwrap());
             app.manage(d);
 
             // 启动后自动补跑增量语义索引（延迟 45s 给本机 AI 自动唤醒留时间；
@@ -155,6 +161,7 @@ pub fn run() {
             daemon::cmd_list_secretary_drafts,
             daemon::cmd_review_secretary_draft,
             daemon::cmd_list_secretary_draft_reviews,
+            block8::cmd_send_secretary_draft,
             daemon::cmd_connector_insights,
             daemon::cmd_list_connector_configs,
             daemon::cmd_save_connector_config,
@@ -283,6 +290,16 @@ pub fn run() {
             brain::cmd_merge_ontology_node,
             brain::cmd_undo_ontology_merge,
             brain::cmd_list_ontology_edges,
+            block5_memory::cmd_update_ontology_memory,
+            block5_memory::cmd_delete_ontology_memory,
+            block6_orca::cmd_get_approval_inbox,
+            block6_orca::cmd_ensure_task_workspace,
+            block6_orca::cmd_annotate_task,
+            block6_orca::cmd_list_task_annotations,
+            block6_orca::cmd_get_quota_gauge,
+            block6_orca::cmd_create_pairing_code,
+            block6_orca::cmd_revoke_pairing_code,
+            block6_orca::cmd_get_pairing_status,
             brain::cmd_get_ontology_relation_evidence,
             brain::cmd_confirm_ontology_relation,
             brain::cmd_get_ontology_evidence,
@@ -295,6 +312,10 @@ pub fn run() {
             brain::cmd_ontology_stats,
             brain::cmd_export_ontology,
             brain::cmd_import_ontology,
+            ontology_port::cmd_pick_ontology_export_destination,
+            ontology_port::cmd_pick_ontology_import_source,
+            ontology_port::cmd_list_profession_templates,
+            ontology_port::cmd_apply_profession_template,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -80,3 +80,57 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 });
+
+// Block5 loader (index.html too large to patch via API)
+document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href='block5.css';document.head.append(l);const j=document.createElement('script');j.src='block5.js';document.body.append(j);});
+// Block6 loader
+document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href='block6.css';document.head.append(l);const j=document.createElement('script');j.src='block6.js';document.body.append(j);});
+// Block7 loader
+document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href='block7.css';document.head.append(l);const j=document.createElement('script');j.src='block7.js';document.body.append(j);});
+
+// Block8 loader
+document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href='block8.css';document.head.append(l);const j=document.createElement('script');j.src='block8.js';document.body.append(j);});
+// Block9 loaders: remote / sandbox / budget
+['block9-remote','block9-sandbox','block9-budget'].forEach(n=>document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href=n+'.css';document.head.append(l);const j=document.createElement('script');j.src=n+'.js';document.body.append(j);}));
+// 本体导出导入+职业模板 loader
+document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href='ontology-port.css';document.head.append(l);const j=document.createElement('script');j.src='ontology-port.js';document.body.append(j);});
+// UI overlap fix loader (settings/library)
+document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href='ui-fix.css';document.head.append(l);});
+// 设计系统 v1 最后加载：统一间距/字号/圆角/按钮层级（2026-12-21 UX 统一提升）
+document.addEventListener('DOMContentLoaded',()=>{const l=document.createElement('link');l.rel='stylesheet';l.href='design-system.css';document.head.append(l);});
+
+// 全界面审计+第四轮：全部悬浮入口收进底部居中 dock，不再竖排/屏外压住各页内容
+document.addEventListener('DOMContentLoaded', () => {
+  const dock = document.createElement('nav');
+  dock.id = 'fab-dock';
+  const dockLabel = () => dock.setAttribute('aria-label', uiText('快捷入口'));
+  dockLabel();
+  window.addEventListener('languagechange-ui', dockLabel);
+  document.body.append(dock);
+  // dock 三入口文案跟随界面语言（block5/6/7 动态创建，静态翻译 walker 扫不到，这里集中本地化）
+  const dockKeys = { 'b6-fab': '审批箱 · 任务区', 'b7-fab': '夜间沉淀 · 成长' };
+  const relabel = () => {
+    for (const [id, key] of Object.entries(dockKeys)) {
+      const b = document.getElementById(id);
+      if (b) b.textContent = uiText(key);
+    }
+    const b5 = document.getElementById('b5-fab');
+    if (b5) {
+      if (!b5.dataset.variant) {
+        b5.dataset.variant = /零配置|零設定|zero setup|設定なし|설정 없이|Ohne Einrichtung|sans réglage|sin configurar/i.test(b5.textContent) ? 'first' : 'normal';
+      }
+      b5.textContent = uiText(b5.dataset.variant === 'first' ? '零配置开始 · 认识我' : '认识我 · 清理看板');
+    }
+  };
+  window.addEventListener('languagechange-ui', relabel);
+  const move = () => {
+    ['b5-fab','b6-fab','b7-fab','b8-fab','b9s-fab','b9-fab','b9r-fab','op-fab'].forEach(id => {
+      const b = document.getElementById(id);
+      if (b && b.parentElement !== dock) dock.append(b);
+    });
+    relabel();
+  };
+  move();
+  const timer = setInterval(() => { move(); if (dock.children.length >= 8) clearInterval(timer); }, 300);
+  setTimeout(() => clearInterval(timer), 10000);
+});

@@ -1,0 +1,13 @@
+const fs=require('fs'),assert=require('assert');
+const rs=fs.readFileSync('src-tauri/src/block8.rs','utf8');
+assert(rs.includes('sweep_orphan_running_tasks')&&rs.includes("status='failed'"),'orphan sweep');
+assert(rs.includes('cmd_send_secretary_draft')&&rs.includes('im/v1/messages'),'feishu send');
+assert(rs.includes('审阅通过')&&rs.includes('不重复发送'),'ready+no double send guards');
+const d=fs.readFileSync('src-tauri/src/daemon.rs','utf8');
+assert(d.includes('单步执行超过 10 分钟'),'step timeout terminal');
+const b7=fs.readFileSync('src/block7.js','utf8');
+for(const c of ['cmd_get_nightly_status','cmd_set_nightly_config','cmd_run_nightly_now'])assert(b7.includes(c),'nightly wired '+c);
+assert(!b7.includes('后端夜间任务未接通'),'no stale not-wired note');
+const b8=fs.readFileSync('src/block8.js','utf8');
+assert(b8.includes('cmd_send_secretary_draft')&&b8.includes('确认发送'),'secretary UI confirm');
+console.log('test-block8 ok');
