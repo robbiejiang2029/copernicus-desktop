@@ -371,3 +371,51 @@ a{color:var(--text);text-underline-offset:3px}
 #panel-sidebar details.panel-fold>summary::-webkit-details-marker{display:none}
 #panel-sidebar details.panel-fold>summary::after{content:'›';color:var(--faint);font-size:18px;line-height:1;transition:transform .15s}
 #panel-sidebar details.panel-fold[open]>summary::after{transform:rotate(90deg)}
+
+/* ── 第八轮（2026-12-22）：整齐批收尾 ──
+   英文 dock 在 1440 也折两行、第二行只剩一颗；窄屏横滚没有「右边还有」
+   的提示；今天页圆环窄屏被顶栏裁掉一半；设置打开方式卡窄屏三挤一排。 */
+/* dock：放宽上限+收紧内距，英文 10 入口在宽屏一行排完 */
+#fab-dock{max-width:min(1280px,calc(100vw - 24px))}
+#fab-dock>button{padding:7px 10px!important}
+#fab-dock>button.dock-primary{padding:7px 14px!important}
+@media(max-width:900px){
+  /* 横滚右端渐隐：告诉用户右边还有入口，不靠猜；渐隐层不挡点击 */
+  #fab-dock::after{content:'';position:sticky;right:-4px;flex:none;width:36px;
+    margin-left:-36px;border-radius:0 999px 999px 0;pointer-events:none;
+    background:linear-gradient(to right,rgba(255,255,255,0),rgba(255,255,255,.96) 70%)}
+  #fab-dock>button{padding:6px 9px!important}
+}
+/* 今天页：窄屏圆环不再上移被裁，日期与问候间距归位 */
+.skyline{transform:none}
+@media(max-width:900px){
+  .day-content{padding-top:66px}
+  #day-greeting{margin-bottom:20px}
+}
+/* 对话空屏与引导卡：文字平衡换行，不留孤词一行 */
+.chat-empty-hint,.guide-card p,.progress-empty{text-wrap:balance}
+.chat-empty-hint{max-width:560px}
+#day-greeting{text-wrap:balance}
+/* 对话侧栏：折叠行收紧，节奏与设置页折叠组一致 */
+#panel-sidebar details.panel-fold{padding:2px 0}
+#panel-sidebar details.panel-fold>summary{min-height:38px}
+/* 设置页：打开方式卡窄屏单列横排（图标左、文字右），不再三挤一排 */
+@media(max-width:640px){
+  .shell-cards{grid-template-columns:minmax(0,1fr)!important;gap:8px}
+  .shell-card{display:grid;grid-template-columns:32px minmax(0,1fr);
+    grid-template-areas:'icon name' 'icon desc';column-gap:12px;
+    align-items:center;text-align:left;padding:14px 16px}
+  .shell-card .shell-icon{grid-area:icon;margin-bottom:0}
+  .shell-card .shell-name{grid-area:name;margin-top:0}
+  .shell-card .shell-desc{grid-area:desc}
+  .theme-picker{gap:8px}
+  .theme-choice{min-width:0;padding:12px 14px}
+}
+/* 资料页三组查找：标签与输入间距统一，组间留白一致 */
+#view-library .form-label{margin:16px 0 6px}
+#view-library .form-label:first-child{margin-top:0}
+/* 顶栏右侧控件窄屏不挤版本号徽标：语言下拉再收一档 */
+@media(max-width:640px){
+  #language{max-width:96px;padding:7px 8px}
+  #topbar{gap:8px}
+}

@@ -17,7 +17,8 @@ assert(pref.includes('badge.hidden = true') && pref.includes('badge.hidden = fal
   'badge stays hidden until real version arrives');
 assert(!/'v\d+\.\d+\.\d+'/.test(pref), 'frontend must not hardcode a version string');
 assert(pref.includes("uiText('当前版本 v')"), 'aria/title must follow UI language');
-assert(pref.includes("addEventListener('languagechange-ui', label)"), 'relabel on language change');
+assert(pref.includes("addEventListener('languagechange-ui', () => { label(); applyAbout(); })"),
+  'relabel + about version re-applied on language change (round8)');
 
 // 样式：顶栏正中绝对居中、纯展示不挡点击
 const badgeCss = css.slice(css.indexOf('#app-version{'));

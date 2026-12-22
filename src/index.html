@@ -641,7 +641,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
   <div class="view" id="view-settings">
     <div id="settings-body">
       <h1 style="font-size:22px;font-weight:800">我的 Copernicus</h1>
-      <p class="settings-intro">管理打开方式、AI 服务和数据安全。</p>
+      <p class="settings-intro">打开方式、AI 模型、连接和隐私，都在这里管。</p>
 
       <section class="settings-section">
         <h2>外观与语言</h2>
@@ -677,7 +677,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       <!-- Model providers -->
       <!-- 哲学⑩：设置页按四组折叠，用户只看到下一步该做什么；高级内容收进折叠组 -->
       <details class="panel-fold" id="settings-group-ai">
-        <summary>AI 服务（本机 AI · 云端模型 · Agent）</summary>
+        <summary>连接 AI 模型（本机 / 云端）</summary>
       <div class="settings-section">
         <h2>我的 AI</h2>
         <p style="font-size:12px;color:var(--muted);margin-bottom:12px"></p>
@@ -750,7 +750,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       </details>
 
       <details class="panel-fold" id="settings-group-connect">
-        <summary>连接（连接器 · 通道 · 设备 · 归档）</summary>
+        <summary>连接邮箱、日历和设备</summary>
       <div class="settings-section">
         <h2>连接总览</h2>
         <p>这里汇总已配置的连接应用。状态由真实凭证与最近测试结果推导，未经验证的连接不会显示为已连接。</p>
@@ -841,11 +841,11 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       </details>
 
       <details class="panel-fold" id="settings-group-privacy">
-        <summary>资料与隐私（授权 · 隐私 · 备份 · 空间）</summary>
+        <summary>隐私、备份与清理空间</summary>
       <div class="settings-section">
         <h2>夜间整理</h2>
         <p style="font-size:11px;color:var(--muted);margin-top:8px">
-          安静时段内电脑空闲时，自动做增量重扫、语义索引和本体重复对象检查。电脑休眠或关机时无法工作；唤醒后两小时内补跑一次。对本体数据的修改只生成建议，应用与否由你决定。
+          夜里电脑空闲时，自动重新整理新文件、检查重复资料。电脑休眠或关机时做不了；醒来后两小时内会补做一次。整理只会给出建议，用不用由你决定。
         </p>
         <label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="nightly-enabled"> 启用夜间整理</label>
         <div class="form-row">
@@ -907,9 +907,9 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
 
       <div class="settings-section" id="cleaner-section">
         <h2>AI 智能清理 Agent 产生的垃圾</h2>
-        <p style="font-size:12px;color:var(--muted);margin-bottom:10px">扫描 Agent 工作区与你授权过的目录里的垃圾文件（临时文件、包缓存、旧日志、重复下载等）。清理=先移入隔离区，此时不释放磁盘空间，30 天后真删才真正释放；安全类可以立即真删。误删可随时从清理历史恢复。</p>
+        <p style="font-size:12px;color:var(--muted);margin-bottom:10px">扫描 Agent 工作区和你授权过的目录，找出临时文件、包缓存、旧日志、重复下载等垃圾。清理时先移进隔离区，这时还不释放空间；30 天后真删才释放，安全的那类可以马上真删。删错了随时能从清理历史恢复。</p>
         <div id="cleaner-status" aria-live="polite" style="font-size:12px;color:var(--muted);margin-bottom:8px"></div>
-        <button class="btn btn-primary" id="cleaner-scan-button" onclick="runCleanerScan()">扫描垃圾文件</button> <button class="btn" id="cleaner-reclaim-button" onclick="reclaimExpiredCleaner()">回收隔离区到期文件</button>
+        <button class="btn btn-primary" id="cleaner-scan-button" onclick="runCleanerScan()">扫描垃圾文件</button> <button class="btn" id="cleaner-reclaim-button" onclick="reclaimExpiredCleaner()">删除到期隔离文件</button>
         <div id="cleaner-scan-summary" aria-live="polite" style="margin-top:8px;font-size:12px;color:var(--muted)"></div>
         <div id="cleaner-list" style="margin-top:10px"></div>
         <div id="cleaner-complete" aria-live="polite" style="margin-top:10px;font-size:12px"></div>
@@ -2099,7 +2099,7 @@ async function openChannelOntologyPanel(config) {
   try{
     const items=await invoke('cmd_list_channel_pending_items',{channelId:config.id,limit:20});
     if(!items.length){
-      sec1.append(Object.assign(document.createElement('p'),{textContent:uiText('暂无待确认条目——先同步数据')}));
+      sec1.append(Object.assign(document.createElement('p'),{textContent:uiText('还没有需要你确认的内容。同步后出现的新资料会先放在这里，等你看过再收下。')}));
     }else{
       const list=document.createElement('div');
       for(const item of items){
@@ -2143,7 +2143,7 @@ async function openChannelOntologyPanel(config) {
     try{conflicts=await invoke('cmd_list_channel_conflicts',{space:config.space||'work'});}catch(error){
       conflictBox.append(Object.assign(document.createElement('p'),{textContent:humanError(error),style:'color:var(--danger)'}));return;
     }
-    if(!conflicts.length){conflictBox.append(Object.assign(document.createElement('p'),{textContent:uiText('暂无待裁决冲突')}));return;}
+    if(!conflicts.length){conflictBox.append(Object.assign(document.createElement('p'),{textContent:uiText('没有冲突需要你决定。两边说法不一致时会出现在这里。')}));return;}
     for(const c of conflicts){
       const row=document.createElement('div');row.className='task-item';row.style.margin='4px 0';
       const desc=document.createElement('div');
@@ -2632,7 +2632,7 @@ async function verifyVideoInModal(taskId, path) {
 }
 async function deleteTask(event, id, title) {
   event.stopPropagation();
-  if (!confirm(`从任务记录中移除“${title}”？这不会删除你的原始文件。`)) return;
+  if (!confirm(uiText('从任务记录中移除“{title}”？这不会删除你的原始文件。').replace('{title}', title))) return;
   try {
     await invoke('cmd_delete_task', { id });
     showToast(uiText('已从任务记录中移除'));
@@ -2995,7 +2995,7 @@ async function indexDirectory(selectedPath, automatic = false) {
     const isResume = progressRoots.includes(path);
     if (automatic && (isResume || !watchedRoots.has(path))) return false;
     const allowWholeVolume = !automatic && document.getElementById('allow-whole-volume').checked;
-    if ((allowWholeVolume || isResume) && !confirm(`${isResume ? uiText('继续') : uiText('开始')}扫描所选目录：\n\n${path}\n\n${isResume ? uiText('将从已保存的断点继续。') : uiText('系统目录、隐藏项、缓存和符号链接会跳过；仍可能读取该范围内的个人文件。')}确认${isResume ? uiText('继续') : uiText('开始')}？`)) return false;
+    if ((allowWholeVolume || isResume) && !confirm(uiText(isResume ? '继续扫描这个文件夹：\n\n{path}\n\n会从上次停下的地方接着扫。确认继续？' : '开始扫描这个文件夹：\n\n{path}\n\n系统目录、隐藏项、缓存和符号链接会跳过；仍可能读取这个范围内的个人文件。确认开始？').replace('{path}', path))) return false;
     button.textContent = uiText('正在整理…');
     resultEl.style.color = 'var(--muted)';
     resultEl.textContent = uiText('正在查看文件夹内容；你可以继续使用其他功能。');
@@ -3142,10 +3142,10 @@ async function loadIndexedRoots() {
   } catch (error) { el.textContent = uiText('无法读取目录清单：') + humanError(error); }
 }
 async function removeIndexedRoot(path) {
-  if (!confirm(`撤销此目录的访问并删除 Copernicus 保存的本地索引？\n\n${path}\n\n源文件不会被删除。`)) return;
+  if (!confirm(uiText('撤销这个文件夹的访问，并删除哥白尼保存的本地索引？\n\n{path}\n\n源文件不会被删除。').replace('{path}', path))) return;
   try {
     const removed = await invoke('cmd_remove_indexed_root', { path });
-    showToast(`已撤销目录；清理 ${removed} 项本地索引`);
+    showToast(uiText('已撤销访问，清除了 {n} 项本地索引').replace('{n}', removed));
     await Promise.all([loadIndexedRoots(), loadIndexStatus(), loadOntologyStats()]);
     filterOntology('');
   } catch (error) { showToast(uiText('撤销失败：') + humanError(error)); }
@@ -3156,19 +3156,19 @@ async function backupLocalDatabase() {
     const path = await invoke('cmd_pick_database_backup_destination');
     if (!path) return;
     const result = await invoke('cmd_backup_database', { path });
-    status.textContent = `备份完成 · ${(result.bytes / 1024 / 1024).toFixed(1)} MB · 完整性检查 ${result.integrity} · ${result.path}`;
+    status.textContent = uiText('备份完成 · {size} MB · 完整性检查 {result} · {path}').replace('{size}', (result.bytes / 1024 / 1024).toFixed(1)).replace('{result}', result.integrity).replace('{path}', result.path);
     status.style.color = 'var(--ok)';
   } catch (error) { status.textContent = uiText('备份失败：') + humanError(error); status.style.color = 'var(--danger)'; }
 }
 async function restoreLocalDatabase() {
   const path = await invoke('cmd_pick_database_restore_source');
   if (!path) return;
-  if (!confirm(`将用该文件覆盖当前 Copernicus 本机数据。应用会先验证备份并保存回滚副本。\n\n${path}\n\n恢复后请退出并重新打开应用。现在继续吗？`)) return;
+  if (!confirm(uiText('将用这个备份覆盖当前哥白尼数据。应用会先检查备份，并留一份可回滚的副本。\n\n{path}\n\n恢复后请退出并重新打开应用。现在继续吗？').replace('{path}', path))) return;
   const status = document.getElementById('database-backup-status');
   status.textContent = uiText('正在校验并恢复数据库…');
   try {
     const result = await invoke('cmd_restore_database', { path });
-    status.textContent = `恢复完成 · ${(result.bytes / 1024 / 1024).toFixed(1)} MB · 完整性检查 ${result.integrity} · 请退出并重新打开应用`;
+    status.textContent = uiText('恢复完成 · {size} MB · 完整性检查 {result} · 请退出并重新打开应用').replace('{size}', (result.bytes / 1024 / 1024).toFixed(1)).replace('{result}', result.integrity);
     status.style.color = 'var(--ok)';
   } catch (error) { status.textContent = uiText('恢复失败：') + humanError(error); status.style.color = 'var(--danger)'; }
 }
@@ -3204,10 +3204,10 @@ async function loadCliAdapters() {
       const run = document.createElement('button');
       run.className = 'btn btn-primary'; run.textContent = uiText('运行白名单参数'); run.disabled = !adapter.enabled;
       run.onclick = async () => {
-        const selected = prompt(`输入一个已登记的精确参数（可留空）：\n${adapter.allowed_args.join('\n')}`);
+        const selected = prompt(uiText('填一个已登记的参数（可以留空）：\n{args}').replace('{args}', adapter.allowed_args.join('\n')));
         if (selected === null) return;
         const args = selected.trim() ? selected.trim().split(/\s+/) : [];
-        try { const result = await invoke('cmd_execute_cli_adapter', { id: adapter.id, args }); showToast(`退出码 ${result.exit_code ?? uiText('超时')}\n${result.stdout || result.stderr}`); }
+        try { const result = await invoke('cmd_execute_cli_adapter', { id: adapter.id, args }); showToast(uiText('退出码 {code}').replace('{code}', result.exit_code ?? uiText('超时')) + '\n' + (result.stdout || result.stderr)); }
         catch (error) { showToast(uiText('执行未完成：') + humanError(error)); }
       };
       row.append(info, enabled, run); el.append(row);
@@ -3233,21 +3233,27 @@ async function loadStorageStatus() {
   const button = document.getElementById('cleanup-storage-button');
   if (!el) return;
   try {
-    const s = await invoke('cmd_get_storage_status');
-    el.textContent = `本体数据库：${formatBytes(s.database_bytes)} · ${s.database_path}\n文件正文：${s.indexed_documents} 份 · 向量 ${s.vector_chunks} 段（约 ${formatBytes(s.vector_bytes)}）\n失效向量：${s.stale_chunks} 段（约 ${formatBytes(s.stale_bytes)}）\nOllama 模型：${formatBytes(s.model_bytes)} · ${s.model_directory}` + (s.volume_free_bytes ? `\n${uiText('所在卷剩余空间：')}${formatBytes(s.volume_free_bytes)} / ${formatBytes(s.volume_total_bytes)}` : '');
+    const s = await invoke('cmd_get_storage_status') || {};
+    const num = v => Number.isFinite(Number(v)) ? Number(v) : 0;
+    el.textContent = [
+      uiText('哥白尼资料库：{size} · {path}').replace('{size}', formatBytes(num(s.database_bytes))).replace('{path}', s.database_path || uiText('路径还没读到')),
+      uiText('文件正文 {n} 份 · 搜索索引 {m} 段（约 {size}）').replace('{n}', num(s.indexed_documents)).replace('{m}', num(s.vector_chunks)).replace('{size}', formatBytes(num(s.vector_bytes))),
+      uiText('失效的搜索索引 {n} 段（约 {size}）').replace('{n}', num(s.stale_chunks)).replace('{size}', formatBytes(num(s.stale_bytes))),
+      uiText('本机 AI 模型：{size} · {path}').replace('{size}', formatBytes(num(s.model_bytes))).replace('{path}', s.model_directory || uiText('路径还没读到')),
+    ].join('\n') + (s.volume_free_bytes ? `\n${uiText('所在卷剩余空间：')}${formatBytes(s.volume_free_bytes)} / ${formatBytes(s.volume_total_bytes)}` : '');
     el.style.whiteSpace = 'pre-wrap';
     button.disabled = s.stale_chunks === 0;
-    button.dataset.count = s.stale_chunks;
-    button.dataset.bytes = s.stale_bytes;
+    button.dataset.count = num(s.stale_chunks);
+    button.dataset.bytes = num(s.stale_bytes);
   } catch (error) { el.textContent = uiText('存储用量读取失败：') + humanError(error); button.disabled = true; }
 }
 async function cleanupStaleSemanticCache() {
   const count = Number(document.getElementById('cleanup-storage-button').dataset.count || 0);
   const bytes = Number(document.getElementById('cleanup-storage-button').dataset.bytes || 0);
-  if (!count || !confirm(`清理 ${count} 段失效向量缓存（约 ${formatBytes(bytes)}）？此操作不会删除文件正文或源文件。`)) return;
+  if (!count || !confirm(uiText('清理 {n} 段失效的搜索索引（约 {size}）？不会删除文件正文或源文件。').replace('{n}', count).replace('{size}', formatBytes(bytes)))) return;
   try {
     const removed = await invoke('cmd_cleanup_stale_semantic_cache');
-    showToast(`已清理 ${removed} 段失效向量缓存`);
+    showToast(uiText('已清理 {n} 段失效的搜索索引').replace('{n}', removed));
     await loadStorageStatus();
   } catch (error) { showToast(uiText('清理失败：') + humanError(error)); }
 }
@@ -3759,7 +3765,7 @@ async function reviewSelectedOntology(status) {
 async function mergeSelectedOntology() {
   const review=document.getElementById('ontology-review');
   const targetLabel=prompt(uiText('合并到哪个同类型对象？请输入目标对象的完整名称：'));
-  if (!targetLabel || !confirm(`确认把“${review.dataset.label}”合并到“${targetLabel.trim()}”？关系和授权会迁移，可撤销。`)) return;
+  if (!targetLabel || !confirm(uiText('确认把“{from}”合并到“{to}”？相关资料和授权会一起迁移，可以撤销。').replace('{from}', review.dataset.label).replace('{to}', targetLabel.trim()))) return;
   try { const targetId=await invoke('cmd_merge_ontology_node',{sourceId:review.dataset.nodeId,targetLabel:targetLabel.trim()}); await Promise.all([filterOntology(ontologyFilter),loadOntologyEdges(),loadOntologyStats(),loadOntologySpaceGrants()]); await showOntologyEvidence(targetId); showToast(uiText('重复对象已合并')); }
   catch(error){showToast(uiText('合并失败：')+humanError(error))}
 }
@@ -3774,7 +3780,7 @@ async function shareSelectedOntology() {
   const button = document.getElementById('ontology-share');
   const source = button.dataset.space || 'work';
   const target = source === 'life' ? 'work' : 'life';
-  if (!confirm(`将“${button.dataset.label}”这个本体对象共享到${target === 'life' ? uiText('生活') : uiText('工作')}空间？只共享此对象，不共享原始文件或正文。`)) return;
+  if (!confirm(uiText('把“{name}”共享到{space}空间？只共享这一项，不共享原始文件或正文。').replace('{name}', button.dataset.label).replace('{space}', uiText(target === 'life' ? '生活' : '工作')))) return;
   try { await invoke('cmd_share_ontology_node', { nodeId: button.dataset.nodeId, toSpace: target }); await loadOntologySpaceGrants(); showToast(uiText('已记录跨空间共享授权')); }
   catch (error) { showToast(uiText('共享授权失败：') + humanError(error)); }
 }
@@ -3800,7 +3806,7 @@ async function loadOntologySpaceGrants() {
 async function rejectSelectedOntology() {
   const button = document.getElementById('ontology-reject');
   const nodeId = button.dataset.nodeId;
-  if (!nodeId || !confirm(`排除“${button.dataset.label}”？它将从本体移除，后续自动抽取也不会再次加入同名对象。`)) return;
+  if (!nodeId || !confirm(uiText('排除“{name}”？它会从资料里移除，以后自动整理也不会再加回同名内容。').replace('{name}', button.dataset.label))) return;
   button.disabled = true;
   try {
     await invoke('cmd_reject_ontology_node', { nodeId });
@@ -4306,7 +4312,7 @@ async function loadNightlySuggestions() {
   try {
     const items = await invoke('cmd_list_nightly_suggestions');
     list.replaceChildren();
-    empty.textContent = items.length ? '' : uiText('暂无夜间发现。夜间整理会在安静时段检查重复对象与失效证据。');
+    empty.textContent = items.length ? '' : uiText('夜里整理暂时没有新发现。安静时段会检查重复资料和失效的搜索索引。');
     for (const s of items) {
       const card = document.createElement('div');
       card.style.cssText = 'border:1px solid var(--line,#ddd);border-radius:8px;padding:8px;margin-bottom:6px;font-size:12px';
@@ -4647,7 +4653,7 @@ function renderSmartAgents() {
   const list = document.getElementById('agent-list');
   if (!list) return;
   if (!smartAgentsCache.length) {
-    list.innerHTML = '<p style="font-size:11px;color:var(--muted)">' + uiText('还没有智能体。先选一个模板，或直接新建。') + '</p>';
+    list.innerHTML = '<p style="font-size:11px;color:var(--muted)">' + uiText('还没有助手。先选一个模板，或直接新建一个。') + '</p>';
     return;
   }
   list.innerHTML = smartAgentsCache.map(a => {
@@ -4685,7 +4691,7 @@ async function renderGroupChatList() {
   try {
     const chats = await invoke('cmd_list_group_chats', { space: agentSpace() });
     if (!chats.length) {
-      list.innerHTML = '<p style="font-size:11px;color:var(--muted)">' + uiText('还没有群聊。邀请至少两个智能体，围绕一个目标开始。') + '</p>';
+      list.innerHTML = '<p style="font-size:11px;color:var(--muted)">' + uiText('还没有一起商量的对话。邀请至少两个助手，围绕一个目标开始。') + '</p>';
       return;
     }
     list.innerHTML = chats.map(c =>

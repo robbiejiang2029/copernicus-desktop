@@ -234,7 +234,9 @@ async function refreshToday() {
     invoke('cmd_list_connector_configs'), invoke('cmd_list_cleaner_candidates')
   ]);
   if (request !== todayRequest || mode !== workMode) return;
-  renderProgress(progress.value || []);
+  // 返回形状不对时按空处理，引导卡照常渲染（界面八轮：此前非数组会抛错，
+  // 整个今天页下半屏空白，用户以为坏了）。
+  renderProgress(Array.isArray(progress.value) ? progress.value : []);
   const cleanerItems = cleaner.value?.items || cleaner.value || [];
   renderGuide({
     approvals: approvals.value?.length || 0,
@@ -247,7 +249,7 @@ async function refreshToday() {
     }
   });
   // 跨天续做（V3.0 路线图承诺）：昨天开始前未完成的任务，专门入口 + 一次确认后恢复（恢复属副作用，哲学⑥）
-  const carry = carryover.value || [];
+  const carry = Array.isArray(carryover.value) ? carryover.value : [];
   if (carry.length) {
     const head = document.createElement('p');
     head.style.cssText = 'font-size:12px;font-weight:700;margin:6px 0 2px;color:var(--muted)';
@@ -284,14 +286,14 @@ async function refreshToday() {
       document.getElementById('nightly-suggestions-fold')?.scrollIntoView({block:'center'});
     });
   }
-  const last = messages.value?.slice().reverse().find(m => m.role === 'user');
+  const last = (Array.isArray(messages.value) ? messages.value : []).slice().reverse().find(m => m.role === 'user');
   if (last) dayRow(uiText('上次对话'), last.content, uiText('继续对话'), () => {
     switchView('panel');
     const chat = document.getElementById('chat-messages');
     chat.scrollTop = chat.scrollHeight;
     document.getElementById('chat-input').focus();
   });
-  for (const task of (tasks.value || []).slice(0, 3 - dayItems.childElementCount)) {
+  for (const task of (Array.isArray(tasks.value) ? tasks.value : []).slice(0, Math.max(0, 3 - dayItems.childElementCount))) {
     dayRow(taskLabel(task.status), task.title, uiText('查看任务'), () => showTaskResult(task.id));
   }
   if ([messages,tasks,approvals,progress,carryover,nightly,connectors,cleaner].some(item => item.status === 'rejected')) {

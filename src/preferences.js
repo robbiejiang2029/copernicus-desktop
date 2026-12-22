@@ -140,12 +140,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
   label();
   badge.hidden = false;
-  window.addEventListener('languagechange-ui', label);
-  document.querySelectorAll('p').forEach(el => {
-    if (el.textContent.includes('Copernicus 0.6.0')) {
-      el.textContent = el.textContent.replace('Copernicus 0.6.0', 'Copernicus ' + version);
-    }
-  });
+  // 设置「关于」里的版本号：中文原文与各语言译文里都写着一个旧版本号，
+  // 一律换成后端真实版本；切语言后静态文案会重置，所以每次切语言再换一遍
+  // （界面八轮：此前只换中文 0.6.0，切回中文或看英文都会显示错版本）。
+  const applyAbout = () => {
+    document.querySelectorAll('p').forEach(el => {
+      if (/Copernicus \d+\.\d+\.\d+/.test(el.textContent)) {
+        el.textContent = el.textContent.replace(/Copernicus \d+\.\d+\.\d+/, 'Copernicus ' + version);
+      }
+    });
+  };
+  applyAbout();
+  window.addEventListener('languagechange-ui', () => { label(); applyAbout(); });
 });
 
 // Block5 loader (index.html too large to patch via API)
