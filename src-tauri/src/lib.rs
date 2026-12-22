@@ -1,11 +1,11 @@
 pub mod autoscan;
 pub mod block5_memory;
-pub mod competitor_p0;
 pub mod block6_orca;
 pub mod block8;
 pub mod brain;
 pub mod channel_ontology;
 pub mod cloud_presets;
+pub mod competitor_p0;
 pub mod connection;
 pub mod daemon;
 pub mod deep_links;

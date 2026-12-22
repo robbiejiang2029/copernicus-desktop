@@ -126,7 +126,10 @@ fn source_key(props: &serde_json::Value) -> String {
     }
 }
 
-pub fn list_memory_freshness(db: &Connection, now: chrono::DateTime<chrono::Utc>) -> serde_json::Value {
+pub fn list_memory_freshness(
+    db: &Connection,
+    now: chrono::DateTime<chrono::Utc>,
+) -> serde_json::Value {
     ensure_tables(db);
     let space = crate::brain::selected_ontology_space(db);
     let mut items: Vec<serde_json::Value> = Vec::new();
@@ -173,8 +176,7 @@ pub fn list_memory_freshness(db: &Connection, now: chrono::DateTime<chrono::Utc>
         _ => 2,
     };
     items.sort_by_key(|i| rank(i["tier"].as_str().unwrap_or("fresh")));
-    let stale: Vec<&serde_json::Value> =
-        items.iter().filter(|i| i["tier"] == "stale").collect();
+    let stale: Vec<&serde_json::Value> = items.iter().filter(|i| i["tier"] == "stale").collect();
     // 晨报复核分批：每天最多推 5 条，避免存量记忆一夜刷屏。
     let review_batch: Vec<String> = stale
         .iter()
@@ -261,7 +263,10 @@ pub fn parse_external_memory_text(raw: &str) -> Result<(Vec<String>, bool), Stri
             .map_err(|_| "这个文件看着像 JSON 但读不出来。换一个从以前的 AI 导出的文件，或改成一行一条的文本文件再试。".to_string())?;
         collect_json_memories(&value, &mut labels, 0);
         if labels.is_empty() {
-            return Err("这个文件里没找到能搬的记忆。支持一行一条的文本，或带 memories 列表的 JSON。".into());
+            return Err(
+                "这个文件里没找到能搬的记忆。支持一行一条的文本，或带 memories 列表的 JSON。"
+                    .into(),
+            );
         }
     } else {
         for line in raw.lines() {
@@ -335,7 +340,9 @@ fn collect_json_memories(value: &serde_json::Value, out: &mut Vec<String>, depth
             }
         }
         serde_json::Value::Object(map) => {
-            for key in ["label", "text", "content", "memory", "fact", "name", "title"] {
+            for key in [
+                "label", "text", "content", "memory", "fact", "name", "title",
+            ] {
                 if let Some(s) = map.get(key).and_then(|v| v.as_str()) {
                     if s.trim().chars().count() >= 2 {
                         out.push(s.trim().to_string());
@@ -368,11 +375,7 @@ fn subject_key(label: &str) -> Option<String> {
     None
 }
 
-fn find_conflict(
-    db: &Connection,
-    space: &str,
-    label: &str,
-) -> Option<(String, String)> {
+fn find_conflict(db: &Connection, space: &str, label: &str) -> Option<(String, String)> {
     let mut stmt = db
         .prepare(
             "SELECT id,label FROM ontology_nodes
@@ -444,7 +447,10 @@ pub fn stage_pending_memory_imports(
     audit(
         db,
         "memory_import_pending",
-        &format!("batch={batch_id}; items={}; conflicts={conflict_count}; source={source_name}", labels.len()),
+        &format!(
+            "batch={batch_id}; items={}; conflicts={conflict_count}; source={source_name}",
+            labels.len()
+        ),
     );
     Ok(serde_json::json!({
         "batch_id": batch_id,
@@ -505,13 +511,14 @@ pub async fn cmd_import_external_memory_preview(
     text: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let (raw, source_name) = if let Some(path) = path.filter(|p| !p.trim().is_empty()) {
-        let metadata = std::fs::metadata(&path)
-            .map_err(|_| "这个文件读不出来，换一个再试。".to_string())?;
+        let metadata =
+            std::fs::metadata(&path).map_err(|_| "这个文件读不出来，换一个再试。".to_string())?;
         if metadata.len() > 10 * 1024 * 1024 {
             return Err("这个文件太大了（超过 10MB），不像记忆导出文件。".into());
         }
-        let raw = std::fs::read_to_string(&path)
-            .map_err(|_| "这个文件读不出来，可能是二进制文件。换一个文本或 JSON 文件再试。".to_string())?;
+        let raw = std::fs::read_to_string(&path).map_err(|_| {
+            "这个文件读不出来，可能是二进制文件。换一个文本或 JSON 文件再试。".to_string()
+        })?;
         let name = std::path::Path::new(&path)
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
@@ -533,9 +540,7 @@ pub async fn cmd_import_external_memory_preview(
 }
 
 #[tauri::command]
-pub async fn cmd_list_pending_memory_imports(
-    app: AppHandle,
-) -> Result<serde_json::Value, String> {
+pub async fn cmd_list_pending_memory_imports(app: AppHandle) -> Result<serde_json::Value, String> {
     let daemon = app.state::<crate::daemon::Daemon>();
     let db = daemon.db.lock().unwrap();
     Ok(list_pending_memory_imports(&db))
@@ -593,7 +598,11 @@ pub fn resolve_pending_memory(
                 )
                 .map_err(|e| e.to_string())?;
                 merged += 1;
-                audit(db, "memory_import_accepted", &format!("merged_into={existing_id}; label={label}"));
+                audit(
+                    db,
+                    "memory_import_accepted",
+                    &format!("merged_into={existing_id}; label={label}"),
+                );
             } else {
                 let props = serde_json::json!({
                     "space": space,
@@ -616,11 +625,19 @@ pub fn resolve_pending_memory(
                 )
                 .map_err(|e| e.to_string())?;
                 accepted += 1;
-                audit(db, "memory_import_accepted", &format!("label={label}; source={source_name}"));
+                audit(
+                    db,
+                    "memory_import_accepted",
+                    &format!("label={label}; source={source_name}"),
+                );
             }
         } else {
             rejected += 1;
-            audit(db, "memory_import_rejected", &format!("label={label}; source={source_name}"));
+            audit(
+                db,
+                "memory_import_rejected",
+                &format!("label={label}; source={source_name}"),
+            );
         }
         db.execute("DELETE FROM pending_memory_imports WHERE id=?1", [id])
             .map_err(|e| e.to_string())?;
@@ -658,7 +675,10 @@ fn task_is_terminal(db: &Connection, task_id: &str) -> bool {
     match db.query_row("SELECT status FROM tasks WHERE id=?1", [task_id], |r| {
         r.get::<_, String>(0)
     }) {
-        Ok(status) => matches!(status.as_str(), "done" | "failed" | "cancelled" | "completed"),
+        Ok(status) => matches!(
+            status.as_str(),
+            "done" | "failed" | "cancelled" | "completed"
+        ),
         Err(_) => true, // 任务不存在 = 授权失效，默认拒绝
     }
 }
@@ -674,7 +694,9 @@ pub fn sweep_access_grants(db: &Connection, now: chrono::DateTime<chrono::Utc>) 
     );
     // 任务档：任务结束（或已不存在）即失效。
     let task_grants: Vec<(String, Option<String>)> = db
-        .prepare("SELECT id,task_id FROM access_grants WHERE status='active' AND duration_tier='task'")
+        .prepare(
+            "SELECT id,task_id FROM access_grants WHERE status='active' AND duration_tier='task'",
+        )
         .and_then(|mut stmt| {
             stmt.query_map([], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
@@ -773,9 +795,9 @@ pub fn create_access_grant(
         // 只这一次：用完即失效；一直不用，24 小时后也自动失效。
         "once" => (None, Some((now + chrono::Duration::hours(24)).to_rfc3339())),
         "task" => {
-            let task_id = task_id.filter(|t| !t.trim().is_empty()).ok_or(
-                "选「这个任务里可以」要先选一个任务，任务结束授权自动失效。",
-            )?;
+            let task_id = task_id
+                .filter(|t| !t.trim().is_empty())
+                .ok_or("选「这个任务里可以」要先选一个任务，任务结束授权自动失效。")?;
             if task_is_terminal(db, task_id) {
                 return Err("这个任务已经结束了，换一个任务或换一档授权。".into());
             }
@@ -881,7 +903,11 @@ pub fn check_access(
                     rusqlite::params![now, id],
                 );
             }
-            audit(db, "access_grant_used", &format!("grantee={grantee}; tier={tier}"));
+            audit(
+                db,
+                "access_grant_used",
+                &format!("grantee={grantee}; tier={tier}"),
+            );
         }
         return Ok(Some(id));
     }
@@ -902,7 +928,11 @@ pub fn enforce_cli_adapter_grant(
     match check_access(db, &grantee, tier, None, consume)? {
         Some(_) => Ok(()),
         None => {
-            audit(db, "access_grant_denied", &format!("grantee={grantee}; scope={tier}"));
+            audit(
+                db,
+                "access_grant_denied",
+                &format!("grantee={grantee}; scope={tier}"),
+            );
             Err(format!(
                 "「{adapter_name}」现在没有你的授权（可能已收回或已过期），这件事没做。去「谁能动你的东西」里重新给它授权。"
             ))
@@ -1003,7 +1033,11 @@ pub async fn cmd_check_access_grant(
     let db = daemon.db.lock().unwrap();
     let allowed = check_access(&db, &grantee, &scope, task_id.as_deref(), true)?.is_some();
     if !allowed {
-        audit(&db, "access_grant_denied", &format!("grantee={grantee}; scope={scope}"));
+        audit(
+            &db,
+            "access_grant_denied",
+            &format!("grantee={grantee}; scope={scope}"),
+        );
     }
     Ok(serde_json::json!({ "allowed": allowed }))
 }
@@ -1011,9 +1045,7 @@ pub async fn cmd_check_access_grant(
 // ── P0-3 本体整包：导出清单 / 导入预览 / 快照撤销 ────────────────────────
 
 pub fn ontology_export_summary(db: &Connection) -> serde_json::Value {
-    let count = |sql: &str| -> i64 {
-        db.query_row(sql, [], |r| r.get(0)).unwrap_or(0)
-    };
+    let count = |sql: &str| -> i64 { db.query_row(sql, [], |r| r.get(0)).unwrap_or(0) };
     serde_json::json!({
         "nodes": count("SELECT COUNT(*) FROM ontology_nodes"),
         "edges": count("SELECT COUNT(*) FROM ontology_edges"),
@@ -1024,26 +1056,27 @@ pub fn ontology_export_summary(db: &Connection) -> serde_json::Value {
 }
 
 #[tauri::command]
-pub async fn cmd_ontology_export_summary(
-    app: AppHandle,
-) -> Result<serde_json::Value, String> {
+pub async fn cmd_ontology_export_summary(app: AppHandle) -> Result<serde_json::Value, String> {
     let daemon = app.state::<crate::daemon::Daemon>();
     let db = daemon.db.lock().unwrap();
     Ok(ontology_export_summary(&db))
 }
 
 fn read_ontology_file(path: &str) -> Result<serde_json::Value, String> {
-    let metadata = std::fs::metadata(path)
-        .map_err(|_| "这个文件读不出来，换一个再试。".to_string())?;
+    let metadata =
+        std::fs::metadata(path).map_err(|_| "这个文件读不出来，换一个再试。".to_string())?;
     if metadata.len() > 50 * 1024 * 1024 {
         return Err("本体文件超过 50MB 安全上限，没导入。".into());
     }
-    let raw = std::fs::read_to_string(path)
-        .map_err(|_| "这个文件读不出来，换一个再试。".to_string())?;
+    let raw =
+        std::fs::read_to_string(path).map_err(|_| "这个文件读不出来，换一个再试。".to_string())?;
     let value: serde_json::Value = serde_json::from_str(&raw)
         .map_err(|_| "这个文件不是哥白尼的本体备份，读不出来。".to_string())?;
     if value.get("format").and_then(|v| v.as_str()) != Some("copernicus-ontology")
-        || !matches!(value.get("version").and_then(|v| v.as_u64()), Some(1 | 2 | 3))
+        || !matches!(
+            value.get("version").and_then(|v| v.as_u64()),
+            Some(1 | 2 | 3)
+        )
     {
         return Err("这不是受支持的哥白尼本体备份文件。".into());
     }
@@ -1073,9 +1106,11 @@ pub fn preview_ontology_import(
         let id = node.get("id").and_then(|v| v.as_str()).unwrap_or("");
         let label = node.get("label").and_then(|v| v.as_str()).unwrap_or("");
         let exists: i64 = db
-            .query_row("SELECT COUNT(*) FROM ontology_nodes WHERE id=?1", [id], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT COUNT(*) FROM ontology_nodes WHERE id=?1",
+                [id],
+                |r| r.get(0),
+            )
             .unwrap_or(0);
         if exists > 0 {
             overwrite_nodes += 1;
@@ -1164,7 +1199,8 @@ pub async fn cmd_import_ontology_with_undo(
     );
     write_setting(&db, "ontology_import_snapshot_source", &path);
     audit(&db, "ontology_import_snapshot", &format!("source={path}"));
-    let (node_count, edge_count) = crate::brain::import_ontology_value_marked(&mut db, &value, true)?;
+    let (node_count, edge_count) =
+        crate::brain::import_ontology_value_marked(&mut db, &value, true)?;
     audit(
         &db,
         "ontology_imported",
@@ -1179,9 +1215,7 @@ pub async fn cmd_import_ontology_with_undo(
 }
 
 #[tauri::command]
-pub async fn cmd_get_ontology_import_snapshot(
-    app: AppHandle,
-) -> Result<serde_json::Value, String> {
+pub async fn cmd_get_ontology_import_snapshot(app: AppHandle) -> Result<serde_json::Value, String> {
     let daemon = app.state::<crate::daemon::Daemon>();
     let snap_path = snapshot_path(&daemon.db_path);
     let db = daemon.db.lock().unwrap();
@@ -1233,7 +1267,11 @@ pub async fn cmd_undo_last_ontology_import(
         tx.commit().map_err(|e| e.to_string())?;
         counts
     };
-    audit(&db, "ontology_import_undone", &format!("nodes={node_count}; edges={edge_count}"));
+    audit(
+        &db,
+        "ontology_import_undone",
+        &format!("nodes={node_count}; edges={edge_count}"),
+    );
     Ok(serde_json::json!({ "nodes": node_count, "edges": edge_count }))
 }
 
@@ -1286,16 +1324,30 @@ mod tests {
     #[test]
     fn freshness_three_tiers_and_unknown() {
         let now = parse_time("2026-12-22T00:00:00Z").unwrap();
-        assert_eq!(freshness_tier(parse_time("2026-12-01T00:00:00Z"), now), "fresh");
-        assert_eq!(freshness_tier(parse_time("2026-10-01T00:00:00Z"), now), "aging");
-        assert_eq!(freshness_tier(parse_time("2026-01-01T00:00:00Z"), now), "stale");
+        assert_eq!(
+            freshness_tier(parse_time("2026-12-01T00:00:00Z"), now),
+            "fresh"
+        );
+        assert_eq!(
+            freshness_tier(parse_time("2026-10-01T00:00:00Z"), now),
+            "aging"
+        );
+        assert_eq!(
+            freshness_tier(parse_time("2026-01-01T00:00:00Z"), now),
+            "stale"
+        );
         assert_eq!(freshness_tier(None, now), "stale");
     }
 
     #[test]
     fn freshness_list_marks_unknown_not_fabricated() {
         let db = test_db();
-        insert_node(&db, "a", "我住在朝阳", serde_json::json!({"source":"manual"}));
+        insert_node(
+            &db,
+            "a",
+            "我住在朝阳",
+            serde_json::json!({"source":"manual"}),
+        );
         insert_node(
             &db,
             "b",
@@ -1305,22 +1357,34 @@ mod tests {
         let now = parse_time("2026-12-22T00:00:00Z").unwrap();
         let list = list_memory_freshness(&db, now);
         assert_eq!(list["stale_count"], 1);
-        let a = list["items"].as_array().unwrap().iter().find(|i| i["id"] == "a").unwrap();
+        let a = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == "a")
+            .unwrap();
         assert_eq!(a["confirmed_known"], false);
         assert_eq!(a["source_key"], "user_said");
         // 还对一键确认后变新鲜
         confirm_memory_fresh(&db, &["a".to_string()]).unwrap();
         let list = list_memory_freshness(&db, chrono::Utc::now());
-        let a = list["items"].as_array().unwrap().iter().find(|i| i["id"] == "a").unwrap();
+        let a = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == "a")
+            .unwrap();
         assert_eq!(a["tier"], "fresh");
     }
 
     #[test]
     fn parse_external_text_and_json() {
-        let (labels, _) = parse_external_memory_text("- 我住在朝阳\n2. 我喜欢咖啡\n# 标题\n").unwrap();
+        let (labels, _) =
+            parse_external_memory_text("- 我住在朝阳\n2. 我喜欢咖啡\n# 标题\n").unwrap();
         assert_eq!(labels, vec!["我住在朝阳", "我喜欢咖啡"]);
         let (labels, _) =
-            parse_external_memory_text(r#"{"memories":[{"text":"我养了一只猫"},"我爱跑步"]}"#).unwrap();
+            parse_external_memory_text(r#"{"memories":[{"text":"我养了一只猫"},"我爱跑步"]}"#)
+                .unwrap();
         assert_eq!(labels.len(), 2);
         assert!(parse_external_memory_text("  ").is_err());
         assert!(parse_external_memory_text("{}").is_err());
@@ -1329,7 +1393,12 @@ mod tests {
     #[test]
     fn pending_import_review_before_store() {
         let db = test_db();
-        insert_node(&db, "old", "我住在朝阳", serde_json::json!({"source":"manual"}));
+        insert_node(
+            &db,
+            "old",
+            "我住在朝阳",
+            serde_json::json!({"source":"manual"}),
+        );
         let staged = stage_pending_memory_imports(
             &db,
             &["我住在海淀".to_string(), "我喜欢咖啡".to_string()],
@@ -1352,7 +1421,9 @@ mod tests {
         assert_eq!(result["merged"], 1);
         assert_eq!(result["accepted"], 1);
         let label: String = db
-            .query_row("SELECT label FROM ontology_nodes WHERE id='old'", [], |r| r.get(0))
+            .query_row("SELECT label FROM ontology_nodes WHERE id='old'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(label, "我住在海淀");
         assert_eq!(list_pending_memory_imports(&db)["total"], 0);
@@ -1367,7 +1438,9 @@ mod tests {
         let id = staged["pending"][0]["id"].as_str().unwrap().to_string();
         resolve_pending_memory(&db, &[id], false).unwrap();
         let label: String = db
-            .query_row("SELECT label FROM ontology_nodes WHERE id='old'", [], |r| r.get(0))
+            .query_row("SELECT label FROM ontology_nodes WHERE id='old'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(label, "我住在朝阳");
     }
@@ -1389,30 +1462,68 @@ mod tests {
             .is_none());
         // 范围不够不放行
         create_access_grant(&db, "cli_adapter:x", "X", "read_only", "once", None, false).unwrap();
-        assert!(check_access(&db, "cli_adapter:x", "full_access", None, true)
-            .unwrap()
-            .is_none());
+        assert!(
+            check_access(&db, "cli_adapter:x", "full_access", None, true)
+                .unwrap()
+                .is_none()
+        );
         // 长期必须二次确认
-        assert!(create_access_grant(&db, "cli_adapter:x", "X", "read_only", "longterm", None, false).is_err());
-        create_access_grant(&db, "cli_adapter:x", "X", "read_only", "longterm", None, true).unwrap();
+        assert!(create_access_grant(
+            &db,
+            "cli_adapter:x",
+            "X",
+            "read_only",
+            "longterm",
+            None,
+            false
+        )
+        .is_err());
+        create_access_grant(
+            &db,
+            "cli_adapter:x",
+            "X",
+            "read_only",
+            "longterm",
+            None,
+            true,
+        )
+        .unwrap();
         assert!(check_access(&db, "cli_adapter:x", "read_only", None, true)
             .unwrap()
             .is_some());
         // 任务档：任务结束自动失效
-        db.execute("INSERT INTO tasks(id,title,status) VALUES('t1','活','running')", [])
+        db.execute(
+            "INSERT INTO tasks(id,title,status) VALUES('t1','活','running')",
+            [],
+        )
+        .unwrap();
+        create_access_grant(
+            &db,
+            "cli_adapter:y",
+            "Y",
+            "read_only",
+            "task",
+            Some("t1"),
+            false,
+        )
+        .unwrap();
+        assert!(
+            check_access(&db, "cli_adapter:y", "read_only", Some("t1"), true)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            check_access(&db, "cli_adapter:y", "read_only", Some("other"), true)
+                .unwrap()
+                .is_none()
+        );
+        db.execute("UPDATE tasks SET status='done' WHERE id='t1'", [])
             .unwrap();
-        create_access_grant(&db, "cli_adapter:y", "Y", "read_only", "task", Some("t1"), false)
-            .unwrap();
-        assert!(check_access(&db, "cli_adapter:y", "read_only", Some("t1"), true)
-            .unwrap()
-            .is_some());
-        assert!(check_access(&db, "cli_adapter:y", "read_only", Some("other"), true)
-            .unwrap()
-            .is_none());
-        db.execute("UPDATE tasks SET status='done' WHERE id='t1'", []).unwrap();
-        assert!(check_access(&db, "cli_adapter:y", "read_only", Some("t1"), true)
-            .unwrap()
-            .is_none());
+        assert!(
+            check_access(&db, "cli_adapter:y", "read_only", Some("t1"), true)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

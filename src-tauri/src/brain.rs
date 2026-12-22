@@ -1915,7 +1915,6 @@ pub async fn cmd_ontology_stats(app: AppHandle) -> Result<OntologyStats, String>
 /// 本体整包导出值（v3）：节点/关系/正文 + manifest 清单。
 /// 永远不含密码密钥、通道配置、模型 Key；不承诺整 Agent 打包。
 pub(crate) fn export_ontology_value(db: &Connection) -> Result<serde_json::Value, String> {
-
     let mut stmt = db
         .prepare("SELECT id,kind,label,props,space,ts FROM ontology_nodes")
         .map_err(|e| e.to_string())?;
@@ -2021,7 +2020,10 @@ pub async fn cmd_import_ontology(app: AppHandle, path: String) -> Result<String,
     let value: serde_json::Value =
         serde_json::from_str(&raw).map_err(|e| format!("JSON 格式错误: {e}"))?;
     if value.get("format").and_then(|v| v.as_str()) != Some("copernicus-ontology")
-        || !matches!(value.get("version").and_then(|v| v.as_u64()), Some(1 | 2 | 3))
+        || !matches!(
+            value.get("version").and_then(|v| v.as_u64()),
+            Some(1 | 2 | 3)
+        )
     {
         return Err("不是受支持的 Copernicus 本体格式（需要 version 1、2 或 3）".into());
     }
@@ -2057,7 +2059,10 @@ pub(crate) fn import_ontology_value_tx(
     mark_import_source: bool,
 ) -> Result<(usize, usize), String> {
     if value.get("format").and_then(|v| v.as_str()) != Some("copernicus-ontology")
-        || !matches!(value.get("version").and_then(|v| v.as_u64()), Some(1 | 2 | 3))
+        || !matches!(
+            value.get("version").and_then(|v| v.as_u64()),
+            Some(1 | 2 | 3)
+        )
     {
         return Err("不是受支持的 Copernicus 本体格式（需要 version 1、2 或 3）".into());
     }

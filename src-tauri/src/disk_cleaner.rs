@@ -1270,7 +1270,6 @@ pub async fn cmd_cleaner_reclaim_expired(app: AppHandle) -> Result<serde_json::V
     reclaim_expired(&mut db, &trash)
 }
 
-
 // ── P0-4 成果数字回链证据 ────────────────────────────────────────────────
 // 汇总口径写死在后端、全量统计，不再前端拿最近 30 条正则求和冒充全部。
 // 隔离与真释放永远分开：隔离只算「现在还在隔离区里的」，真释放只算
@@ -1324,7 +1323,11 @@ fn all_history(db: &Connection) -> Result<Vec<HistoryRow>, String> {
 fn batch_key(row: &HistoryRow) -> String {
     if row.batch_id.is_empty() {
         // 早期记录没有批次号：按动作+日期归组，界面如实标明细不全。
-        format!("{}@{}", row.action, row.at.chars().take(10).collect::<String>())
+        format!(
+            "{}@{}",
+            row.action,
+            row.at.chars().take(10).collect::<String>()
+        )
     } else {
         row.batch_id.clone()
     }
@@ -1348,10 +1351,8 @@ pub fn cleaner_outcome_summary(
     let mut restored_c = 0i64;
     let (mut other_c, mut other_b) = (0i64, 0i64);
     // (class, batch_key) -> (batch_id, latest at, count, bytes)
-    let mut batches: std::collections::BTreeMap<
-        (String, String),
-        (String, String, i64, i64),
-    > = std::collections::BTreeMap::new();
+    let mut batches: std::collections::BTreeMap<(String, String), (String, String, i64, i64)> =
+        std::collections::BTreeMap::new();
     for row in &rows {
         let class = cleaner_action_class(&row.action);
         let counted = match class {
@@ -1408,7 +1409,10 @@ pub fn cleaner_outcome_summary(
         })
         .collect();
     batch_list.sort_by(|a, b| {
-        b["at"].as_str().unwrap_or("").cmp(a["at"].as_str().unwrap_or(""))
+        b["at"]
+            .as_str()
+            .unwrap_or("")
+            .cmp(a["at"].as_str().unwrap_or(""))
     });
     Ok(serde_json::json!({
         "freed": {"count": freed_c, "bytes": freed_b},
@@ -1466,8 +1470,7 @@ pub fn list_cleaner_outcome_items(
         }));
     }
     let total = matched.len();
-    let items: Vec<serde_json::Value> =
-        matched.into_iter().skip(offset).take(limit).collect();
+    let items: Vec<serde_json::Value> = matched.into_iter().skip(offset).take(limit).collect();
     Ok(serde_json::json!({
         "items": items,
         "total": total,
@@ -1487,9 +1490,7 @@ fn trash_root_of(app: &AppHandle) -> Result<PathBuf, String> {
 
 /// 清理成果汇总（服务端全量口径）：每个数字都能点开批次与文件依据。
 #[tauri::command]
-pub async fn cmd_cleaner_outcome_summary(
-    app: AppHandle,
-) -> Result<serde_json::Value, String> {
+pub async fn cmd_cleaner_outcome_summary(app: AppHandle) -> Result<serde_json::Value, String> {
     let trash = trash_root_of(&app)?;
     let daemon = app.state::<crate::daemon::Daemon>();
     let db = daemon.db.lock().unwrap();
@@ -1948,12 +1949,33 @@ mod tests {
         // 混合历史：隔离中 1 件、隔离后已真删回收 1 件、立即真删 1 件、
         // 恢复 1 件、未知动作 1 件；另造 35 条真删证明不是只算最近 30 条。
         let rows = [
-            ("h1", "b1", "quarantine", "/a/kept.tmp", kept.to_string_lossy().into_owned(), 100),
-            ("h2", "b1", "quarantine", "/a/gone.tmp", trash.join("gone.tmp").to_string_lossy().into_owned(), 200),
-            ("h3", "".to_string(), "reclaim_expired", "/a/gone.tmp", "".to_string(), 200),
-            ("h4", "".to_string(), "purge", "/a/purged.tmp", "".to_string(), 300),
-            ("h5", "".to_string(), "restore", "/a/back.txt", "".to_string(), 0),
-            ("h6", "".to_string(), "mystery", "/a/what", "".to_string(), 999),
+            (
+                "h1",
+                "b1",
+                "quarantine",
+                "/a/kept.tmp",
+                kept.to_string_lossy().into_owned(),
+                100,
+            ),
+            (
+                "h2",
+                "b1",
+                "quarantine",
+                "/a/gone.tmp",
+                trash.join("gone.tmp").to_string_lossy().into_owned(),
+                200,
+            ),
+            (
+                "h3",
+                "",
+                "reclaim_expired",
+                "/a/gone.tmp",
+                "".to_string(),
+                200,
+            ),
+            ("h4", "", "purge", "/a/purged.tmp", "".to_string(), 300),
+            ("h5", "", "restore", "/a/back.txt", "".to_string(), 0),
+            ("h6", "", "mystery", "/a/what", "".to_string(), 999),
         ];
         for (id, batch, action, item, dest, bytes) in rows {
             db.execute(
@@ -1986,10 +2008,10 @@ mod tests {
         let items = list_cleaner_outcome_items(&db, &trash, "freed", None, 100, 0).unwrap();
         assert_eq!(items["total"], 37);
         assert_eq!(items["items"][0]["status_key"], "deleted_record_only");
-        let quar = list_cleaner_outcome_items(&db, &trash, "quarantined", Some("b1"), 100, 0).unwrap();
+        let quar =
+            list_cleaner_outcome_items(&db, &trash, "quarantined", Some("b1"), 100, 0).unwrap();
         assert_eq!(quar["total"], 1);
         assert_eq!(quar["items"][0]["status_key"], "in_quarantine_restorable");
         std::fs::remove_dir_all(&home).ok();
     }
-
 }
