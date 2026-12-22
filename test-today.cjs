@@ -40,10 +40,9 @@ test('Today isolates pending requests and restores only same-space drafts', asyn
   requests[0]([{role:'user',content:'工作问题'}]);
   await old;
   const items = getElementById('day-items').children;
-  // 无连接器时 today 有连接引导行 + 上次对话行（2026-12-18 连接流程入口）
-  assert.equal(items.length, 2);
-  assert.equal(items[0].title, '把日历、邮箱接入哥白尼，成果进对话与本体');
-  assert.equal(items[1].title, '生活问题');
+  // 七轮去重：连接入口只在引导卡，day-items 只剩上次对话行
+  assert.equal(items.length, 1);
+  assert.equal(items[0].title, '生活问题');
   context.changeDraftSpace('coding');
   assert.equal(input.value, '工作草稿');
   input.focus = () => {};

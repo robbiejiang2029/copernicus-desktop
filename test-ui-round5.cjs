@@ -21,9 +21,9 @@ assert(!html.includes("'<div class=\"empty-state\">暂无审计记录</div>'"), 
 assert(!html.includes("'<div class=\"empty-state\">无待审批事项</div>'"), 'approval empty not hardcoded zh');
 
 // 3) dock 五个入口补 i18n：uiText 标签 + 切语言刷新（此前英文界面仍显示中文）
-const fabs = [['src/block8.js', '秘书发送'], ['src/block9-sandbox.js', '任务沙箱'],
-  ['src/block9-budget.js', '预算计量'], ['src/block9-remote.js', '远端设备'],
-  ['src/ontology-port.js', '本体导出 · 职业模板']];
+const fabs = [['src/block8.js', '帮我发消息'], ['src/block9-sandbox.js', '任务隔离'],
+  ['src/block9-budget.js', '用量花费'], ['src/block9-remote.js', '其他设备'],
+  ['src/ontology-port.js', '导出备份']];
 for (const [f, label] of fabs) {
   const js = read(f);
   assert(js.includes(`uiText('${label}')`), `${f} fab i18n`);

@@ -222,14 +222,14 @@
     const button = document.createElement('button');
     button.id = 'b9-fab';
     button.type = 'button';
-    const fabLabel = () => { button.textContent = typeof uiText === 'function' ? uiText('预算计量') : '预算计量'; }; fabLabel(); window.addEventListener('languagechange-ui', fabLabel);
+    const fabLabel = () => { button.textContent = typeof uiText === 'function' ? uiText('用量花费') : '用量花费'; }; fabLabel(); window.addEventListener('languagechange-ui', fabLabel);
     const panel = document.createElement('div');
     panel.id = 'b9-panel';
     panel.hidden = true;
     panel.setAttribute('role', 'dialog');
     const shell = () => {
-      panel.setAttribute('aria-label', T('预算计量'));
-      panel.innerHTML = '<div class="b9-row"><h2>' + T('预算计量') + '</h2>' +
+      panel.setAttribute('aria-label', T('用量花费'));
+      panel.innerHTML = '<div class="b9-row"><h2>' + T('用量花费') + '</h2>' +
         '<span class="b9-actions"><button type="button" id="b9-refresh">' + T('刷新') + '</button>' +
         '<button type="button" id="b9-close">' + T('关闭') + '</button></span></div>' +
         '<div id="b9-body">' + T('加载中…') + '</div>';

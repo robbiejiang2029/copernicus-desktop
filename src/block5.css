@@ -5,3 +5,6 @@
 .b5-card{border:1px solid #e4e4e7;border-radius:12px;padding:14px}.b5-bar{height:10px;background:#eee;border-radius:99px;overflow:hidden}
 .b5-bar i{display:block;height:100%;background:#111}.b5-row{display:flex;justify-content:space-between;gap:8px;padding:6px 0;flex-wrap:wrap}
 .b5-crumb button,.b5-card button{cursor:pointer}.b5-muted{color:#666;font-size:13px}
+.b5-note{border:1px solid #111113;border-radius:12px;padding:10px 14px}
+.b5-evidence{border-top:1px solid #e4e4e7;margin-top:8px;padding-top:8px}
+.b5-path{word-break:break-all;min-width:0}

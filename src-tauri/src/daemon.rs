@@ -773,6 +773,32 @@ pub(crate) fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
             created_at TEXT NOT NULL,
             undone_at TEXT
         );
+        CREATE TABLE IF NOT EXISTS pending_memory_imports (
+            id TEXT PRIMARY KEY,
+            label TEXT NOT NULL,
+            source_name TEXT NOT NULL DEFAULT '',
+            batch_id TEXT NOT NULL DEFAULT '',
+            space TEXT NOT NULL DEFAULT 'work',
+            conflict_node_id TEXT,
+            conflict_label TEXT,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS access_grants (
+            id TEXT PRIMARY KEY,
+            grantee TEXT NOT NULL,
+            grantee_label TEXT NOT NULL DEFAULT '',
+            scope TEXT NOT NULL DEFAULT 'read_only',
+            duration_tier TEXT NOT NULL DEFAULT 'once'
+                CHECK(duration_tier IN ('once','task','longterm')),
+            task_id TEXT,
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK(status IN ('active','revoked','expired','consumed')),
+            created_at TEXT NOT NULL,
+            expires_at TEXT,
+            revoked_at TEXT,
+            last_used_at TEXT
+        );
         CREATE TABLE IF NOT EXISTS project_progress (
             node_id TEXT PRIMARY KEY,
             space TEXT NOT NULL,
@@ -10657,6 +10683,13 @@ async fn run_cli_adapter(
     if !enabled {
         return Err("CLI 适配器已停用".into());
     }
+    // 权限三档闸门（P0-3）：没有有效授权不许动；只查不耗，
+    // 审批通过、真正执行前才消费「只这一次」。
+    {
+        let daemon = app.state::<Daemon>();
+        let db = daemon.db.lock().unwrap();
+        crate::competitor_p0::enforce_cli_adapter_grant(&db, id, &name, &tier, false)?;
+    }
     let allowed: Vec<String> = serde_json::from_str(&allowed_json).map_err(|e| e.to_string())?;
     // 决策与审批登记（纯逻辑，可脱离 AppHandle 做集成测试）
     let decision = {
@@ -10697,6 +10730,12 @@ async fn run_cli_adapter(
         }
         CliExecutionDecision::Approved { action, risk } => (action, risk),
     };
+    // 真正执行前消费授权：「只这一次」到此失效。
+    {
+        let daemon = app.state::<Daemon>();
+        let db = daemon.db.lock().unwrap();
+        crate::competitor_p0::enforce_cli_adapter_grant(&db, id, &name, &tier, true)?;
+    }
     // 任务生命周期：执行前登记 running 任务，结束时写回结果，预算按真实执行累加。
     let (task_id, task_space) = {
         let daemon = app.state::<Daemon>();

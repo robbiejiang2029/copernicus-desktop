@@ -60,9 +60,15 @@ document.getElementById('progress-form').onsubmit = async event => {
   } finally { event.submitter.disabled = false; }
 };
 
-function renderProgress(entries) {
+function renderProgress(entries, known = true) {
   progressEntries = entries;
   progressList.replaceChildren();
+  if (known && !entries.length) {
+    const hint = document.createElement('p');
+    hint.className = 'progress-empty';
+    hint.textContent = uiText('还没有记下的项目进度。点右上角记一条，下次打开接着做。');
+    progressList.append(hint);
+  }
   for (const item of entries.slice(0,3)) {
     const card = document.createElement('article');
     const heading = document.createElement('h3');
@@ -112,7 +118,7 @@ function changeDraftSpace(mode) {
     editorVersion++;
     todayRequest++;
     if (progressDialog.open) progressDialog.close();
-    renderProgress([]);
+    renderProgress([], false); // 切空间先清屏，未读到前不冒充为空
     for (const id of ['day-input', 'chat-input', 'fs-chat-input']) {
       const field = document.getElementById(id);
       if (draftSpace) drafts.set(draftSpace + id, field.value);
@@ -187,7 +193,7 @@ function renderGuide({ approvals, connectors, cleanerCount, failed = {} }) {
   if (!guide) return;
   guide.replaceChildren();
   const heading = document.createElement('h2');
-  heading.textContent = uiText('从这里接着做');
+  heading.textContent = uiText('常用入口');
   const grid = document.createElement('div');
   grid.className = 'guide-grid';
   grid.append(
@@ -208,14 +214,9 @@ function renderGuide({ approvals, connectors, cleanerCount, failed = {} }) {
       }),
     guideCard('cleaner', uiText('AI 智能清理 Agent 产生的垃圾'),
       failed.cleaner ? failBody() : cleanerCount > 0 ? cleanerCount + ' ' + uiText('项候选等你确认') : uiText('还没有扫描结果，先扫一遍看看'),
-      failed.cleaner ? uiText('重试') : uiText('去清理'), failed.cleaner ? refreshToday : () => {
-        switchView('settings');
-        const group = document.getElementById('settings-group-privacy');
-        if (group) group.open = true;
-        document.getElementById('cleaner-section')?.scrollIntoView({block:'center'});
-      }),
-    guideCard('folder', uiText('连接文件夹建本体'),
-      uiText('选一个文件夹，哥白尼在本机整理成你的本体'),
+      failed.cleaner ? uiText('重试') : uiText('去清理'), failed.cleaner ? refreshToday : () => openCleaner()),
+    guideCard('folder', uiText('让哥白尼认识我的文件'),
+      uiText('选一个文件夹，哥白尼只在本机整理，不上传。'),
       uiText('去连接文件夹'), () => openLibrary('sources'))
   );
   guide.append(heading, grid);
@@ -245,15 +246,6 @@ async function refreshToday() {
       cleaner: cleaner.status === 'rejected'
     }
   });
-  // 连接引导：还没有任何连接器时，今天页给出唯一的入口（哲学⑧：不用去设置页里翻）
-  if (connectors.status === 'fulfilled' && !(connectors.value || []).length) {
-    dayRow(uiText('连接'), uiText('把日历、邮箱接入哥白尼，成果进对话与本体'), uiText('去连接'), () => {
-      switchView('settings');
-      const group = document.getElementById('settings-group-connect');
-      if (group) group.open = true;
-      document.getElementById('connector-preset-catalog')?.scrollIntoView({block:'center'});
-    });
-  }
   // 跨天续做（V3.0 路线图承诺）：昨天开始前未完成的任务，专门入口 + 一次确认后恢复（恢复属副作用，哲学⑥）
   const carry = carryover.value || [];
   if (carry.length) {
@@ -290,13 +282,6 @@ async function refreshToday() {
       const fold = document.getElementById('nightly-suggestions-fold');
       if (fold) fold.open = true;
       document.getElementById('nightly-suggestions-fold')?.scrollIntoView({block:'center'});
-    });
-  }
-  if (approvals.value?.length) {
-    dayRow(uiText('待确认'), approvals.value.length + uiText(' 项操作等待你决定'), uiText('查看'), () => {
-      switchView('panel');
-      loadApprovals();
-      document.getElementById('approval-list-panel').scrollIntoView({block:'nearest'});
     });
   }
   const last = messages.value?.slice().reverse().find(m => m.role === 'user');

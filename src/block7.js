@@ -1,4 +1,4 @@
-// Block7: 夜间沉淀 / 第二天成长简报 / 预算计量（前端模块，数据真实聚合，缺后端时如实标注）
+// Block7: 夜里整理 / 第二天成长简报 / 用量花费（前端模块，数据真实聚合，缺后端时如实标注）
 (function(){
 const $=s=>document.querySelector(s);const T=s=>typeof uiText==='function'?uiText(s):s;const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 async function g(c,a){try{return await invoke(c,a)}catch(e){return null}}
@@ -25,7 +25,7 @@ async function render(){
  <div class="b7-row"><span>${T('待你拍板')}</span><strong>${T('{n} 件').replace('{n}',inbox.length)}</strong></div>
  <div class="b7-row"><span>${T('最近任务')}</span><span>${tasks.slice(0,3).map(t=>esc(t.title)).join('、')||T('暂无')}</span></div>
  <p class="b7-muted">${T('数字来自真实任务与审批记录；模型生成的成长叙述接通后在此呈现，不编造。')}</p></section>
- <section class="b7-card"><h3>${T('预算计量')}</h3>
+ <section class="b7-card"><h3>${T('用量花费')}</h3>
  <div class="b7-row"><span>${T('Agent 已用总量')}</span><strong>${T('{n} 次').replace('{n}',used)}</strong></div>
  <div class="b7-row"><span>${T('有上限的 Agent')}</span><strong>${T('{n} 个').replace('{n}',capped.length)}${pct!=null?T(' · 总用量 {p}%').replace('{p}',pct):''}</strong></div>
  ${quota.map(q=>`<div class="b7-row"><span>${esc(q.name||q.agent||'Agent')}</span><span>${q.used}${q.limit!=null?' / '+q.limit+'（'+q.percent+'%）':T(' 次 · 未设上限')}${q.warning?T(' · 快用完了'):''}</span></div>`).join('')||'<p>'+T('还没有计量记录。用过模型之后，这里会显示真实用量，不估算。')+'</p>'}
@@ -35,11 +35,11 @@ async function render(){
  const run=document.createElement('button');run.textContent=T('现在沉淀一次');run.onclick=async()=>{run.disabled=true;run.textContent=T('沉淀中…');const r=await g('cmd_run_nightly_now');run.textContent=r?T('沉淀完成'):T('沉淀失败，看日志');setTimeout(render,1200);};$('#b7-note').before(run);
  $('#b7-hour').onchange=async e=>{c.hour=+e.target.value;save(c);await g('cmd_set_nightly_config',{enabled:on,startHour:c.hour,endHour:(c.hour+5)%24});$('#b7-note').textContent=T('已保存到后端：每天凌晨 {h} 点开始沉淀。').replace('{h}',c.hour);};
 }
-function fabLabel(){return typeof uiText==='function'?uiText('夜间沉淀 · 成长'):'夜间沉淀 · 成长';}
+function fabLabel(){return typeof uiText==='function'?uiText('夜里整理'):'夜里整理';}
 function mount(){if($('#b7-fab'))return;const b=document.createElement('button');b.id='b7-fab';b.textContent=fabLabel();
  window.addEventListener('languagechange-ui',()=>{b.textContent=fabLabel();});
  const p=document.createElement('div');p.id='b7-panel';p.hidden=true;
- const shell=()=>{p.innerHTML='<div class="b7-row"><h2>'+T('夜间沉淀与成长')+'</h2><button id="b7-close">'+T('关闭')+'</button></div><div id="b7-body">'+T('加载中…')+'</div>';
+ const shell=()=>{p.innerHTML='<div class="b7-row"><h2>'+T('夜里整理')+'</h2><button id="b7-close">'+T('关闭')+'</button></div><div id="b7-body">'+T('加载中…')+'</div>';
   p.querySelector('#b7-close').onclick=()=>p.hidden=true;};
  shell();
  document.body.append(b,p);b.onclick=()=>{p.hidden=false;render();};

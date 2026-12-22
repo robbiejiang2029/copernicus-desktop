@@ -11,7 +11,7 @@ const uiText = (key, lang) => {
 };
 
 // 1) dock 三入口 + 快捷入口 + side panel 描述：zh 显示中文、en 显示英文、其余语言有译文（非中文残留）
-const dockKeys = ['零配置开始 · 认识我','认识我 · 清理看板','审批箱 · 任务区','夜间沉淀 · 成长','快捷入口','对话、任务进度与待确认事项'];
+const dockKeys = ['先认识我','认识我','等我拍板','夜里整理','快捷入口','对话、任务进度与待确认事项'];
 for (const key of dockKeys) {
   assert(translations[key], `missing translation: ${key}`);
   assert.strictEqual(uiText(key, 'zh-CN'), key, `zh keeps Chinese: ${key}`);
@@ -23,8 +23,8 @@ for (const key of dockKeys) {
 }
 // dock 文案确实接入语言切换：preferences 集中本地化 + languagechange-ui 监听
 const pref = read('src/preferences.js');
-assert(pref.includes("'b6-fab': '审批箱 · 任务区'") && pref.includes("'b7-fab': '夜间沉淀 · 成长'") && pref.includes('uiText(key)'), 'dock keys via uiText');
-assert(pref.includes('零配置开始 · 认识我') && pref.includes('认识我 · 清理看板'), 'b5 both variants');
+assert(pref.includes("'b6-fab': '等我拍板'") && pref.includes("'b7-fab': '夜里整理'") && pref.includes('uiText(key)'), 'dock keys via uiText');
+assert(pref.includes('先认识我') && pref.includes("'认识我'"), 'b5 both variants');
 assert((pref.match(/languagechange-ui/g) || []).length >= 2, 'dock relabels on language change');
 assert(pref.includes("uiText('快捷入口')"), 'dock aria-label localized');
 
@@ -57,7 +57,7 @@ assert(html.includes('id="day-guide"'), 'guide container in index');
 assert(today.includes('renderGuide'), 'guide rendered');
 assert(today.includes("invoke('cmd_list_cleaner_candidates')"), 'cleaner real data');
 assert(today.includes('cmd_get_pending_approvals') && today.includes('cmd_list_connector_configs'), 'approvals/connectors real data');
-for (const key of ['从这里接着做','待你拍板','没有待拍板事项','连接邮箱和日历','还没有连接邮箱和日历','AI 智能清理 Agent 产生的垃圾','还没有扫描结果，先扫一遍看看','连接文件夹建本体']) {
+for (const key of ['常用入口','待你拍板','没有待拍板事项','连接邮箱和日历','还没有连接邮箱和日历','AI 智能清理 Agent 产生的垃圾','还没有扫描结果，先扫一遍看看','让哥白尼认识我的文件']) {
   assert(translations[key], `guide string translated: ${key}`);
   assert(today.includes(`uiText('${key}')`), `guide string via uiText: ${key}`);
 }

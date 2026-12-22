@@ -23,7 +23,7 @@ assert.match(backend, /DELETE FROM messages WHERE id=\?1 AND role='user'/);
 assert.match(commands, /daemon::cmd_stop_current_chat/);
 assert.doesNotMatch(html, /id="employee-list"/);
 assert.doesNotMatch(html, /id="fs-employee-list"/);
-assert.match(html, /邮件与日程草稿/);
+assert.match(html, /帮我写邮件 · 排日程/);
 assert.doesNotMatch(html, /启用语音输入（调用系统听写/);
 assert.doesNotMatch(html, /source-status planned/);
 assert.doesNotMatch(commands, /cmd_list_employees/);

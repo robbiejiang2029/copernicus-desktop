@@ -1,12 +1,12 @@
 // 本体导出导入傻瓜化 + 职业模板最小版（1.0）。
 // 导出/导入本体逻辑在 brain::cmd_export_ontology / cmd_import_ontology（format
-// copernicus-ontology v2，只含节点/关系/正文，不含密钥与通道配置）。
+// copernicus-ontology v3（导入兼容 v1/v2），只含节点/关系/正文，不含密钥与通道配置）。
 // 本模块补齐：系统文件点选器（不让用户手输路径）、职业模板清单与一键应用。
 // 模板应用幂等：确定性 ID，重复应用不重复建、不覆盖用户已改节点。
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
-/// 导出目的地：系统保存对话框点选，默认名 copernicus-brain.json。
+/// 导出目的地：系统保存对话框点选，默认名带日期 copernicus-brain-YYYY-MM-DD.json。
 #[tauri::command]
 pub async fn cmd_pick_ontology_export_destination(app: AppHandle) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
@@ -14,7 +14,10 @@ pub async fn cmd_pick_ontology_export_destination(app: AppHandle) -> Option<Stri
         app.dialog()
             .file()
             .set_title("导出我的本体")
-            .set_file_name("copernicus-brain.json")
+            .set_file_name(format!(
+                "copernicus-brain-{}.json",
+                chrono::Local::now().format("%Y-%m-%d")
+            ))
             .add_filter("Copernicus 本体", &["json"])
             .blocking_save_file()
             .and_then(|path| path.into_path().ok())

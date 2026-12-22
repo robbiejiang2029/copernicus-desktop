@@ -62,8 +62,8 @@ ok(pref.includes('mobile-sync.js') && pref.includes('mobile-sync.css'), 'loader 
 ok(pref.includes("'ms-fab'"), 'dock 收 ms-fab');
 
 // 5. i18n：入口键 7 列
-ok(langs.includes('"手机分享 · 同步口"'), '入口 i18n 键');
-const line = langs.split('\n').find(l => l.includes('"手机分享 · 同步口"'));
+ok(langs.includes('"手机文件"'), '入口 i18n 键');
+const line = langs.split('\n').find(l => l.includes('"手机文件"'));
 ok(line && JSON.parse(line.slice(line.indexOf('['), line.lastIndexOf(']') + 1)).length === 7,
   '入口键应有 7 列翻译');
 

@@ -7,7 +7,7 @@ const css = read('src/design-system.css'), pref = read('src/preferences.js');
 for (const id of ['b5-fab','b6-fab','b7-fab','b8-fab','b9s-fab','b9-fab','b9r-fab','op-fab','ms-fab']) {
   assert(pref.includes(`'${id}'`), `dock collects ${id}`);
 }
-assert(pref.includes('dock.children.length >= 9'), 'dock mover waits for all 9');
+assert(pref.includes('dock.children.length >= 10'), 'dock mover waits for all 10 (incl cleaner)');
 assert(css.includes('#fab-dock>button') && css.includes('flex-wrap:wrap'), 'dock unified + wraps narrow');
 
 // 2) 沙箱与预算 id 不再碰撞（此前同为 b9-fab/b9-panel，任务沙箱永远挂不上）

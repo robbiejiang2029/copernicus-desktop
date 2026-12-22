@@ -1,5 +1,6 @@
 pub mod autoscan;
 pub mod block5_memory;
+pub mod competitor_p0;
 pub mod block6_orca;
 pub mod block8;
 pub mod brain;
@@ -263,6 +264,8 @@ pub fn run() {
             disk_cleaner::cmd_list_cleaner_history,
             disk_cleaner::cmd_cleaner_status,
             disk_cleaner::cmd_cleaner_reclaim_expired,
+            disk_cleaner::cmd_cleaner_outcome_summary,
+            disk_cleaner::cmd_list_cleaner_outcome_items,
             autoscan::cmd_connector_autoscan,
             router::cmd_cloud_profile,
             brain::cmd_search_ontology,
@@ -325,6 +328,22 @@ pub fn run() {
             ontology_port::cmd_pick_ontology_import_source,
             ontology_port::cmd_list_profession_templates,
             ontology_port::cmd_apply_profession_template,
+            competitor_p0::cmd_list_memory_freshness,
+            competitor_p0::cmd_confirm_memory_fresh,
+            competitor_p0::cmd_pick_memory_import_source,
+            competitor_p0::cmd_import_external_memory_preview,
+            competitor_p0::cmd_list_pending_memory_imports,
+            competitor_p0::cmd_resolve_pending_memory,
+            competitor_p0::cmd_list_access_grants,
+            competitor_p0::cmd_create_access_grant,
+            competitor_p0::cmd_revoke_access_grant,
+            competitor_p0::cmd_check_access_grant,
+            competitor_p0::cmd_ontology_export_summary,
+            competitor_p0::cmd_preview_ontology_import,
+            competitor_p0::cmd_import_ontology_with_undo,
+            competitor_p0::cmd_get_ontology_import_snapshot,
+            competitor_p0::cmd_undo_last_ontology_import,
+            competitor_p0::cmd_delete_ontology_import_snapshot,
             mobile_sync::cmd_preview_mobile_bundle,
             mobile_sync::cmd_import_mobile_bundle,
             mobile_sync::cmd_export_mobile_share_bundle,

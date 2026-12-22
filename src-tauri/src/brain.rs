@@ -1669,6 +1669,7 @@ fn search_ontology_nodes(db: &Connection, query: &str) -> Result<Vec<OntologyNod
     search_ontology_nodes_in_space(db, query, "work")
 }
 
+// 久未确认（90 天以上或从未确认）的事实排序降权，不屏蔽：界面标注可能已变。
 fn search_ontology_nodes_in_space(
     db: &Connection,
     query: &str,
@@ -1690,7 +1691,10 @@ fn search_ontology_nodes_in_space(
          WHERE ((n.space=?2) OR EXISTS(SELECT 1 FROM ontology_space_grants g WHERE g.node_id=n.id AND g.to_space=?2))
            AND (n.label LIKE ?1 ESCAPE '\\' OR (related.label LIKE ?1 ESCAPE '\\' AND
              (related.space=?2 OR EXISTS(SELECT 1 FROM ontology_space_grants g WHERE g.node_id=related.id AND g.to_space=?2))))
-         ORDER BY n.ts DESC LIMIT 20",
+         ORDER BY CASE WHEN COALESCE(json_extract(n.props,'$.last_confirmed_at'),json_extract(n.props,'$.reviewed_at'),'')=''
+                        OR COALESCE(json_extract(n.props,'$.last_confirmed_at'),json_extract(n.props,'$.reviewed_at'),'')
+                           < strftime('%Y-%m-%dT%H:%M:%fZ','now','-90 days')
+                       THEN 1 ELSE 0 END, n.ts DESC LIMIT 20",
     ).map_err(|e| e.to_string())?;
     let nodes = stmt
         .query_map(rusqlite::params![pattern, space], |r| {
@@ -1908,11 +1912,9 @@ pub async fn cmd_ontology_stats(app: AppHandle) -> Result<OntologyStats, String>
 
 /// Export the ontology and locally indexed document text as JSON for migration.
 /// This is "Ontology Sovereignty": the user owns and can carry their brain.
-#[tauri::command]
-pub async fn cmd_export_ontology(app: AppHandle, path: String) -> Result<String, String> {
-    let path = expand_home(&path);
-    let daemon = app.state::<crate::daemon::Daemon>();
-    let db = daemon.db.lock().unwrap();
+/// 本体整包导出值（v3）：节点/关系/正文 + manifest 清单。
+/// 永远不含密码密钥、通道配置、模型 Key；不承诺整 Agent 打包。
+pub(crate) fn export_ontology_value(db: &Connection) -> Result<serde_json::Value, String> {
 
     let mut stmt = db
         .prepare("SELECT id,kind,label,props,space,ts FROM ontology_nodes")
@@ -1965,14 +1967,35 @@ pub async fn cmd_export_ontology(app: AppHandle, path: String) -> Result<String,
         .collect::<Result<_, _>>()
         .map_err(|e| e.to_string())?;
 
-    let export = serde_json::json!({
+    let exported_at = chrono::Utc::now().to_rfc3339();
+    Ok(serde_json::json!({
         "format": "copernicus-ontology",
-        "version": 2,
-        "exported_at": chrono::Utc::now().to_rfc3339(),
+        "version": 3,
+        "exported_at": exported_at.clone(),
+        "manifest": {
+            "counts": {"nodes": nodes.len(), "edges": edges.len(), "documents": documents.len()},
+            "exported_at": exported_at,
+            "app_version": env!("CARGO_PKG_VERSION"),
+            "includes": ["nodes", "edges", "documents"],
+            "excludes": ["passwords_and_keys", "channel_configs", "model_keys"],
+        },
         "nodes": nodes,
         "edges": edges,
         "documents": documents,
-    });
+    }))
+}
+
+#[tauri::command]
+pub async fn cmd_export_ontology(app: AppHandle, path: String) -> Result<String, String> {
+    let path = expand_home(&path);
+    let daemon = app.state::<crate::daemon::Daemon>();
+    let db = daemon.db.lock().unwrap();
+    let export = export_ontology_value(&db)?;
+    let (nodes, edges, documents) = (
+        export["nodes"].as_array().map(|a| a.len()).unwrap_or(0),
+        export["edges"].as_array().map(|a| a.len()).unwrap_or(0),
+        export["documents"].as_array().map(|a| a.len()).unwrap_or(0),
+    );
     let json = serde_json::to_string_pretty(&export).map_err(|e| e.to_string())?;
     if json.len() > 50 * 1024 * 1024 {
         return Err("导出文件超过 50MB 上限，请缩小索引范围".into());
@@ -1980,9 +2003,9 @@ pub async fn cmd_export_ontology(app: AppHandle, path: String) -> Result<String,
     std::fs::write(&path, json).map_err(|e| format!("write failed: {e}"))?;
     Ok(format!(
         "已导出 {} 个节点、{} 条关系、{} 份正文到 {}",
-        nodes.len(),
-        edges.len(),
-        documents.len(),
+        nodes,
+        edges,
+        documents,
         path.display()
     ))
 }
@@ -1998,9 +2021,9 @@ pub async fn cmd_import_ontology(app: AppHandle, path: String) -> Result<String,
     let value: serde_json::Value =
         serde_json::from_str(&raw).map_err(|e| format!("JSON 格式错误: {e}"))?;
     if value.get("format").and_then(|v| v.as_str()) != Some("copernicus-ontology")
-        || !matches!(value.get("version").and_then(|v| v.as_u64()), Some(1 | 2))
+        || !matches!(value.get("version").and_then(|v| v.as_u64()), Some(1 | 2 | 3))
     {
-        return Err("不是受支持的 Copernicus 本体格式（需要 version 1 或 2）".into());
+        return Err("不是受支持的 Copernicus 本体格式（需要 version 1、2 或 3）".into());
     }
     let daemon = app.state::<crate::daemon::Daemon>();
     let mut db = daemon.db.lock().unwrap();
@@ -2012,10 +2035,31 @@ fn import_ontology_value(
     db: &mut rusqlite::Connection,
     value: &serde_json::Value,
 ) -> Result<(usize, usize), String> {
+    import_ontology_value_marked(db, value, true)
+}
+
+/// mark_import_source=true 时给没有来源标注的记忆标「从备份文件导入」；
+/// 导入绝不刷新 last_confirmed_at（新鲜度不因搬家变新）。
+pub(crate) fn import_ontology_value_marked(
+    db: &mut rusqlite::Connection,
+    value: &serde_json::Value,
+    mark_import_source: bool,
+) -> Result<(usize, usize), String> {
+    let transaction = db.transaction().map_err(|e| e.to_string())?;
+    let counts = import_ontology_value_tx(&transaction, value, mark_import_source)?;
+    transaction.commit().map_err(|e| e.to_string())?;
+    Ok(counts)
+}
+
+pub(crate) fn import_ontology_value_tx(
+    transaction: &rusqlite::Transaction<'_>,
+    value: &serde_json::Value,
+    mark_import_source: bool,
+) -> Result<(usize, usize), String> {
     if value.get("format").and_then(|v| v.as_str()) != Some("copernicus-ontology")
-        || !matches!(value.get("version").and_then(|v| v.as_u64()), Some(1 | 2))
+        || !matches!(value.get("version").and_then(|v| v.as_u64()), Some(1 | 2 | 3))
     {
-        return Err("不是受支持的 Copernicus 本体格式（需要 version 1 或 2）".into());
+        return Err("不是受支持的 Copernicus 本体格式（需要 version 1、2 或 3）".into());
     }
     let nodes = value
         .get("nodes")
@@ -2025,7 +2069,7 @@ fn import_ontology_value(
         .get("edges")
         .and_then(|v| v.as_array())
         .ok_or("缺少 edges 数组")?;
-    let documents = if value.get("version").and_then(|v| v.as_u64()) == Some(2) {
+    let documents = if matches!(value.get("version").and_then(|v| v.as_u64()), Some(2 | 3)) {
         Some(
             value
                 .get("documents")
@@ -2035,7 +2079,6 @@ fn import_ontology_value(
     } else {
         None
     };
-    let transaction = db.transaction().map_err(|e| e.to_string())?;
     let mut node_count = 0;
     for node in nodes {
         let id = required_string(node, "id")?;
@@ -2052,6 +2095,12 @@ fn import_ontology_value(
                 "space".into(),
                 serde_json::Value::String(imported_space.into()),
             );
+            if mark_import_source && !object.contains_key("source_label") {
+                object.insert(
+                    "source_label".into(),
+                    serde_json::Value::String("import:backup".into()),
+                );
+            }
         }
         let ts = node.get("ts").and_then(|v| v.as_str()).unwrap_or("");
         transaction
@@ -2103,7 +2152,6 @@ fn import_ontology_value(
             ).map_err(|e| e.to_string())?;
         }
     }
-    transaction.commit().map_err(|e| e.to_string())?;
     Ok((node_count, edge_count))
 }
 
@@ -3148,7 +3196,7 @@ mod tests {
         let mut db = database();
         let error =
             import_ontology_value(&mut db, &serde_json::json!({"version": 99})).unwrap_err();
-        assert!(error.contains("version 1 或 2"));
+        assert!(error.contains("version 1、2 或 3"));
     }
 
     #[test]

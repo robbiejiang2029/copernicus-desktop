@@ -7,6 +7,9 @@ const {
   PROVIDERS, buildAuthorizeUrl, parseCallback, buildTokenExchangeRequest,
   createPkcePair, redactSecrets, connectionStatus, renderConnectorOAuthHtml,
   normalizeGmailMessage, normalizeCalendarEvent, normalizeDingtalkItem, normalizeWpsDocument,
+  connectAction, authorizationPlan, createAuthorizationAttempt, advanceAuthorizationAttempt,
+  parseTokenResponse, buildRefreshTokenRequest, buildRevokeRequest,
+  parseOneLineCode, decideSyncMode, buildSyncRequest, parseSyncPage, mergeSyncItems,
 } = oauth;
 
 // --- 四家齐全，状态一律未接通，预设仍是 planned（不许偷偷翻状态）---
@@ -150,5 +153,128 @@ assert.strictEqual(buildTokenExchangeRequest('dingtalk', {
   assert(fs.existsSync('docs/连接器OAuth接入规格-2026-12-22.md'), '缺接入规格文档');
   const prefs = fs.readFileSync('src/preferences.js', 'utf8');
   assert(prefs.includes("'connector-oauth'") && prefs.includes("'token-meter'"), '加载器未挂');
+
+  // --- 点选授权闸门：三件不齐不许给可点按钮、不画假步骤 ---
+  for (const id of Object.keys(PROVIDERS)) {
+    assert.strictEqual(connectAction(id, {}).enabled, false, id);
+    assert.strictEqual(connectAction(id, { clientId: 'c', redirectUri: 'http://127.0.0.1:8765/callback' }).enabled,
+      false, id + ' 回调承接未落地时仍不许开放连接');
+    const plan = authorizationPlan(id, {});
+    assert.strictEqual(plan.enabled, false);
+    assert.deepStrictEqual(plan.steps, [], id + ' 未接通不画假步骤');
+    assert(plan.blockers.length >= 2);
+  }
+  const readyCfg = { clientId: 'c', redirectUri: 'http://127.0.0.1:8765/callback', executionReady: true };
+  assert.strictEqual(connectAction('gmail', readyCfg).enabled, true);
+  assert(authorizationPlan('gmail', readyCfg).steps.every((st) => st.actor === 'user' || st.actor === 'system'));
+
+  // --- 授权尝试状态机：过期/重复 code/未打开先回调全拒绝 ---
+  assert.strictEqual(createAuthorizationAttempt('gmail', {}).status, 'not_connected');
+  const created = createAuthorizationAttempt('gmail',
+    { ...readyCfg, state: 'st-1', codeChallenge: 'ch-1', now: 1000 });
+  assert(created.ok && created.attempt.status === 'prepared');
+  assert.strictEqual(advanceAuthorizationAttempt(created.attempt,
+    { type: 'callback', callbackUrl: 'http://127.0.0.1:8765/callback?code=x&state=st-1' }, 2000).ok,
+    false, '未打开授权页的回调必须拒绝');
+  const opened = advanceAuthorizationAttempt(created.attempt, { type: 'opened' }, 2000).attempt;
+  const got = advanceAuthorizationAttempt(opened,
+    { type: 'callback', callbackUrl: 'http://127.0.0.1:8765/callback?code=x&state=st-1' }, 3000);
+  assert(got.ok && got.code === 'x' && got.attempt.status === 'code_received');
+  assert.strictEqual(advanceAuthorizationAttempt(got.attempt, { type: 'exchanged' }, 4000).attempt.status, 'exchanged');
+  assert.strictEqual(advanceAuthorizationAttempt(opened, { type: 'opened' }, 1000 + 11 * 60 * 1000).attempt.status,
+    'expired', '超过 10 分钟的授权尝试必须过期');
+  // 钉钉回调参数是 authCode
+  assert.strictEqual(parseCallback('dingtalk',
+    'https://example.com/cb?authCode=dc-1&state=s9', 's9').code, 'dc-1');
+
+  // --- 增量授权：Google 追加 scope，非 Google 如实拒绝 ---
+  const inc = buildAuthorizeUrl('google_calendar', {
+    clientId: 'c', redirectUri: 'http://127.0.0.1:8765/callback', state: 's', codeChallenge: 'ch',
+    additionalScopes: ['https://www.googleapis.com/auth/gmail.readonly'], includeGrantedScopes: true,
+  });
+  assert(inc.ok && inc.url.includes('include_granted_scopes=true'));
+  assert.strictEqual(new URL(inc.url).searchParams.get('scope'),
+    'https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/gmail.readonly');
+  assert.strictEqual(buildAuthorizeUrl('dingtalk', {
+    clientId: 'c', redirectUri: 'https://example.com/cb', state: 's', additionalScopes: ['x'],
+  }).ok, false);
+
+  // --- token 响应只报元数据，原文永不回传 ---
+  const tok = parseTokenResponse('gmail',
+    { access_token: 'at-secret', refresh_token: 'rt-secret', expires_in: 3600, scope: 's' }, 0);
+  assert(tok.ok && tok.hasRefreshToken && tok.expiresAt === 3600000);
+  assert(!JSON.stringify(tok).includes('at-secret') && !JSON.stringify(tok).includes('rt-secret'));
+  assert(parseTokenResponse('gmail', { access_token: 'a', expires_in: 10 }, 0).refreshWarning.includes('重新点选授权'));
+  assert(parseTokenResponse('wps_docs', { error: 'invalid_grant', error_description: 'code expired' }).error.includes('code expired'));
+  assert.strictEqual(parseTokenResponse('dingtalk', { accessToken: 'a', refreshToken: 'r', expireIn: 7200 }, 0).expiresAt, 7200000);
+
+  // --- 刷新/撤销：钉钉 JSON、Google form、WPS/钉钉无撤销端点如实说 ---
+  assert(buildRefreshTokenRequest('gmail', { clientId: 'c', refreshToken: 'r' }).request.body.includes('grant_type=refresh_token'));
+  assert.strictEqual(JSON.parse(buildRefreshTokenRequest('dingtalk',
+    { clientId: 'c', clientSecret: 's', refreshToken: 'r' }).request.body).grantType, 'refresh_token');
+  assert(buildRefreshTokenRequest('gmail', { clientId: 'c' }).error.includes('重新点选授权'));
+  assert(buildRevokeRequest('gmail', { token: 't' }).request.url.includes('/revoke'));
+  const noRevoke = buildRevokeRequest('wps_docs', { token: 't' });
+  assert(noRevoke.ok === false && noRevoke.unsupported === true && noRevoke.error.includes('后台解除授权'));
+
+  // --- 一段码：两段/单令牌都拆，OAuth 家拒绝粘密钥，预览打码 ---
+  const feishu = parseOneLineCode('feishu', 'cli_abc:secret-xyz');
+  assert(feishu.ok && feishu.account === 'cli_abc' && feishu.secret === 'secret-xyz');
+  assert(!feishu.preview.secret.includes('secret-xyz'));
+  const todoist = parseOneLineCode('todoist', '  tok-123456  ');
+  assert(todoist.ok && todoist.account === null && todoist.secret === 'tok-123456', '单令牌一段码必须能拆');
+  assert(parseOneLineCode('linear', 'not-a-key').warning.includes('lin_api_'));
+  assert.strictEqual(parseOneLineCode('linear', 'lin_api_abc').warning, null);
+  assert.strictEqual(parseOneLineCode('feishu', 'only-one').ok, false);
+  assert.strictEqual(parseOneLineCode('todoist', 'a:b').ok, false, '单令牌粘了两段不猜');
+  assert(parseOneLineCode('todoist', 'https://todoist.com/app').error.includes('链接不是一段码'));
+  for (const id of Object.keys(PROVIDERS)) {
+    const r = parseOneLineCode(id, 'whatever:secret');
+    assert.strictEqual(r.ok, false, id + ' OAuth 家不接受一段码');
+    assert(r.error.includes('尚未接通'), id);
+  }
+
+  // --- 同步增量：游标模式/过期回全量/401 刷新/403 管理员/429 退避 ---
+  assert.strictEqual(decideSyncMode('gmail', {}).mode, 'full');
+  assert.strictEqual(decideSyncMode('gmail', { cursor: '123' }).mode, 'incremental');
+  assert.strictEqual(decideSyncMode('gmail', { cursor: '123', httpStatus: 404 }).mode, 'full_resync');
+  assert.strictEqual(decideSyncMode('google_calendar', { cursor: 't', httpStatus: 410 }).mode, 'full_resync');
+  assert.strictEqual(decideSyncMode('gmail', { httpStatus: 401 }).mode, 'reauth_refresh');
+  assert(decideSyncMode('dingtalk', { httpStatus: 403 }).reason.includes('管理员'));
+  assert.strictEqual(decideSyncMode('gmail', { httpStatus: 429, retryAfterSec: 99999 }).retryAfterSec, 3600);
+  const gSync = buildSyncRequest('gmail', { cursor: '123' });
+  assert(gSync.request.url.endsWith('/history') && gSync.request.params.startHistoryId === '123');
+  assert(buildSyncRequest('gmail', {}).request.url.endsWith('/messages'));
+  assert.strictEqual(buildSyncRequest('google_calendar', { cursor: 'tok' }).request.params.syncToken, 'tok');
+  const dingSync = buildSyncRequest('dingtalk', { cursor: '1' });
+  assert.strictEqual(dingSync.request, null, '钉钉接口未核实不编造 URL');
+  assert(dingSync.note.includes('不编造链接'));
+
+  // --- 同步页解析 + 增量合并：墓碑删除、新版覆盖、无 id 跳过计数 ---
+  const hist = parseSyncPage('gmail', { historyId: '200', history: [
+    { messagesAdded: [{ message: { id: 'm2' } }], messagesDeleted: [{ message: { id: 'm1' } }] }] });
+  assert.deepStrictEqual(hist.addedIds, ['m2']);
+  assert.deepStrictEqual(hist.deletedIds, ['m1']);
+  assert.strictEqual(hist.nextCursor, '200');
+  const calPage = parseSyncPage('google_calendar', { nextSyncToken: 'sync-2', items: [
+    { id: 'e1', summary: '评审', status: 'confirmed', start: { dateTime: '2026-12-23T10:00:00+08:00' } },
+    { id: 'e2', summary: '取消的会', status: 'cancelled', start: { dateTime: '2026-12-23T12:00:00+08:00' } }] });
+  assert.strictEqual(calPage.nextCursor, 'sync-2');
+  assert.deepStrictEqual(calPage.tombstoneIds, ['e2']);
+  const merged = mergeSyncItems(
+    [{ source: 'google_calendar', sourceId: 'e1', title: '旧' },
+     { source: 'google_calendar', sourceId: 'e2', title: '将被删' }],
+    [...calPage.items, { source: 'google_calendar', sourceId: null, title: '无 id' }],
+    calPage.tombstoneIds);
+  assert.strictEqual(merged.updated, 1);
+  assert.strictEqual(merged.removed, 1);
+  assert.strictEqual(merged.skippedNoId, 1);
+  assert.strictEqual(merged.items.find((i) => i.sourceId === 'e1').title, '评审');
+
+  // --- 静态检查：index 一段码已接统一解析（单令牌不再毫无反应）---
+  const indexHtml = fs.readFileSync('src/index.html', 'utf8');
+  assert(indexHtml.includes('lib.parseOneLineCode(provider, raw)'), 'index 未接统一一段码解析');
+  assert(indexHtml.includes("parseChannelPaste(event.target.value, provider)"), '一段码未传 provider');
+
   console.log('test-connector-oauth ok');
 })().catch((e) => { console.error(e); process.exit(1); });

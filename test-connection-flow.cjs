@@ -31,9 +31,9 @@ ok(html.includes('preset-intro-console-url'), '备用路径：控制台 URL 以�
 ok(/function quickConnectChannel\(provider\) \{[\s\S]*?openPresetIntro\(preset\)/.test(html), '设置页快连先进说明卡再进表单（每次只让用户干一件事）');
 ok(langsPost.includes('"打开控制台"') && langsPost.includes('"已在系统浏览器打开控制台"'), '控制台直达 i18n 键在位');
 
-// ② today 页连接引导：无连接器时的唯一入口（哲学⑧：不用去设置页翻）
+// ② today 页连接引导：引导卡是唯一入口（七轮去重删重复行；不用去设置页翻）
 ok(today.includes("invoke('cmd_list_connector_configs')"), 'today 拉取连接器配置');
-ok(today.includes('把日历、邮箱接入哥白尼，成果进对话与本体'), '引导文案在位');
+ok(today.includes('连接邮箱和日历') && today.includes('还没有连接邮箱和日历'), '引导卡文案在位');
 ok(today.includes('去连接'), '入口动作文案');
 ok(today.includes("getElementById('settings-group-connect')") && today.includes(".open = true"), '跳转自动展开设置页连接分组');
 ok(today.includes("getElementById('connector-preset-catalog')"), '定位到连接器预设卡片（主路径）');

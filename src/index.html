@@ -353,6 +353,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       <button id="pill-today" onclick="switchView('today')">今天</button>
       <button id="pill-panel"      onclick="switchView('panel')">对话</button>
       <button id="pill-library" onclick="switchView('library')">我的资料</button>
+      <button id="pill-cleaner" onclick="openCleaner()">AI 清理</button>
     </div>
     <div id="topbar-right">
       <button id="theme-flip" class="settings-btn" aria-label="切换主题" title="切换主题"></button>
@@ -371,7 +372,6 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       <form id="day-compose">
         <textarea id="day-input" rows="2" aria-label="告诉助手你想做什么"></textarea>
         <div class="day-tools">
-          <button type="button" onclick="openLibrary('sources')">＋ 连接文件夹</button>
           <button type="button" onclick="openLibrary('project')">查看项目 ↗</button>
           <button type="button" id="inspect-code-project" onclick="inspectCodeProject()" hidden>检查代码项目</button>
           <button type="button" onclick="dispatchTask('day-input','chat-messages')">派活</button>
@@ -450,41 +450,43 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         <button class="btn" id="chat-clear" style="margin-left:4px">清空</button>
       </div>
     </div>
-    <!-- Sidebar -->
+    <!-- Sidebar：界面七轮瘦身——等我拍板置顶常开，其余折叠，标题说人话 -->
     <div id="panel-sidebar">
       <div class="sidebar-section scroll" style="flex:1">
-        <div class="section-title">延后更新 <span id="deferred-count"></span></div>
-        <button class="btn" onclick="ackDeferredUpdates()">全部标记已读</button>
-        <div id="deferred-updates"></div>
-        <div class="section-title">连接器成果</div>
-        <div id="connector-insights" aria-live="polite"></div>
-        <div class="section-title">邮件与日程草稿</div>
-        <select id="secretary-kind" aria-label="草稿类型"><option value="email">邮件草稿</option><option value="schedule">日程建议</option></select>
-        <textarea id="secretary-request" maxlength="4000" placeholder="写下收件人和邮件要点，或日程安排需求" style="width:100%;min-height:64px;box-sizing:border-box;margin-top:6px"></textarea>
-        <button class="btn" id="secretary-create" onclick="createSecretaryDraft()">生成供审阅的草稿</button>
-        <div id="secretary-drafts" style="margin-top:8px"></div>
-        <hr style="margin:10px 0">
-        <div class="section-title">智能体群聊</div>
-        <div id="group-chat-home">
-          <button class="btn" onclick="openGroupComposer()">发起群聊</button>
-          <div id="group-chat-list" style="margin-top:8px"></div>
-        </div>
-        <div id="group-composer" hidden>
-          <textarea id="group-goal" maxlength="500" placeholder="这轮群聊要达成什么？" style="width:100%;min-height:56px;box-sizing:border-box"></textarea>
-          <div id="group-member-choices" style="margin-top:8px"></div>
-          <div class="row" style="margin-top:8px">
-            <button class="btn btn-primary" onclick="startGroupChat()">开始</button>
-            <button class="btn" onclick="closeGroupComposer()">取消</button>
-          </div>
-        </div>
-        <div id="group-chat-detail" hidden></div>
-        <div class="section-title">待审批</div>
+        <div class="section-title">等我拍板</div>
         <div id="approval-list-panel"></div>
+        <details class="panel-fold"><summary>帮我写邮件 · 排日程</summary>
+          <select id="secretary-kind" aria-label="草稿类型"><option value="email">邮件草稿</option><option value="schedule">日程建议</option></select>
+          <textarea id="secretary-request" maxlength="4000" placeholder="写下收件人和邮件要点，或日程安排需求" style="width:100%;min-height:64px;box-sizing:border-box;margin-top:6px"></textarea>
+          <button class="btn" id="secretary-create" onclick="createSecretaryDraft()">生成供审阅的草稿</button>
+          <div id="secretary-drafts" style="margin-top:8px"></div>
+        </details>
+        <details class="panel-fold"><summary>几个助手一起商量</summary>
+          <div id="group-chat-home">
+            <button class="btn" onclick="openGroupComposer()">发起群聊</button>
+            <div id="group-chat-list" style="margin-top:8px"></div>
+          </div>
+          <div id="group-composer" hidden>
+            <textarea id="group-goal" maxlength="500" placeholder="这轮群聊要达成什么？" style="width:100%;min-height:56px;box-sizing:border-box"></textarea>
+            <div id="group-member-choices" style="margin-top:8px"></div>
+            <div class="row" style="margin-top:8px">
+              <button class="btn btn-primary" onclick="startGroupChat()">开始</button>
+              <button class="btn" onclick="closeGroupComposer()">取消</button>
+            </div>
+          </div>
+          <div id="group-chat-detail" hidden></div>
+        </details>
+        <details class="panel-fold"><summary>没看的更新 <span id="deferred-count"></span></summary>
+          <button class="btn" onclick="ackDeferredUpdates()">全部标记已读</button>
+          <div id="deferred-updates"></div>
+          <div class="section-title">已连接账号的动态</div>
+          <div id="connector-insights" aria-live="polite"></div>
+        </details>
         <!-- 原全屏工作台的内容收进对话页，复杂度留在系统内部，只保留一个对话入口 -->
         <details class="panel-fold"><summary>任务进度</summary><div id="panel-task-list"></div></details>
-        <details class="panel-fold"><summary>信息 &amp; 待办</summary><div id="panel-morning-report"></div></details>
+        <details class="panel-fold"><summary>提醒与待办</summary><div id="panel-morning-report"></div></details>
         <details class="panel-fold"><summary>我的资料概览</summary><div id="panel-ontology-stats"></div></details>
-        <details class="panel-fold"><summary>最近审计</summary><div id="panel-audit-log-list"></div></details>
+        <details class="panel-fold"><summary>最近做过什么</summary><div id="panel-audit-log-list"></div></details>
       </div>
     </div>
   </div>
@@ -904,7 +906,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       </div>
 
       <div class="settings-section" id="cleaner-section">
-        <h2>Agent 磁盘清理</h2>
+        <h2>AI 智能清理 Agent 产生的垃圾</h2>
         <p style="font-size:12px;color:var(--muted);margin-bottom:10px">扫描 Agent 工作区与你授权过的目录里的垃圾文件（临时文件、包缓存、旧日志、重复下载等）。清理=先移入隔离区，此时不释放磁盘空间，30 天后真删才真正释放；安全类可以立即真删。误删可随时从清理历史恢复。</p>
         <div id="cleaner-status" aria-live="polite" style="font-size:12px;color:var(--muted);margin-bottom:8px"></div>
         <button class="btn btn-primary" id="cleaner-scan-button" onclick="runCleanerScan()">扫描垃圾文件</button> <button class="btn" id="cleaner-reclaim-button" onclick="reclaimExpiredCleaner()">回收隔离区到期文件</button>
@@ -1060,7 +1062,7 @@ async function boot() {
     const payload = e.payload || {};
     const status = document.getElementById('semantic-status');
     if (payload.state === 'failed') {
-      if (status) status.textContent = uiText('资料搜索后台更新未完成：') + (payload.error || '');
+      if (status) status.textContent = uiText('资料搜索后台更新未完成：') + humanError(payload.error || '');
       return;
     }
     const progress = payload.progress || {};
@@ -2059,8 +2061,16 @@ function quickConnectChannel(provider) {
   document.getElementById('channel-provider').value = provider;
   document.getElementById('channel-paste')?.focus();
 }
-// WPS 式一段码：粘贴「应用标识:密钥」自动拆分填充；拆不出恰好两段时如实报错，不猜。
-function parseChannelPaste(raw) {
+// WPS 式一段码：粘贴自动拆分填充；拆不出时不猜。
+// 飞书/企微是「应用标识:密钥」两段，Todoist/Linear/Slack/Notion 是单令牌一段
+// （旧逻辑只认两段，单令牌粘贴毫无反应）。优先用 connector-oauth 的统一
+// 解析（含前缀提醒与打码预览），库未加载完时退回两段拆分。
+function parseChannelPaste(raw, provider) {
+  const lib = globalThis.CopernicusConnectorOAuth;
+  if (lib && provider) {
+    const parsed = lib.parseOneLineCode(provider, raw);
+    return parsed.ok ? { account: parsed.account, secret: parsed.secret, warning: parsed.warning } : null;
+  }
   const segments = raw.split(/[:：;；,，\s|]+/).map(s => s.trim()).filter(Boolean);
   if (segments.length !== 2 || segments.some(s => !s)) return null;
   return { account: segments[0], secret: segments[1] };
@@ -2219,18 +2229,18 @@ async function loadChannelConfigs() {
             +'\n'+uiText('将保留：')+uiText('已导入「我的资料」的本体对象与证据、任务、聊天记录、审计日志')
             +'\n'+uiText('断开只影响本机；如需让凭证在第三方服务失效，请前往该服务的账号设置。');
           if(!confirm(message))return;
-          try{await invoke('cmd_delete_channel_config',{id:config.id});showToast(`${config.name} ${uiText('已断开')}`);}catch(error){showToast(uiText('断开失败：')+error);}
+          try{await invoke('cmd_delete_channel_config',{id:config.id});showToast(`${config.name} ${uiText('已断开')}`);}catch(error){showToast(uiText('断开失败：')+humanError(error));}
           await loadChannelConfigs();
         });
         card.append(title,status,account);
-        if(config.last_error){const error=document.createElement('div');error.style.color='var(--danger)';error.textContent=config.last_error;card.append(error);}
+        if(config.last_error){const error=document.createElement('div');error.style.color='var(--danger)';error.textContent=humanError(config.last_error);card.append(error);}
         card.append(actions);target.append(card);
       }
       // 异常状态（error/auth_failed）自动展开：凭证被拒需要用户重新填写凭证，不能折叠藏住。
       if (configs.some(c => c.status === 'error' || c.status === 'auth_failed')) details.open = true;
     }
     host.replaceChildren(details);
-  } catch(error) { host.textContent=uiText('通道配置读取失败：')+error; }
+  } catch(error) { host.textContent=uiText('通道配置读取失败：')+humanError(error); }
 }
 // 链接授权前端：登记 pending -> 系统浏览器打开授权页 -> 轮询状态。
 // state 只在发起时拼进授权 URL，回调交换在后端完成，令牌不出后端。
@@ -2310,11 +2320,12 @@ document.getElementById('channel-editor').onsubmit = async event => {
 };
 // 一段码输入：自动拆分填充应用标识与密钥。
 document.getElementById('channel-paste').oninput = event => {
-  const parsed = parseChannelPaste(event.target.value);
+  const provider = document.getElementById('channel-provider').value;
+  const parsed = parseChannelPaste(event.target.value, provider);
   if (!parsed) return;
   const account = document.getElementById('channel-account');
   const secret = document.getElementById('channel-secret');
-  if (!account.value) account.value = parsed.account;
+  if (parsed.account && !account.value) account.value = parsed.account;
   if (!secret.value) secret.value = parsed.secret;
   event.target.value = '';
   showToast(uiText('已自动拆分填充，核对后点“保存通道”'));
@@ -2407,6 +2418,16 @@ function auditEventLabel(event) {
     approval_rejected: uiText('审批拒绝'),
     approval_timeout_rejected: uiText('超时没答应，没做'),
     approval_reapplied: uiText('重新申请'),
+    memory_confirmed_fresh: uiText('确认记忆还对'),
+    memory_import_pending: uiText('搬来记忆等确认'),
+    memory_import_accepted: uiText('存下搬来的记忆'),
+    memory_import_rejected: uiText('不要搬来的记忆'),
+    access_grant_created: uiText('给助手授权'),
+    access_grant_revoked: uiText('收回授权'),
+    access_grant_used: uiText('助手用了授权'),
+    access_grant_denied: uiText('没授权，已拒绝'),
+    ontology_imported: uiText('导入本体'),
+    ontology_import_undone: uiText('撤销导入本体'),
     task_finished: uiText('任务结束'),
   }[event] || event;
 }
@@ -2523,7 +2544,7 @@ async function loadTasks() {
         ${['done','failed'].includes(t.status) ? `<button class="btn btn-ghost" style="padding:2px 7px;font-size:10px" data-task-title="${escAttr(t.title)}" onclick="deleteTask(event,this.closest('.task-item').dataset.taskId,this.dataset.taskTitle)">${esc(uiText('移除'))}</button>` : ''}
       </div>
     </div>`;
-  }).join('') : '<p style="font-size:11px;color:var(--muted)">' + esc(uiText('暂无任务')) + '</p>';
+  }).join('') : '<div class="empty-state">' + esc(uiText('还没有任务。在对话里说一句想做的事，就会开始。')) + '</div>';
   renderInto(['fs-task-list', 'panel-task-list'], html);
 }
 function taskTagClass(s) {
@@ -3252,6 +3273,17 @@ async function vacuumDatabase() {
   } catch (error) { showToast(uiText('压缩失败：') + humanError(error)); }
   btn.disabled = false;
 }
+// AI 清理一级入口（界面七轮）：顶栏、dock 首位、今天引导卡都走这里，
+// 直达清理区并把焦点落在扫描按钮，不让用户在设置折叠组里翻。
+function openCleaner() {
+  switchView('settings');
+  const group = document.getElementById('settings-group-privacy');
+  if (group) group.open = true;
+  const section = document.getElementById('cleaner-section');
+  if (section) section.scrollIntoView({block:'start'});
+  loadCleanerStatus();
+  document.getElementById('cleaner-scan-button')?.focus({preventScroll:true});
+}
 // ── Agent 磁盘清理（M1：规则扫描+隔离区；隔离≠释放空间，文案诚实） ──────────
 
 async function loadConnectorAutoscan() {
@@ -3458,7 +3490,7 @@ async function renderCleanerHistory() {
   try {
     const rows = await invoke('cmd_list_cleaner_history', { limit: 2000 });
     const quarantineRows = rows.filter(r => r.action === 'quarantine');
-    if (!quarantineRows.length) { el.innerHTML = `<span style="color:var(--muted);font-size:12px">${uiText('清理历史为空')}</span>`; return; }
+    if (!quarantineRows.length) { el.innerHTML = `<span style="color:var(--muted);font-size:12px">${uiText('还没有清理记录。清理后这里能恢复误删的文件。')}</span>`; return; }
     el.innerHTML = `<details style="font-size:12px"><summary>${uiText('清理历史（可恢复）')}（${quarantineRows.length}）</summary><input type="search" id="cleaner-history-filter" placeholder="${uiText('搜索文件路径，快速定位…')}" style="width:100%;margin:6px 0"><div id="cleaner-history-items"></div></details>`;
     const box = document.getElementById('cleaner-history-items');
     document.getElementById('cleaner-history-filter').oninput = (event) => {
@@ -3478,7 +3510,7 @@ async function renderCleanerHistory() {
         btn.disabled = true;
         try {
           const out = await invoke('cmd_cleaner_restore', { paths: [r.dest_path] });
-          if ((out.restored || 0) > 0) showToast(uiText('恢复成功')); else showToast(uiText('恢复失败：') + JSON.stringify(out.errors || []));
+          if ((out.restored || 0) > 0) showToast(uiText('恢复成功')); else showToast(uiText('没恢复成功，再试一次。'));
         } catch (error) { showToast(uiText('恢复失败：') + humanError(error)); }
         btn.disabled = false;
       };
@@ -3516,6 +3548,7 @@ async function searchOntology() {
         <span class="info-label" style="flex:1">${esc(n.label)}</span>
         <span class="tag">${esc(nodeKindLabel(n.kind))}</span>
         <span class="tag">${esc(reviewLabel(n.props?.review_status))} · ${Math.round((n.props?.confidence ?? 0.5)*100)}%</span>
+        ${freshnessTag(n.props)}
       </div>`).join('')
       : '<div class="empty-state">' + esc(uiText('没找到匹配的资料。换个说法再搜，或先连接一个文件夹让哥白尼认识你的文件。')) + '</div>';
   } catch (error) { el.textContent = uiText('搜索失败：') + humanError(error); }
@@ -3581,12 +3614,13 @@ async function filterOntology(kind) {
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
     ontologyVisibleNodes.clear();
     nodes.forEach(node => ontologyVisibleNodes.set(node.id, node));
-    if (!nodes.length) { el.innerHTML = '<div class="empty-state">还没有整理出相关资料；聊天或添加文件夹后会逐步建立</div>'; return; }
+    if (!nodes.length) { el.innerHTML = '<div class="empty-state">' + esc(uiText('还没有整理出相关资料。先连接一个文件夹，或在对话里聊聊，这里会慢慢有内容。')) + '</div>'; return; }
     el.innerHTML = nodes.map(n => `
       <div class="info-row" data-node-id="${escAttr(n.id)}" style="cursor:pointer" onclick="showOntologyEvidence(this.dataset.nodeId)">
         <span class="info-label" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(n.label)}</span>
         <span class="tag tag-l${n.kind === 'person' ? 1 : 0}">${esc(nodeKindLabel(n.kind))}</span>
         <span class="tag">${esc(reviewLabel(n.props?.review_status))} · ${Math.round((n.props?.confidence ?? 0.5)*100)}%</span>
+        ${freshnessTag(n.props)}
       </div>`).join('');
   } catch(e) { el.innerHTML = '<p style="font-size:11px;color:var(--danger)">' + e + '</p>'; }
 }
@@ -3690,6 +3724,13 @@ async function correctOntologyProp(nodeId, key, current, undo) {
 function reviewLabel(status) {
   return status === 'confirmed' ? uiText('已确认') : status === 'corrected' ? uiText('已修正') : uiText('待确认');
 }
+// 久未确认的记忆如实标注，不装作还准（P0-1 新鲜度）。
+function freshnessTag(props) {
+  const t = props?.last_confirmed_at || (['confirmed','corrected'].includes(props?.review_status) ? props?.reviewed_at : null);
+  const days = t ? (Date.now() - new Date(t).getTime()) / 864e5 : Infinity;
+  if (!(days > 90)) return '';
+  return '<span class="tag">' + esc(uiText('该确认一下了，可能已变')) + '</span>';
+}
 async function correctSelectedOntology(undo) {
   const review = document.getElementById('ontology-review');
   const nodeId = review.dataset.nodeId;
@@ -3720,13 +3761,13 @@ async function mergeSelectedOntology() {
   const targetLabel=prompt(uiText('合并到哪个同类型对象？请输入目标对象的完整名称：'));
   if (!targetLabel || !confirm(`确认把“${review.dataset.label}”合并到“${targetLabel.trim()}”？关系和授权会迁移，可撤销。`)) return;
   try { const targetId=await invoke('cmd_merge_ontology_node',{sourceId:review.dataset.nodeId,targetLabel:targetLabel.trim()}); await Promise.all([filterOntology(ontologyFilter),loadOntologyEdges(),loadOntologyStats(),loadOntologySpaceGrants()]); await showOntologyEvidence(targetId); showToast(uiText('重复对象已合并')); }
-  catch(error){showToast(uiText('合并失败：')+error)}
+  catch(error){showToast(uiText('合并失败：')+humanError(error))}
 }
 async function undoSelectedOntologyMerge() {
   const review=document.getElementById('ontology-review');
   if (!confirm(uiText('撤销合并并恢复最近被合并的对象、关系和授权？'))) return;
   try { const sourceId=await invoke('cmd_undo_ontology_merge',{targetId:review.dataset.nodeId}); await Promise.all([filterOntology(ontologyFilter),loadOntologyEdges(),loadOntologyStats(),loadOntologySpaceGrants()]); await showOntologyEvidence(sourceId); showToast(uiText('已撤销最近合并')); }
-  catch(error){showToast(uiText('撤销合并失败：')+error)}
+  catch(error){showToast(uiText('撤销合并失败：')+humanError(error))}
 }
 
 async function shareSelectedOntology() {
@@ -3750,10 +3791,10 @@ async function loadOntologySpaceGrants() {
       const row = document.createElement('div'); row.className = 'info-row';
       const label = document.createElement('span'); label.style.flex='1'; label.textContent=`${grant.label} · ${grant.from_space} → ${grant.to_space}`;
       const revoke = document.createElement('button'); revoke.className='btn btn-ghost'; revoke.textContent=uiText('撤销授权');
-      revoke.onclick=async()=>{try{await invoke('cmd_revoke_ontology_space_grant',{nodeId:grant.id,toSpace:grant.to_space});await loadOntologySpaceGrants();await Promise.all([filterOntology(ontologyFilter),loadOntologyEdges(),loadOntologyStats()]);}catch(error){showToast(uiText('撤销失败：')+error)}};
+      revoke.onclick=async()=>{try{await invoke('cmd_revoke_ontology_space_grant',{nodeId:grant.id,toSpace:grant.to_space});await loadOntologySpaceGrants();await Promise.all([filterOntology(ontologyFilter),loadOntologyEdges(),loadOntologyStats()]);}catch(error){showToast(uiText('撤销失败：')+humanError(error))}};
       row.append(label,revoke);el.append(row);
     }
-  } catch(error) { el.textContent=uiText('读取共享授权失败：')+error; }
+  } catch(error) { el.textContent=uiText('读取共享授权失败：')+humanError(error); }
 }
 
 async function rejectSelectedOntology() {
@@ -4110,7 +4151,7 @@ async function checkForUpdate() {
   el.textContent = uiText('正在检查更新…');
   try {
     const r = await invoke('cmd_check_update');
-    if (r.error) { el.textContent = uiText('检查更新失败：') + r.error; return; }
+    if (r.error) { el.textContent = uiText('检查更新失败：') + humanError(r.error); return; }
     if (r.rollout_deferred != null) {
       // 放量态（成熟客户端 ④）：更新已发布但本机桶位尚未轮到——如实展示放量进度，独立于无更新分支
       pendingUpdateVersion = null;
@@ -4409,10 +4450,12 @@ async function sendChat(inputId, containerId, retryMessage = null) {
       return;
     }
     // 失败终态如实上屏且不消失（PR #22 P1/P2）：无模型时直接给连接入口。
-    optimisticMessages.push({ role: 'assistant', content: errorText });
+    // 上屏走 humanError 说人话，原始串只做下面的逻辑判断（界面七轮）。
+    const shownError = humanError(e);
+    optimisticMessages.push({ role: 'assistant', content: shownError });
     thinkingDivs.forEach(div => {
       const bubble = div.querySelector('.msg-bubble');
-      bubble.textContent = errorText;
+      bubble.textContent = shownError;
       bubble.style.color = '';
       if (errorText.includes('还没连接 AI 模型')) appendModelConnectButton(bubble);
       const retry = document.createElement('button');
@@ -4420,7 +4463,7 @@ async function sendChat(inputId, containerId, retryMessage = null) {
       retry.textContent = uiText('重试');
       retry.addEventListener('click', () => {
         thinkingDivs.forEach(d => d.remove());
-        removeOptimisticMessage('assistant', errorText);
+        removeOptimisticMessage('assistant', shownError);
         sendChat(inputId, containerId, msg);
       }, { once: true });
       bubble.appendChild(document.createElement('br'));

@@ -14,7 +14,7 @@ async function render(){
  ${state[d.id]==='ready'&&feishu.length?`<div class="b8-row"><select id="ch-${d.id}">${feishu.map(c=>`<option value="${esc(c.id)}">${esc(c.name||T('飞书'))}</option>`).join('')}</select>
  <input id="to-${d.id}" placeholder="${esc(T('飞书群 chat_id（高级）'))}" autocomplete="off">
  <button data-send="${d.id}">${T('发送到飞书群')}</button></div><p class="b8-muted" id="msg-${d.id}"></p>`:''}
- </section>`).join(''):'<p>'+T('暂无秘书草稿。在对话里让秘书起草，审阅通过后这里真发送。')+'</p>');
+ </section>`).join(''):'<p>'+T('还没有草稿。在对话里让管家帮你写，审阅通过后在这里发送。')+'</p>');
  body.querySelectorAll('[data-send]').forEach(btn=>btn.onclick=async()=>{
   const id=btn.dataset.send,msg=$('#msg-'+CSS.escape(id));
   const to=$('#to-'+CSS.escape(id)).value.trim();
@@ -26,9 +26,9 @@ async function render(){
   }catch(e){msg.textContent=T('发送失败：')+HE(e);btn.disabled=false;btn.dataset.confirm='';btn.textContent=T('发送到飞书群');}
  });
 }
-function mount(){if($('#b8-fab'))return;const b=document.createElement('button');b.id='b8-fab';const fabLabel=()=>{b.textContent=typeof uiText==='function'?uiText('秘书发送'):'秘书发送';};fabLabel();window.addEventListener('languagechange-ui',fabLabel);
+function mount(){if($('#b8-fab'))return;const b=document.createElement('button');b.id='b8-fab';const fabLabel=()=>{b.textContent=typeof uiText==='function'?uiText('帮我发消息'):'帮我发消息';};fabLabel();window.addEventListener('languagechange-ui',fabLabel);
  const p=document.createElement('div');p.id='b8-panel';p.hidden=true;
- const shell=()=>{p.innerHTML='<div class="b8-row"><h2>'+T('秘书真发送')+'</h2><button id="b8-close">'+T('关闭')+'</button></div><div id="b8-body">'+T('加载中…')+'</div>';
+ const shell=()=>{p.innerHTML='<div class="b8-row"><h2>'+T('帮我发消息')+'</h2><button id="b8-close">'+T('关闭')+'</button></div><div id="b8-body">'+T('加载中…')+'</div>';
   p.querySelector('#b8-close').onclick=()=>p.hidden=true;};
  shell();
  document.body.append(b,p);b.onclick=()=>{p.hidden=false;render();};

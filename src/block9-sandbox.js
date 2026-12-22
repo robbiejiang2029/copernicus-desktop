@@ -272,10 +272,10 @@ function load() {
 }
 function mount() {
   if ($('#b9s-fab')) return;
-  var b = document.createElement('button'); b.id = 'b9s-fab'; var fabLabel = function () { b.textContent = typeof uiText === 'function' ? uiText('任务沙箱') : '任务沙箱'; }; fabLabel(); window.addEventListener('languagechange-ui', fabLabel);
+  var b = document.createElement('button'); b.id = 'b9s-fab'; var fabLabel = function () { b.textContent = typeof uiText === 'function' ? uiText('任务隔离') : '任务隔离'; }; fabLabel(); window.addEventListener('languagechange-ui', fabLabel);
   var p = document.createElement('div'); p.id = 'b9s-panel'; p.hidden = true;
   var shell = function () {
-    p.innerHTML = '<div class="b9-row"><h2>' + T('任务沙箱 · 权限边界') + '</h2><button class="b9-ghost" id="b9s-close">' + T('关闭') + '</button></div><div id="b9s-body">' + T('加载中…') + '</div>';
+    p.innerHTML = '<div class="b9-row"><h2>' + T('任务隔离 · 能碰什么') + '</h2><button class="b9-ghost" id="b9s-close">' + T('关闭') + '</button></div><div id="b9s-body">' + T('加载中…') + '</div>';
     p.querySelector('#b9s-close').onclick = function () { p.hidden = true; };
   };
   shell();

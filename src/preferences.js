@@ -17,6 +17,16 @@ function humanError(error) {
   const raw = String((error && error.message) || error || '').trim();
   if (raw) console.error('[copernicus]', raw);
   const rules = [
+    [/还没连接 AI 模型|no model connected|model not connected/i,
+     '还没连接 AI 模型。先连接一个模型，再继续。'],
+    [/\b429\b|rate limit|quota|额度|限流|too many requests/i,
+     '用得太频繁或额度用完了。等一会儿再试，或去设置里看看额度。'],
+    [/already running|正在运行|已在执行|in progress/i,
+     '这件事已经在做了，不用重复点。等它做完再看。'],
+    [/cancelled|canceled|已取消|被取消/i,
+     '已经取消了，没有继续执行。'],
+    [/model.*(not found|not downloaded|missing)|模型不存在|没有这个模型|模型未下载/i,
+     '本机 AI 还没准备好。等它启动完再试，或去设置里连接云端模型。'],
     [/mock|__TAURI__|invoke|后端未就绪|后端通道不可用|后端命令不可用|not ready/i,
      '本机后端还没就绪。稍等几秒再试；一直这样就重启哥白尼。'],
     [/permission denied|unauthorized|forbidden|\b401\b|\b403\b|没有权限|无权限|未授权/i,
@@ -169,9 +179,19 @@ document.addEventListener('DOMContentLoaded', () => {
   dockLabel();
   window.addEventListener('languagechange-ui', dockLabel);
   document.body.append(dock);
-  // dock 三入口文案跟随界面语言（block5/6/7 动态创建，静态翻译 walker 扫不到，这里集中本地化）
-  const dockKeys = { 'b6-fab': '审批箱 · 任务区', 'b7-fab': '夜间沉淀 · 成长' };
+  // AI 清理升一级入口（界面七轮）：dock 首位主按钮，直达清理区，
+  // 不再埋在设置折叠组深处；顶栏 pill-cleaner 是同一入口的另一处。
+  const cleanerBtn = document.createElement('button');
+  cleanerBtn.id = 'cleaner-fab';
+  cleanerBtn.className = 'dock-primary';
+  cleanerBtn.onclick = () => { if (typeof openCleaner === 'function') openCleaner(); };
+  dock.append(cleanerBtn);
+  // dock 入口文案跟随界面语言（各模块动态创建，静态翻译 walker 扫不到，这里集中本地化）
+  const dockKeys = { 'b6-fab': '等我拍板', 'b7-fab': '夜里整理' };
   const relabel = () => {
+    cleanerBtn.textContent = uiText('AI 清理');
+    cleanerBtn.title = uiText('AI 智能清理 Agent 产生的垃圾');
+    cleanerBtn.setAttribute('aria-label', uiText('AI 智能清理 Agent 产生的垃圾'));
     for (const [id, key] of Object.entries(dockKeys)) {
       const b = document.getElementById(id);
       if (b) b.textContent = uiText(key);
@@ -179,9 +199,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const b5 = document.getElementById('b5-fab');
     if (b5) {
       if (!b5.dataset.variant) {
-        b5.dataset.variant = /零配置|零設定|zero setup|設定なし|설정 없이|Ohne Einrichtung|sans réglage|sin configurar/i.test(b5.textContent) ? 'first' : 'normal';
+        b5.dataset.variant = /先认识我|先認識我|know me first|まず私|먼저 나|zuerst kennenlernen|d’abord à me|Conóceme primero/i.test(b5.textContent) ? 'first' : 'normal';
       }
-      b5.textContent = uiText(b5.dataset.variant === 'first' ? '零配置开始 · 认识我' : '认识我 · 清理看板');
+      b5.textContent = uiText(b5.dataset.variant === 'first' ? '先认识我' : '认识我');
     }
   };
   window.addEventListener('languagechange-ui', relabel);
@@ -190,6 +210,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const b = document.getElementById(id);
       if (b && b.parentElement !== dock) dock.append(b);
     });
+    if (dock.firstElementChild !== cleanerBtn) dock.prepend(cleanerBtn);
     relabel();
   };
   // dock 实测高度写进 CSS 变量（界面六轮 G1）：英文/窄屏 dock 变高时，
@@ -202,6 +223,6 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('resize', measure);
   window.addEventListener('languagechange-ui', () => requestAnimationFrame(measure));
   move(); measure();
-  const timer = setInterval(() => { move(); measure(); if (dock.children.length >= 9) clearInterval(timer); }, 300);
+  const timer = setInterval(() => { move(); measure(); if (dock.children.length >= 10) clearInterval(timer); }, 300);
   setTimeout(() => { clearInterval(timer); measure(); }, 10000);
 });

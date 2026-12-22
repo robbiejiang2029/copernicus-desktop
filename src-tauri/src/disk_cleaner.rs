@@ -1028,7 +1028,7 @@ pub fn list_history(db: &Connection, limit: usize) -> Result<Vec<serde_json::Val
     let limit = limit.clamp(1, 2000);
     let mut stmt = db
         .prepare(
-            "SELECT batch_id,action,item_path,dest_path,bytes,at FROM cleaner_history
+            "SELECT batch_id,action,item_path,dest_path,bytes,at,id,audit_id FROM cleaner_history
              ORDER BY at DESC LIMIT ?1",
         )
         .map_err(|e| e.to_string())?;
@@ -1041,6 +1041,8 @@ pub fn list_history(db: &Connection, limit: usize) -> Result<Vec<serde_json::Val
                 "dest_path": r.get::<_, String>(3)?,
                 "bytes": r.get::<_, i64>(4)?,
                 "at": r.get::<_, String>(5)?,
+                "id": r.get::<_, String>(6)?,
+                "audit_id": r.get::<_, String>(7)?,
             }))
         })
         .map_err(|e| e.to_string())?
@@ -1266,6 +1268,254 @@ pub async fn cmd_cleaner_reclaim_expired(app: AppHandle) -> Result<serde_json::V
         .ok_or("无法确定隔离区目录")?;
     let mut db = daemon.db.lock().unwrap();
     reclaim_expired(&mut db, &trash)
+}
+
+
+// ── P0-4 成果数字回链证据 ────────────────────────────────────────────────
+// 汇总口径写死在后端、全量统计，不再前端拿最近 30 条正则求和冒充全部。
+// 隔离与真释放永远分开：隔离只算「现在还在隔离区里的」，真释放只算
+// 真删/到期回收；恢复历史没记字节数，只报件数不编字节；未知 action
+// 单列「其他记录」，不硬塞进真释放。
+
+pub fn cleaner_action_class(action: &str) -> &'static str {
+    match action {
+        "quarantine" => "quarantined",
+        "purge" | "reclaim_expired" => "freed",
+        "restore" => "restored",
+        _ => "other",
+    }
+}
+
+struct HistoryRow {
+    id: String,
+    batch_id: String,
+    action: String,
+    item_path: String,
+    dest_path: String,
+    bytes: i64,
+    at: String,
+}
+
+fn all_history(db: &Connection) -> Result<Vec<HistoryRow>, String> {
+    let mut stmt = db
+        .prepare(
+            "SELECT id,batch_id,action,item_path,dest_path,bytes,at
+             FROM cleaner_history ORDER BY at DESC, rowid DESC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(HistoryRow {
+                id: r.get(0)?,
+                batch_id: r.get(1)?,
+                action: r.get(2)?,
+                item_path: r.get(3)?,
+                dest_path: r.get(4)?,
+                bytes: r.get(5)?,
+                at: r.get(6)?,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .collect();
+    Ok(rows)
+}
+
+fn batch_key(row: &HistoryRow) -> String {
+    if row.batch_id.is_empty() {
+        // 早期记录没有批次号：按动作+日期归组，界面如实标明细不全。
+        format!("{}@{}", row.action, row.at.chars().take(10).collect::<String>())
+    } else {
+        row.batch_id.clone()
+    }
+}
+
+fn in_quarantine_now(row: &HistoryRow, trash_root: &Path) -> bool {
+    row.action == "quarantine"
+        && !row.dest_path.is_empty()
+        && Path::new(&row.dest_path).starts_with(trash_root)
+        && Path::new(&row.dest_path).exists()
+}
+
+pub fn cleaner_outcome_summary(
+    db: &Connection,
+    trash_root: &Path,
+) -> Result<serde_json::Value, String> {
+    let rows = all_history(db)?;
+    let (mut freed_c, mut freed_b) = (0i64, 0i64);
+    let (mut quar_c, mut quar_b) = (0i64, 0i64);
+    let (mut gone_c, mut gone_b) = (0i64, 0i64);
+    let mut restored_c = 0i64;
+    let (mut other_c, mut other_b) = (0i64, 0i64);
+    // (class, batch_key) -> (batch_id, latest at, count, bytes)
+    let mut batches: std::collections::BTreeMap<
+        (String, String),
+        (String, String, i64, i64),
+    > = std::collections::BTreeMap::new();
+    for row in &rows {
+        let class = cleaner_action_class(&row.action);
+        let counted = match class {
+            "freed" => {
+                freed_c += 1;
+                freed_b += row.bytes;
+                true
+            }
+            "quarantined" => {
+                if in_quarantine_now(row, trash_root) {
+                    quar_c += 1;
+                    quar_b += row.bytes;
+                    true
+                } else {
+                    gone_c += 1;
+                    gone_b += row.bytes;
+                    false
+                }
+            }
+            "restored" => {
+                restored_c += 1;
+                true
+            }
+            _ => {
+                other_c += 1;
+                other_b += row.bytes;
+                true
+            }
+        };
+        if counted {
+            let key = (class.to_string(), batch_key(row));
+            let entry = batches
+                .entry(key)
+                .or_insert_with(|| (row.batch_id.clone(), row.at.clone(), 0, 0));
+            if row.at > entry.1 {
+                entry.1 = row.at.clone();
+            }
+            entry.2 += 1;
+            entry.3 += row.bytes;
+        }
+    }
+    let mut batch_list: Vec<serde_json::Value> = batches
+        .into_iter()
+        .map(|((class, key), (batch_id, at, count, bytes))| {
+            serde_json::json!({
+                "class": class,
+                "batch_key": key,
+                "batch_id": batch_id,
+                "early_record": batch_id.is_empty(),
+                "at": at,
+                "count": count,
+                "bytes": bytes,
+            })
+        })
+        .collect();
+    batch_list.sort_by(|a, b| {
+        b["at"].as_str().unwrap_or("").cmp(a["at"].as_str().unwrap_or(""))
+    });
+    Ok(serde_json::json!({
+        "freed": {"count": freed_c, "bytes": freed_b},
+        "quarantined_now": {"count": quar_c, "bytes": quar_b},
+        "quarantine_gone": {"count": gone_c, "bytes": gone_b},
+        "restored": {"count": restored_c, "bytes_known": false},
+        "other": {"count": other_c, "bytes": other_b},
+        "total_records": rows.len(),
+        "batches": batch_list,
+        "honest_note": "隔离还没真正腾出空间，30 天后真删才释放；真释放只算已经真删的。",
+    }))
+}
+
+pub fn list_cleaner_outcome_items(
+    db: &Connection,
+    trash_root: &Path,
+    class: &str,
+    batch_key_filter: Option<&str>,
+    limit: usize,
+    offset: usize,
+) -> Result<serde_json::Value, String> {
+    let rows = all_history(db)?;
+    let limit = limit.clamp(1, 500);
+    let mut matched: Vec<serde_json::Value> = Vec::new();
+    for row in &rows {
+        let row_class = cleaner_action_class(&row.action);
+        if row_class != class {
+            continue;
+        }
+        if class == "quarantined" && !in_quarantine_now(row, trash_root) {
+            continue;
+        }
+        if let Some(key) = batch_key_filter {
+            if batch_key(row) != key {
+                continue;
+            }
+        }
+        let status_key = match row_class {
+            "freed" => "deleted_record_only",
+            "quarantined" => "in_quarantine_restorable",
+            "restored" => "restored",
+            _ => "other_record",
+        };
+        matched.push(serde_json::json!({
+            "id": row.id,
+            "batch_id": row.batch_id,
+            "early_record": row.batch_id.is_empty(),
+            "action": row.action,
+            "class": row_class,
+            "item_path": row.item_path,
+            "dest_path": row.dest_path,
+            "bytes": row.bytes,
+            "at": row.at,
+            "status_key": status_key,
+        }));
+    }
+    let total = matched.len();
+    let items: Vec<serde_json::Value> =
+        matched.into_iter().skip(offset).take(limit).collect();
+    Ok(serde_json::json!({
+        "items": items,
+        "total": total,
+        "offset": offset,
+        "limit": limit,
+    }))
+}
+
+fn trash_root_of(app: &AppHandle) -> Result<PathBuf, String> {
+    let daemon = app.state::<crate::daemon::Daemon>();
+    daemon
+        .db_path
+        .parent()
+        .map(|p| p.join("cleaner_trash"))
+        .ok_or_else(|| "无法确定隔离区目录".to_string())
+}
+
+/// 清理成果汇总（服务端全量口径）：每个数字都能点开批次与文件依据。
+#[tauri::command]
+pub async fn cmd_cleaner_outcome_summary(
+    app: AppHandle,
+) -> Result<serde_json::Value, String> {
+    let trash = trash_root_of(&app)?;
+    let daemon = app.state::<crate::daemon::Daemon>();
+    let db = daemon.db.lock().unwrap();
+    cleaner_outcome_summary(&db, &trash)
+}
+
+/// 某个成果数字/批次下的文件清单（分页，首屏 100 件并明示总数）。
+#[tauri::command]
+pub async fn cmd_list_cleaner_outcome_items(
+    app: AppHandle,
+    class: String,
+    batch_key: Option<String>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+) -> Result<serde_json::Value, String> {
+    let trash = trash_root_of(&app)?;
+    let daemon = app.state::<crate::daemon::Daemon>();
+    let db = daemon.db.lock().unwrap();
+    list_cleaner_outcome_items(
+        &db,
+        &trash,
+        &class,
+        batch_key.as_deref(),
+        limit.unwrap_or(100),
+        offset.unwrap_or(0),
+    )
 }
 
 // ── 测试 ─────────────────────────────────────────────────────────────────────
@@ -1687,4 +1937,59 @@ mod tests {
             "未访问断言应拒绝"
         );
     }
+    #[test]
+    fn outcome_summary_separates_quarantine_from_freed() {
+        let db = setup_db();
+        let home = std::env::temp_dir().join(format!("copn_outcome_{}", uuid::Uuid::new_v4()));
+        let trash = home.join("cleaner_trash");
+        std::fs::create_dir_all(&trash).unwrap();
+        let kept = trash.join("kept.tmp");
+        std::fs::write(&kept, vec![b'x'; 100]).unwrap();
+        // 混合历史：隔离中 1 件、隔离后已真删回收 1 件、立即真删 1 件、
+        // 恢复 1 件、未知动作 1 件；另造 35 条真删证明不是只算最近 30 条。
+        let rows = [
+            ("h1", "b1", "quarantine", "/a/kept.tmp", kept.to_string_lossy().into_owned(), 100),
+            ("h2", "b1", "quarantine", "/a/gone.tmp", trash.join("gone.tmp").to_string_lossy().into_owned(), 200),
+            ("h3", "".to_string(), "reclaim_expired", "/a/gone.tmp", "".to_string(), 200),
+            ("h4", "".to_string(), "purge", "/a/purged.tmp", "".to_string(), 300),
+            ("h5", "".to_string(), "restore", "/a/back.txt", "".to_string(), 0),
+            ("h6", "".to_string(), "mystery", "/a/what", "".to_string(), 999),
+        ];
+        for (id, batch, action, item, dest, bytes) in rows {
+            db.execute(
+                "INSERT INTO cleaner_history(id,batch_id,action,item_path,dest_path,bytes,at,audit_id)
+                 VALUES(?1,?2,?3,?4,?5,?6,'2026-12-20T00:00:00Z','')",
+                rusqlite::params![id, batch, action, item, dest, bytes],
+            )
+            .unwrap();
+        }
+        for i in 0..35 {
+            db.execute(
+                "INSERT INTO cleaner_history(id,batch_id,action,item_path,dest_path,bytes,at,audit_id)
+                 VALUES(?1,'','purge',?2,'',10,'2026-12-19T00:00:00Z','')",
+                rusqlite::params![format!("bulk{i}"), format!("/bulk/{i}.tmp")],
+            )
+            .unwrap();
+        }
+        let summary = cleaner_outcome_summary(&db, &trash).unwrap();
+        // 真释放 = 200 回收 + 300 真删 + 35*10，不含隔离、不含未知动作
+        assert_eq!(summary["freed"]["bytes"], 850);
+        assert_eq!(summary["freed"]["count"], 37);
+        // 还在隔离区的只有 kept，gone 不冒充隔离也不重复计
+        assert_eq!(summary["quarantined_now"]["count"], 1);
+        assert_eq!(summary["quarantined_now"]["bytes"], 100);
+        assert_eq!(summary["quarantine_gone"]["count"], 1);
+        assert_eq!(summary["restored"]["count"], 1);
+        assert_eq!(summary["restored"]["bytes_known"], false);
+        assert_eq!(summary["other"]["bytes"], 999);
+        // 回链：真释放批次 -> 文件清单，已删只能看记录
+        let items = list_cleaner_outcome_items(&db, &trash, "freed", None, 100, 0).unwrap();
+        assert_eq!(items["total"], 37);
+        assert_eq!(items["items"][0]["status_key"], "deleted_record_only");
+        let quar = list_cleaner_outcome_items(&db, &trash, "quarantined", Some("b1"), 100, 0).unwrap();
+        assert_eq!(quar["total"], 1);
+        assert_eq!(quar["items"][0]["status_key"], "in_quarantine_restorable");
+        std::fs::remove_dir_all(&home).ok();
+    }
+
 }

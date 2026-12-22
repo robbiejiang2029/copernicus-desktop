@@ -29,7 +29,8 @@ assert(html.includes("appendOptimisticMessage('assistant', humanError(error))"),
 assert(today.includes('failed.approvals ? failBody()'), 'approvals fail card');
 assert(today.includes('failed.connectors ? failBody()'), 'connectors fail card');
 assert(today.includes('failed.cleaner ? failBody()'), 'cleaner fail card');
-assert(today.includes("connectors.status === 'fulfilled' && !(connectors.value || []).length"), 'connect row only when known empty');
+// 七轮去重：连接入口只剩引导卡一处，失败态仍说读不到（不冒充未连接）
+assert(!today.includes("dayRow(uiText('连接')"), 'connect entry deduped to guide card');
 assert(today.includes('connectors,cleaner].some'), 'load-failed row includes cleaner');
 
 // 人话条目 7 语言齐全

@@ -43,11 +43,11 @@ async function doImport(){
 function mount(){
   if($('#ms-fab'))return;
   const b=document.createElement('button');b.id='ms-fab';
-  const fabLabel=()=>{b.textContent=typeof uiText==='function'?uiText('手机分享 · 同步口'):'手机分享 · 同步口';};
+  const fabLabel=()=>{b.textContent=typeof uiText==='function'?uiText('手机文件'):'手机文件';};
   fabLabel();window.addEventListener('languagechange-ui',fabLabel);
   const p=document.createElement('div');p.id='ms-panel';p.hidden=true;
   const shell=()=>{p.innerHTML=`
-    <div class="ms-row"><h2>${T('手机分享 · 同步口')}</h2><button id="ms-close">${T('关闭')}</button></div>
+    <div class="ms-row"><h2>${T('手机文件导入')}</h2><button id="ms-close">${T('关闭')}</button></div>
     <section class="ms-card">
       <p class="ms-muted">${T('手机是本体的数据来源之一，电脑是主干。现在的最小版：把手机上分享/导出的一个文件点选导入进来（随手记、分享的链接、相册与文件说明、通讯录、日历），先预览再确认，重复导入不会重复建，冲突不会覆盖。')}
       <strong>${T('还没有手机 App 实时同步')}</strong>${T('，配对扫码的口已留好，上线前不冒充已连。')}</p>

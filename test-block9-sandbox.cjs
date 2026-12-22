@@ -50,7 +50,7 @@ for (const c of ['cmd_list_cli_adapters', 'cmd_get_pending_approvals', 'cmd_get_
 assert(js.includes('确认批准？再点一次') && js.includes('dataset.confirm'), 'in-page double confirm');
 assert(!/(^|[^.\w])confirm\(/.test(js), 'no native confirm dialog');
 assert(js.includes('这不是操作系统级沙箱') && js.includes('不冒充'), 'honest banner');
-assert(js.includes('任务沙箱') && js.includes('审计入口') && js.includes('可写') && js.includes('只读'), 'panel sections');
+assert(js.includes('任务隔离') && js.includes('审计入口') && js.includes('可写') && js.includes('只读'), 'panel sections');
 
 // CSS 与 docs 存在且黑白灰、无金色
 const css = fs.readFileSync('src/block9-sandbox.css', 'utf8');

@@ -330,11 +330,11 @@
   function mount() {
     if ($('#b9r-fab')) return;
     var b = document.createElement('button');
-    b.id = 'b9r-fab'; var fabLabel = function () { b.textContent = typeof uiText === 'function' ? uiText('远端设备') : '远端设备'; }; fabLabel(); window.addEventListener('languagechange-ui', fabLabel);
+    b.id = 'b9r-fab'; var fabLabel = function () { b.textContent = typeof uiText === 'function' ? uiText('其他设备') : '其他设备'; }; fabLabel(); window.addEventListener('languagechange-ui', fabLabel);
     var p = document.createElement('div');
     p.id = 'b9r-panel'; p.hidden = true;
     var shell = function () {
-      p.innerHTML = '<div class="b9r-row"><h2>' + T('远端设备') + '</h2>'
+      p.innerHTML = '<div class="b9r-row"><h2>' + T('其他设备') + '</h2>'
         + '<button id="b9r-close">' + T('关闭') + '</button></div><div id="b9r-body">' + T('加载中…') + '</div>';
       p.querySelector('#b9r-close').onclick = function () { p.hidden = true; };
     };

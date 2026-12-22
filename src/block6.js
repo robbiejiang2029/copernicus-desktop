@@ -36,11 +36,11 @@ async function render(){
  $('#b6-pair').onclick=async()=>{const s=await g('cmd_create_pairing_code');alert(s?s.note:T('生成失败'));render();};
  $('#b6-revoke').onclick=async()=>{await g('cmd_revoke_pairing_code');render();};
 }
-function fabLabel(){return typeof uiText==='function'?uiText('审批箱 · 任务区'):'审批箱 · 任务区';}
+function fabLabel(){return typeof uiText==='function'?uiText('等我拍板'):'等我拍板';}
 function mount(){if($('#b6-fab'))return;const b=document.createElement('button');b.id='b6-fab';b.textContent=fabLabel();
  window.addEventListener('languagechange-ui',()=>{b.textContent=fabLabel();});
  const p=document.createElement('div');p.id='b6-panel';p.hidden=true;
- const shell=()=>{p.innerHTML='<div class="b6-row"><h2>'+T('多智能体协同')+'</h2><button id="b6-close">'+T('关闭')+'</button></div><div id="b6-body">'+T('加载中…')+'</div>';
+ const shell=()=>{p.innerHTML='<div class="b6-row"><h2>'+T('等我拍板与任务')+'</h2><button id="b6-close">'+T('关闭')+'</button></div><div id="b6-body">'+T('加载中…')+'</div>';
   p.querySelector('#b6-close').onclick=()=>p.hidden=true;};
  shell();
  document.body.append(b,p);b.onclick=()=>{p.hidden=false;render();};
