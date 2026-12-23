@@ -133,8 +133,8 @@ const elements = {};
         if (command === 'cmd_register_cli_adapter') { registered.push(args); return { id: 'a9' }; }
         throw new Error(command);
       },
-      confirm: () => true,
-      prompt: () => null,
+      confirmInPage: async () => true,
+      askInPage: async () => null,
       showToast() {}
     });
     vm.runInContext(code, context);

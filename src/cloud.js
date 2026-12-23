@@ -192,7 +192,7 @@ function parseCloudPaste(text) {
 
   async function submit(action) {
     const original = action === 'select' ? active.value : list.value;
-    if (action === 'delete' && !confirm(uiText('删除此配置及密钥？'))) return;
+    if (action === 'delete' && !await confirmInPage(uiText('删除此配置及密钥？'))) return;
     const edit = ['save','test'].includes(action) ? {
       name: field('name').value.trim(),
       model: field('model').value.trim(),

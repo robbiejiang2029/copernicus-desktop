@@ -37,8 +37,8 @@ const context = vm.createContext({
     if (command === 'cmd_set_cli_adapter_tier' || command === 'cmd_revoke_cli_adapter') return null;
     throw new Error(command);
   },
-  confirm: () => confirmed,
-  prompt: () => promptValue,
+  confirmInPage: async () => confirmed,
+  askInPage: async () => promptValue,
   showToast() {},
   loadAgents: null
 });

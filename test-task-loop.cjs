@@ -38,7 +38,7 @@ const context = vm.createContext({
       return id === 'fs-task-list' ? taskList : id === 'task-modal-body' ? taskBody : taskModal;
     }
   },
-  confirm: () => confirmStop,
+  confirmInPage: async () => confirmStop,
   showToast: message => notices.push(message),
   esc: value => String(value),
   escAttr: value => String(value).replaceAll('"', '&quot;'),

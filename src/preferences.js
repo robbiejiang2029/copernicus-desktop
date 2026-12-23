@@ -192,9 +192,37 @@ document.addEventListener('DOMContentLoaded', () => {
   cleanerBtn.className = 'dock-primary';
   cleanerBtn.onclick = () => { if (typeof openCleaner === 'function') openCleaner(); };
   dock.append(cleanerBtn);
+  // dock 精简分组（傻瓜化 P0）：10 颗平铺看花眼。常看的 5 颗留一排
+  // （AI 清理/认识我/等我拍板/夜里整理/帮我发消息），不常用的 5 颗
+  // （任务隔离/用量花费/其他设备/导出备份/手机文件）收进「更多」展开的第二排，
+  // 入口一个不少、只是默认不占地方。按钮仍是 dock 子元素，原点击与本地化不变。
+  const moreBtn = document.createElement('button');
+  moreBtn.id = 'dock-more';
+  moreBtn.setAttribute('aria-expanded', 'false');
+  const groupLabel = document.createElement('div');
+  groupLabel.className = 'dock-group-label';
+  groupLabel.setAttribute('aria-hidden', 'true');
+  const setExpanded = expanded => {
+    dock.classList.toggle('dock-expanded', expanded);
+    moreBtn.setAttribute('aria-expanded', String(expanded));
+    relabel();
+    requestAnimationFrame(measure);
+  };
+  moreBtn.onclick = () => setExpanded(!dock.classList.contains('dock-expanded'));
+  document.addEventListener('click', event => {
+    if (dock.classList.contains('dock-expanded') && !dock.contains(event.target)) setExpanded(false);
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && dock.classList.contains('dock-expanded')) {
+      setExpanded(false);
+      moreBtn.focus();
+    }
+  });
   // dock 入口文案跟随界面语言（各模块动态创建，静态翻译 walker 扫不到，这里集中本地化）
   const dockKeys = { 'b6-fab': '等我拍板', 'b7-fab': '夜里整理' };
   const relabel = () => {
+    moreBtn.textContent = uiText(dock.classList.contains('dock-expanded') ? '收起' : '更多');
+    groupLabel.textContent = uiText('不常用的都在这儿');
     cleanerBtn.textContent = uiText('AI 清理');
     cleanerBtn.title = uiText('AI 智能清理 Agent 产生的垃圾');
     cleanerBtn.setAttribute('aria-label', uiText('AI 智能清理 Agent 产生的垃圾'));
@@ -212,11 +240,33 @@ document.addEventListener('DOMContentLoaded', () => {
   };
   window.addEventListener('languagechange-ui', relabel);
   const move = () => {
-    ['b5-fab','b6-fab','b7-fab','b8-fab','b9s-fab','b9-fab','b9r-fab','op-fab','ms-fab'].forEach(id => {
+    const primary = ['b5-fab','b6-fab','b7-fab','b8-fab'];
+    const secondary = ['b9s-fab','b9-fab','b9r-fab','op-fab','ms-fab'];
+    [...primary, ...secondary].forEach(id => {
       const b = document.getElementById(id);
       if (b && b.parentElement !== dock) dock.append(b);
     });
+    for (const id of secondary) {
+      const b = document.getElementById(id);
+      if (!b) continue;
+      b.classList.add('dock-secondary');
+      // 点开某个不常用入口后 dock 收回一排，不挡它打开的面板
+      if (!b.dataset.dockCollapse) {
+        b.dataset.dockCollapse = '1';
+        b.addEventListener('click', () => setExpanded(false));
+      }
+    }
     if (dock.firstElementChild !== cleanerBtn) dock.prepend(cleanerBtn);
+    // 顺序固定：常用一排 + 更多 + 分组标签 + 不常用一排（键盘顺序与视觉一致）；
+    // 顺序已对就不动 DOM，免得轮询重排打断点击。
+    const desired = [cleanerBtn,
+      ...primary.map(id => document.getElementById(id)).filter(Boolean),
+      moreBtn, groupLabel,
+      ...secondary.map(id => document.getElementById(id)).filter(Boolean)];
+    const current = [...dock.children];
+    if (current.length !== desired.length || desired.some((el, i) => current[i] !== el)) {
+      desired.forEach(el => dock.append(el));
+    }
     relabel();
   };
   // dock 实测高度写进 CSS 变量（界面六轮 G1）：英文/窄屏 dock 变高时，
@@ -229,6 +279,6 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('resize', measure);
   window.addEventListener('languagechange-ui', () => requestAnimationFrame(measure));
   move(); measure();
-  const timer = setInterval(() => { move(); measure(); if (dock.children.length >= 10) clearInterval(timer); }, 300);
+  const timer = setInterval(() => { move(); measure(); if (dock.children.length >= 10 && dock.querySelectorAll('.dock-secondary').length >= 5) clearInterval(timer); }, 300);
   setTimeout(() => { clearInterval(timer); measure(); }, 10000);
 });

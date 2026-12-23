@@ -342,6 +342,8 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
 <link rel="stylesheet" href="appearance.css?v=1.0.0">
 <script src="languages.js?v=1.0.0"></script>
 <script src="preferences.js?v=1.0.0"></script>
+<link rel="stylesheet" href="foolproof.css?v=1.0.0">
+<script src="foolproof.js?v=1.0.0"></script>
 <script src="connector-presets.js?v=1.0.0"></script>
 </head>
 <body>
@@ -369,6 +371,24 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
     <div class="day-content">
       <div id="day-date"></div>
       <h1 id="day-greeting"></h1>
+      <!-- 无模型首开引导（傻瓜化 P0）：没连上 AI 时先说清要做什么，
+           两个大按钮点选直达对应设置，不让用户自己摸去设置折叠组找。
+           连上任意一个（本机/云端）后自动消失；「先逛逛」只藏本次打开。 -->
+      <section id="model-guide" hidden aria-labelledby="model-guide-title">
+        <h2 id="model-guide-title">先连上一个 AI，哥白尼才能帮你干活</h2>
+        <p>现在还没连上 AI，所以对话和派活还用不了。不用懂技术，选一种点下去就行，剩下的哥白尼帮你弄好。</p>
+        <div class="model-guide-choices">
+          <button type="button" class="model-guide-choice is-local" onclick="openModelSettings('local')">
+            <strong>用这台电脑的 AI</strong>
+            <small>免费、不用联网；没装的话点进去一键装好</small>
+          </button>
+          <button type="button" class="model-guide-choice" onclick="openModelSettings('cloud')">
+            <strong>用网上的 AI</strong>
+            <small>点选一家，把它给的一段码粘贴进来就行</small>
+          </button>
+        </div>
+        <button type="button" id="model-guide-dismiss" onclick="dismissModelGuide()">先逛逛，以后再连</button>
+      </section>
       <form id="day-compose">
         <textarea id="day-input" rows="2" aria-label="告诉助手你想做什么"></textarea>
         <div class="day-tools">
@@ -1188,10 +1208,31 @@ function updatePills(v) {
 }
 
 // ── Status bar ─────────────────────────────────────────────────
+// 无模型首开引导：本机与云端都没连上才出现。启动时本机 AI 还在自动唤醒，
+// 先等唤醒有结果再判定（modelGuideSettled），免得卡片闪一下又消失；
+// 之后每次状态刷新（连上云端、切语言、装好本机）都重新判定，连上即消失。
+let modelGuideSettled = false;
+let lastModelState = null;
+function renderModelGuide() {
+  const guide = document.getElementById('model-guide');
+  if (!guide) return;
+  const noModel = modelGuideSettled && lastModelState && !lastModelState.local_model_ok &&
+    (!lastModelState.cloud_provider || lastModelState.cloud_provider === 'local');
+  let dismissed = false;
+  try { dismissed = sessionStorage.getItem('copernicus.model-guide-dismissed') === '1'; } catch (_) {}
+  guide.hidden = !(noModel && !dismissed);
+}
+function dismissModelGuide() {
+  // 只藏本次打开，下次打开还没连上会再提醒，不让用户忘了这一步。
+  try { sessionStorage.setItem('copernicus.model-guide-dismissed', '1'); } catch (_) {}
+  renderModelGuide();
+}
 function updateStatusBar(state) {
+  lastModelState = state;
   const dot = document.getElementById('dot-local');
   dot.className = 'status-dot ' + (state.local_model_ok ? 'dot-ok' : 'dot-off');
   document.getElementById('lbl-provider').textContent = state.cloud_provider && state.cloud_provider !== 'local' ? state.cloud_provider : (state.local_model_ok ? uiText('本机 AI') : uiText('本机 AI 离线'));
+  renderModelGuide();
 }
 
 // 实机回归发现（2026-12-23，main 47322bc）：updateStatusBar 只在启动与保存连接时被调用，
@@ -1207,20 +1248,27 @@ window.addEventListener('languagechange-ui', async () => {
 async function autoWakeLocalModel(localModelOk) {
   const dot = document.getElementById('dot-local');
   const label = document.getElementById('lbl-provider');
-  if (localModelOk) return;
+  if (localModelOk) { modelGuideSettled = true; renderModelGuide(); return; }
   dot.className = 'status-dot dot-off';
   label.textContent = uiText('本机 AI 检测中…');
   let wake;
   try { wake = await invoke('cmd_wake_local_model'); }
-  catch (error) { label.textContent = uiText('本机 AI 离线'); return; }
+  catch (error) {
+    label.textContent = uiText('本机 AI 离线');
+    modelGuideSettled = true; renderModelGuide();
+    return;
+  }
   if (wake.status === 'ready' || wake.status === 'awake') {
     dot.className = 'status-dot dot-ok';
     label.textContent = uiText('本机 AI');
     const guide = document.getElementById('local-model-guide');
     if (guide) guide.hidden = true;
+    if (lastModelState) lastModelState.local_model_ok = true;
+    modelGuideSettled = true; renderModelGuide();
     if (wake.status === 'awake') showToast(uiText('本机 AI 已自动唤醒'));
     return;
   }
+  modelGuideSettled = true; renderModelGuide();
   label.textContent = wake.status === 'not_installed' ? uiText('本机 AI 未安装') : uiText('本机 AI 离线');
   const guide = document.getElementById('local-model-guide');
   if (guide) guide.hidden = wake.status !== 'not_installed';
@@ -1506,7 +1554,7 @@ async function loadDevices() {
         const remove = document.createElement('button'); remove.className = 'btn';
         remove.textContent = uiText('移除');
         remove.onclick = async () => {
-          if (!confirm(uiText('移除此设备？移除后相关能力失效，重新登录可恢复。'))) return;
+          if (!await confirmInPage(uiText('移除此设备？移除后相关能力失效，重新登录可恢复。'))) return;
           try { await invoke('cmd_remove_device', { id: device.id }); await loadDevices(); }
           catch (error) { showToast(humanError(error)); }
         };
@@ -1597,7 +1645,7 @@ async function loadAgents() {
         const revoke = document.createElement('button'); revoke.className = 'btn';
         revoke.textContent = uiText('撤权');
         revoke.onclick = async () => {
-          if (!confirm(uiText('撤权将停用该 Agent、清除授权目录并停止其未完成任务；任务记录保留可核对。继续？'))) return;
+          if (!await confirmInPage(uiText('撤权将停用该 Agent、清除授权目录并停止其未完成任务；任务记录保留可核对。继续？'))) return;
           try { await invoke('cmd_revoke_cli_adapter', { id: agent.id }); await loadAgents(); }
           catch (error) { showToast(uiText('更新失败：') + humanError(error)); }
         };
@@ -1608,9 +1656,14 @@ async function loadAgents() {
         const switchTier = (tier) => async () => {
           let workDir = agent.work_dir || undefined;
           if (tier === 'workspace' && !workDir) {
-            const input = prompt(uiText('输入授权目录的绝对路径'));
-            if (!input || !input.trim()) return;
-            workDir = input.trim();
+            // 点选文件夹，不让用户手输绝对路径；选择器打不开才退回粘贴一整段路径。
+            let picked = null;
+            try { picked = await invoke('cmd_pick_index_directory'); }
+            catch (_) {
+              picked = await askInPage({ title: uiText('点选一个文件夹就行，不用手输路径'), hint: uiText('把一整段粘贴进来就行，不用一个字一个字打'), placeholder: uiText('输入授权目录的绝对路径') });
+            }
+            if (!picked || !picked.trim()) return;
+            workDir = picked.trim();
           }
           try { await invoke('cmd_set_cli_adapter_tier', { id: agent.id, tier, workDir }); await loadAgents(); }
           catch (error) { showToast(uiText('更新失败：') + humanError(error)); }
@@ -1629,7 +1682,7 @@ async function loadAgents() {
         const dispatch = document.createElement('button'); dispatch.className = 'btn btn-primary';
         dispatch.textContent = uiText('派活');
         dispatch.onclick = async () => {
-          const goal = prompt(uiText('用一句话告诉它要做什么（必填）：'));
+          const goal = await askInPage({ title: uiText('用一句话告诉它要做什么（必填）：'), hint: uiText('点一个现成的说法填好，可以再改；也可以自己写一句'), multiline: true, chips: [uiText('整理我桌面上的文件'), uiText('看看今天有什么安排'), uiText('帮我写一封邮件')] });
           if (goal === null) return;
           if (!goal.trim()) { showToast(uiText('请先用一句话说明目标，再交给 Agent 执行')); return; }
           const args = agent.allowed_args.length
@@ -1653,7 +1706,12 @@ async function loadAgents() {
 async function pickWhitelistedArg(agent) {
   const clean = arg => arg && arg.trim() ? arg.trim().split(/\s+/) : [];
   if (agent.allowed_args.length === 1) return clean(agent.allowed_args[0]);
-  const selected = prompt(uiText('选择一个白名单参数（可留空）：') + '\n' + agent.allowed_args.join('\n'));
+  const selected = await askInPage({
+    title: uiText('选一个参数，点一下就行'),
+    hint: uiText('点一个就行，不用打字'),
+    choices: [{ value: '', label: uiText('不带参数，直接运行') }]
+      .concat(agent.allowed_args.filter(arg => arg && arg.trim()).map(arg => ({ value: arg, label: arg })))
+  });
   if (selected === null) return null;
   return clean(selected);
 }
@@ -1797,7 +1855,7 @@ async function loadConnectorConfigs() {
           await Promise.all([loadConnectorConfigs(),loadConnectorInsights()]);
         });
         button(uiText('删除'), async () => {
-          if (!confirm(uiText('断开此连接？') + '\n' + uiText('只删除此连接配置，不再自动整理该来源。已索引的资料保留，可在“我的资料”中单独撤权或删除。'))) return;
+          if (!await confirmInPage(uiText('断开此连接？') + '\n' + uiText('只删除此连接配置，不再自动整理该来源。已索引的资料保留，可在“我的资料”中单独撤权或删除。'))) return;
           await invoke('cmd_delete_connector_config',{id:config.id}); showToast(`${config.name} ${uiText('已断开')}`); await loadConnectorConfigs();
         });
         card.append(title,status,path,actions); target.append(card);
@@ -2236,7 +2294,7 @@ async function loadChannelConfigs() {
             +'\n'+uiText('将删除：')+removed.join(uiText('、'))
             +'\n'+uiText('将保留：')+uiText('已导入「我的资料」的本体对象与证据、任务、聊天记录、审计日志')
             +'\n'+uiText('断开只影响本机；如需让凭证在第三方服务失效，请前往该服务的账号设置。');
-          if(!confirm(message))return;
+          if(!await confirmInPage(message))return;
           try{await invoke('cmd_delete_channel_config',{id:config.id});showToast(`${config.name} ${uiText('已断开')}`);}catch(error){showToast(uiText('断开失败：')+humanError(error));}
           await loadChannelConfigs();
         });
@@ -2510,7 +2568,7 @@ async function resolve(id, approved, needsDoubleConfirm) {
     if (needsDoubleConfirm) {
       if (!await confirmHighRisk()) return;
       confirmed = true;
-    } else if (!window.confirm(warning)) return;
+    } else if (!await confirmInPage(warning)) return;
   }
   try {
     await invoke('cmd_resolve_approval', { id, approved, confirmed });
@@ -2573,7 +2631,7 @@ async function pauseOrResumeTask(event, id, paused) {
 }
 async function stopTask(event, id) {
   event.stopPropagation();
-  if (!confirm(uiText('确认停止该任务？停止后任务标记为已停止，未完成的消息会被清理。'))) return;
+  if (!await confirmInPage(uiText('确认停止该任务？停止后任务标记为已停止，未完成的消息会被清理。'))) return;
   try {
     await invoke('cmd_stop_task', { id });
     showToast(uiText('任务已停止'));
@@ -2640,7 +2698,7 @@ async function verifyVideoInModal(taskId, path) {
 }
 async function deleteTask(event, id, title) {
   event.stopPropagation();
-  if (!confirm(uiText('从任务记录中移除“{title}”？这不会删除你的原始文件。').replace('{title}', title))) return;
+  if (!await confirmInPage(uiText('从任务记录中移除“{title}”？这不会删除你的原始文件。').replace('{title}', title))) return;
   try {
     await invoke('cmd_delete_task', { id });
     showToast(uiText('已从任务记录中移除'));
@@ -2783,7 +2841,7 @@ async function renderMorningNightly() {
       btn.disabled = true;
       try {
         if (act === 'dismiss') {
-          if (!confirm(uiText('关闭后这类建议不再出现，可在设置页恢复。确定关闭？'))) { btn.disabled = false; return; }
+          if (!await confirmInPage(uiText('关闭后这类建议不再出现，可在设置页恢复。确定关闭？'))) { btn.disabled = false; return; }
           showToast(await invoke('cmd_dismiss_nightly_kind', { kind, space: 'work' }));
         } else {
           showToast(await invoke('cmd_resolve_nightly_suggestion', { id: sid, apply: act === 'apply' }));
@@ -2807,7 +2865,7 @@ async function snoozeMorningReport() {
 
 // 纠错反馈：落库可查；如实告知不自动改动生成逻辑（不画假承诺）。
 async function correctMorningReport(date) {
-  const text = prompt(uiText('请描述早报哪里有误'));
+  const text = await askInPage({ title: uiText('请描述早报哪里有误'), hint: uiText('点一个现成的说法填好，可以再改；也可以自己写一句'), multiline: true, chips: [uiText('时间不对'), uiText('这件事已经办完了'), uiText('漏了一件重要的事'), uiText('不是我的事')] });
   if (!text || !text.trim()) return;
   try {
     showToast(await invoke('cmd_submit_morning_correction', { date, text: text.trim() }));
@@ -2829,11 +2887,29 @@ function removeOptimisticMessage(role, content) {
     .lastIndexOf(role + '\n' + content);
   if (index >= 0) optimisticMessages.splice(index, 1);
 }
-function openModelSettings() {
+function openModelSettings(target) {
   switchView('settings');
   const group = document.getElementById('settings-group-ai');
   if (group) group.open = true;
-  group?.scrollIntoView({ block: 'center' });
+  // 首开引导点选直达：本机落到一键安装/测试处，云端落到点选服务商卡片处，
+  // 不让用户在设置页里再自己找。无 target 时保持原行为（滚到整组）。
+  const anchor = target === 'local'
+    ? (document.getElementById('local-model-guide')?.hidden === false
+        ? document.getElementById('local-model-guide')
+        : document.getElementById('btn-test-local-model'))
+    : target === 'cloud'
+      ? document.getElementById('cloud-provider-cards')
+      : group;
+  anchor?.scrollIntoView({ block: 'center' });
+  if (target === 'local') {
+    const install = document.getElementById('btn-ollama-cli-install');
+    if (document.getElementById('local-model-guide')?.hidden === false && install) install.focus();
+    else document.getElementById('btn-test-local-model')?.focus();
+  }
+  if (target === 'cloud') {
+    const card = document.querySelector('#cloud-provider-cards .preset-card');
+    if (card) { card.tabIndex = 0; card.focus(); }
+  }
 }
 function appendModelConnectButton(bubble) {
   const button = document.createElement('button');
@@ -3003,7 +3079,7 @@ async function indexDirectory(selectedPath, automatic = false) {
     const isResume = progressRoots.includes(path);
     if (automatic && (isResume || !watchedRoots.has(path))) return false;
     const allowWholeVolume = !automatic && document.getElementById('allow-whole-volume').checked;
-    if ((allowWholeVolume || isResume) && !confirm(uiText(isResume ? '继续扫描这个文件夹：\n\n{path}\n\n会从上次停下的地方接着扫。确认继续？' : '开始扫描这个文件夹：\n\n{path}\n\n系统目录、隐藏项、缓存和符号链接会跳过；仍可能读取这个范围内的个人文件。确认开始？').replace('{path}', path))) return false;
+    if ((allowWholeVolume || isResume) && !await confirmInPage(uiText(isResume ? '继续扫描这个文件夹：\n\n{path}\n\n会从上次停下的地方接着扫。确认继续？' : '开始扫描这个文件夹：\n\n{path}\n\n系统目录、隐藏项、缓存和符号链接会跳过；仍可能读取这个范围内的个人文件。确认开始？').replace('{path}', path))) return false;
     button.textContent = uiText('正在整理…');
     resultEl.style.color = 'var(--muted)';
     resultEl.textContent = uiText('正在查看文件夹内容；你可以继续使用其他功能。');
@@ -3150,7 +3226,7 @@ async function loadIndexedRoots() {
   } catch (error) { el.textContent = uiText('无法读取目录清单：') + humanError(error); }
 }
 async function removeIndexedRoot(path) {
-  if (!confirm(uiText('撤销这个文件夹的访问，并删除哥白尼保存的本地索引？\n\n{path}\n\n源文件不会被删除。').replace('{path}', path))) return;
+  if (!await confirmInPage(uiText('撤销这个文件夹的访问，并删除哥白尼保存的本地索引？\n\n{path}\n\n源文件不会被删除。').replace('{path}', path))) return;
   try {
     const removed = await invoke('cmd_remove_indexed_root', { path });
     showToast(uiText('已撤销访问，清除了 {n} 项本地索引').replace('{n}', removed));
@@ -3171,7 +3247,7 @@ async function backupLocalDatabase() {
 async function restoreLocalDatabase() {
   const path = await invoke('cmd_pick_database_restore_source');
   if (!path) return;
-  if (!confirm(uiText('将用这个备份覆盖当前哥白尼数据。应用会先检查备份，并留一份可回滚的副本。\n\n{path}\n\n恢复后请退出并重新打开应用。现在继续吗？').replace('{path}', path))) return;
+  if (!await confirmInPage(uiText('将用这个备份覆盖当前哥白尼数据。应用会先检查备份，并留一份可回滚的副本。\n\n{path}\n\n恢复后请退出并重新打开应用。现在继续吗？').replace('{path}', path))) return;
   const status = document.getElementById('database-backup-status');
   status.textContent = uiText('正在校验并恢复数据库…');
   try {
@@ -3212,7 +3288,12 @@ async function loadCliAdapters() {
       const run = document.createElement('button');
       run.className = 'btn btn-primary'; run.textContent = uiText('运行白名单参数'); run.disabled = !adapter.enabled;
       run.onclick = async () => {
-        const selected = prompt(uiText('填一个已登记的参数（可以留空）：\n{args}').replace('{args}', adapter.allowed_args.join('\n')));
+        const selected = await askInPage({
+          title: uiText('选一个参数，点一下就行'),
+          hint: uiText('点一个就行，不用打字'),
+          choices: [{ value: '', label: uiText('不带参数，直接运行') }]
+            .concat(adapter.allowed_args.filter(arg => arg && arg.trim()).map(arg => ({ value: arg, label: arg })))
+        });
         if (selected === null) return;
         const args = selected.trim() ? selected.trim().split(/\s+/) : [];
         try { const result = await invoke('cmd_execute_cli_adapter', { id: adapter.id, args }); showToast(uiText('退出码 {code}').replace('{code}', result.exit_code ?? uiText('超时')) + '\n' + (result.stdout || result.stderr)); }
@@ -3258,7 +3339,7 @@ async function loadStorageStatus() {
 async function cleanupStaleSemanticCache() {
   const count = Number(document.getElementById('cleanup-storage-button').dataset.count || 0);
   const bytes = Number(document.getElementById('cleanup-storage-button').dataset.bytes || 0);
-  if (!count || !confirm(uiText('清理 {n} 段失效的搜索索引（约 {size}）？不会删除文件正文或源文件。').replace('{n}', count).replace('{size}', formatBytes(bytes)))) return;
+  if (!count || !await confirmInPage(uiText('清理 {n} 段失效的搜索索引（约 {size}）？不会删除文件正文或源文件。').replace('{n}', count).replace('{size}', formatBytes(bytes)))) return;
   try {
     const removed = await invoke('cmd_cleanup_stale_semantic_cache');
     showToast(uiText('已清理 {n} 段失效的搜索索引').replace('{n}', removed));
@@ -3267,7 +3348,7 @@ async function cleanupStaleSemanticCache() {
 }
 // 模型卸载：真实调用 Ollama（keep_alive=0）；失败如实展示原因。
 async function unloadLocalModel() {
-  if (!confirm(uiText('把本地模型从内存卸载？下次对话会重新载入（首次会变慢）。'))) return;
+  if (!await confirmInPage(uiText('把本地模型从内存卸载？下次对话会重新载入（首次会变慢）。'))) return;
   const btn = document.getElementById('unload-model-button');
   btn.disabled = true;
   try {
@@ -3277,7 +3358,7 @@ async function unloadLocalModel() {
 }
 // 库压缩：VACUUM 在独立连接执行，返回前后字节数；执行期间界面按钮禁用。
 async function vacuumDatabase() {
-  if (!confirm(uiText('压缩本体数据库？过程可能持续数十秒，期间不要关闭应用。'))) return;
+  if (!await confirmInPage(uiText('压缩本体数据库？过程可能持续数十秒，期间不要关闭应用。'))) return;
   const btn = document.getElementById('vacuum-db-button');
   btn.disabled = true;
   try {
@@ -3346,7 +3427,7 @@ async function loadCleanerStatus() {
   } catch (_) { el.textContent = ''; }
 }
 async function reclaimExpiredCleaner() {
-  if (!confirm(uiText('确认回收隔离区中超过 30 天的文件？真删后不可恢复，完成后才真正释放磁盘空间。'))) return;
+  if (!await confirmInPage(uiText('确认回收隔离区中超过 30 天的文件？真删后不可恢复，完成后才真正释放磁盘空间。'))) return;
   try {
     const out = await invoke('cmd_cleaner_reclaim_expired');
     showToast(`${uiText('已回收')} ${out.reclaimed_count || 0} ${uiText('项，实际释放')} ${formatBytes(out.freed_bytes || 0)}`);
@@ -3447,7 +3528,7 @@ async function cleanerQuarantine(btn) {
   const boxes = [...document.querySelectorAll('#cleaner-list input[type=checkbox]:checked')];
   if (!boxes.length) return;
   const bytes = boxes.reduce((sum, b) => sum + Number(b.dataset.bytes || 0), 0);
-  // WebView2 下原生 confirm() 可能被抑制直接返回 true（WorkBuddy 实机 P1 候选），
+  // WebView2 下原生确认框可能被抑制直接返回 true（WorkBuddy 实机 P1 候选），
   // 改页面内二次确认：第一次点击只进入待确认态并说清后果，再点一次才执行。
   const signature = boxes.length + ':' + boxes[0].dataset.path;
   if (btn && btn.dataset.armed !== signature) {
@@ -3483,7 +3564,7 @@ async function cleanerPurgeNow(btn) {
   const paths = window.cleanerPurgeCandidates || [];
   if (!paths.length) return;
   btn = btn || document.getElementById('cleaner-purge-now');
-  // 同上：不用原生 confirm()，页面内二次确认
+  // 同上：不用原生确认框，页面内二次确认
   if (btn && btn.dataset.armed !== String(paths.length)) {
     btn.dataset.armed = String(paths.length);
     btn.textContent = `${uiText('确认立即真删？这是不可恢复的删除，完成后才真正释放磁盘空间。')}（${paths.length}）`;
@@ -3720,9 +3801,9 @@ function renderOntologyFacts(el, nodeId, props) {
 async function correctOntologyProp(nodeId, key, current, undo) {
   let value = '';
   if (undo) {
-    if (!confirm(uiText('撤销这条事实的更正，恢复资料里最初识别到的值？'))) return;
+    if (!await confirmInPage(uiText('撤销这条事实的更正，恢复资料里最初识别到的值？'))) return;
   } else {
-    value = prompt(uiText('更正这条事实的值：') + key, current || '');
+    value = await askInPage({ title: uiText('更正这条事实的值：') + key, hint: uiText('把一整段粘贴进来就行，不用一个字一个字打'), value: current || '' });
     if (value === null || !value.trim()) return;
     value = value.trim();
     if (value === current) return;
@@ -3749,9 +3830,9 @@ async function correctSelectedOntology(undo) {
   const review = document.getElementById('ontology-review');
   const nodeId = review.dataset.nodeId;
   if (!nodeId) return;
-  const label = undo ? '' : prompt('更正资料中显示的名称：', review.dataset.label || '');
+  const label = undo ? '' : await askInPage({ title: uiText('更正资料中显示的名称'), hint: uiText('把一整段粘贴进来就行，不用一个字一个字打'), value: review.dataset.label || '' });
   if (label === null || (!undo && !label.trim())) return;
-  if (undo && !confirm(uiText('撤销此对象的名称更正？'))) return;
+  if (undo && !await confirmInPage(uiText('撤销此对象的名称更正？'))) return;
   try {
     await invoke('cmd_correct_ontology_node', {nodeId, label, undo});
     await Promise.all([filterOntology(ontologyFilter), loadOntologyEdges(), loadOntologyStats()]);
@@ -3772,14 +3853,18 @@ async function reviewSelectedOntology(status) {
 }
 async function mergeSelectedOntology() {
   const review=document.getElementById('ontology-review');
-  const targetLabel=prompt(uiText('合并到哪个同类型对象？请输入目标对象的完整名称：'));
-  if (!targetLabel || !confirm(uiText('确认把“{from}”合并到“{to}”？相关资料和授权会一起迁移，可以撤销。').replace('{from}', review.dataset.label).replace('{to}', targetLabel.trim()))) return;
+  const source=ontologyVisibleNodes.get(review.dataset.nodeId);
+  const candidates=[...ontologyVisibleNodes.values()].filter(n=>n.id!==review.dataset.nodeId&&(!source||n.kind===source.kind));
+  const targetLabel=candidates.length
+    ? await askInPage({title:uiText('选一个要合并到的对象，点一下就行'),hint:uiText('点一个就行，不用打字'),choices:candidates.slice(0,50).map(n=>({value:n.label,label:n.label}))})
+    : await askInPage({title:uiText('合并到哪个同类型对象？请输入目标对象的完整名称：'),hint:uiText('把一整段粘贴进来就行，不用一个字一个字打')});
+  if (!targetLabel || !await confirmInPage(uiText('确认把“{from}”合并到“{to}”？相关资料和授权会一起迁移，可以撤销。').replace('{from}', review.dataset.label).replace('{to}', targetLabel.trim()))) return;
   try { const targetId=await invoke('cmd_merge_ontology_node',{sourceId:review.dataset.nodeId,targetLabel:targetLabel.trim()}); await Promise.all([filterOntology(ontologyFilter),loadOntologyEdges(),loadOntologyStats(),loadOntologySpaceGrants()]); await showOntologyEvidence(targetId); showToast(uiText('重复对象已合并')); }
   catch(error){showToast(uiText('合并失败：')+humanError(error))}
 }
 async function undoSelectedOntologyMerge() {
   const review=document.getElementById('ontology-review');
-  if (!confirm(uiText('撤销合并并恢复最近被合并的对象、关系和授权？'))) return;
+  if (!await confirmInPage(uiText('撤销合并并恢复最近被合并的对象、关系和授权？'))) return;
   try { const sourceId=await invoke('cmd_undo_ontology_merge',{targetId:review.dataset.nodeId}); await Promise.all([filterOntology(ontologyFilter),loadOntologyEdges(),loadOntologyStats(),loadOntologySpaceGrants()]); await showOntologyEvidence(sourceId); showToast(uiText('已撤销最近合并')); }
   catch(error){showToast(uiText('撤销合并失败：')+humanError(error))}
 }
@@ -3788,7 +3873,7 @@ async function shareSelectedOntology() {
   const button = document.getElementById('ontology-share');
   const source = button.dataset.space || 'work';
   const target = source === 'life' ? 'work' : 'life';
-  if (!confirm(uiText('把“{name}”共享到{space}空间？只共享这一项，不共享原始文件或正文。').replace('{name}', button.dataset.label).replace('{space}', uiText(target === 'life' ? '生活' : '工作')))) return;
+  if (!await confirmInPage(uiText('把“{name}”共享到{space}空间？只共享这一项，不共享原始文件或正文。').replace('{name}', button.dataset.label).replace('{space}', uiText(target === 'life' ? '生活' : '工作')))) return;
   try { await invoke('cmd_share_ontology_node', { nodeId: button.dataset.nodeId, toSpace: target }); await loadOntologySpaceGrants(); showToast(uiText('已记录跨空间共享授权')); }
   catch (error) { showToast(uiText('共享授权失败：') + humanError(error)); }
 }
@@ -3814,7 +3899,7 @@ async function loadOntologySpaceGrants() {
 async function rejectSelectedOntology() {
   const button = document.getElementById('ontology-reject');
   const nodeId = button.dataset.nodeId;
-  if (!nodeId || !confirm(uiText('排除“{name}”？它会从资料里移除，以后自动整理也不会再加回同名内容。').replace('{name}', button.dataset.label))) return;
+  if (!nodeId || !await confirmInPage(uiText('排除“{name}”？它会从资料里移除，以后自动整理也不会再加回同名内容。').replace('{name}', button.dataset.label))) return;
   button.disabled = true;
   try {
     await invoke('cmd_reject_ontology_node', { nodeId });
@@ -4390,7 +4475,7 @@ async function installOllamaCli() {
   const message = isMac
     ? uiText('将运行 brew install ollama 安装命令行版 Ollama（免客户端，需已安装 Homebrew）。安装后 Copernicus 自动接入。继续？')
     : uiText('将下载并安装命令行版 Ollama（免客户端）：约 1.7GB，来自官方 GitHub Release，安装在本机应用数据目录，不写注册表、不影响其他软件。继续？');
-  if (!confirm(message)) return;
+  if (!await confirmInPage(message)) return;
   if (button) button.disabled = true;
   if (status) status.textContent = uiText('正在下载命令行版 Ollama…');
   try {
@@ -4863,7 +4948,7 @@ async function setGroupMember(agentId, status) {
 }
 
 async function removeGroupMember(agentId, name) {
-  if (!confirm(uiText('移出成员') + '「' + name + '」？发言记录保留，之后可以重新添加。')) return;
+  if (!await confirmInPage(uiText('移出成员') + '「' + name + '」？发言记录保留，之后可以重新添加。')) return;
   try {
     await invoke('cmd_remove_group_member', { chatId: activeGroupChatId, agentId });
     await refreshGroupChat();
@@ -4989,7 +5074,7 @@ document.getElementById('chat-input').addEventListener('keydown', e => {
   if (!e.isComposing && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat('chat-input', 'chat-messages'); }
 });
 document.getElementById('chat-clear').addEventListener('click', async () => {
-  if (!confirm(uiText('清空当前空间的对话历史？'))) return;
+  if (!await confirmInPage(uiText('清空当前空间的对话历史？'))) return;
   await invoke('cmd_clear_chat');
   optimisticMessages = [];
   await loadMessages();

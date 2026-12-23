@@ -419,3 +419,45 @@ a{color:var(--text);text-underline-offset:3px}
   #language{max-width:96px;padding:7px 8px}
   #topbar{gap:8px}
 }
+
+/* ── 傻瓜化 P0（2026-12-23）：无模型首开引导 + dock 精简分组 ──
+   首开没连 AI：今天页顶部大卡说人话，两个点选入口直达设置对应处；
+   dock 默认只露常用 5 颗 + 更多，不常用的收进展开的第二排。 */
+#model-guide{background:#fff;border:1px solid var(--border2);border-radius:24px;
+  box-shadow:0 12px 42px #23234b17,0 2px 5px #20195709;
+  padding:24px 24px 16px;margin:0 0 18px;text-align:left}
+#model-guide[hidden]{display:none!important}
+#model-guide h2{font-size:20px;font-weight:750;line-height:1.4;margin:0 0 8px;color:var(--text);text-wrap:balance}
+#model-guide p{font-size:14px;line-height:1.65;color:var(--text2);margin:0 0 16px;text-wrap:balance}
+.model-guide-choices{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.model-guide-choice{display:flex;flex-direction:column;gap:5px;align-items:flex-start;
+  text-align:left;cursor:pointer;font:inherit;border-radius:16px;padding:16px;
+  background:var(--surface2);border:1px solid var(--border2);color:var(--text);min-height:84px}
+.model-guide-choice strong{font-size:16px;font-weight:700}
+.model-guide-choice small{font-size:12.5px;line-height:1.55;color:var(--muted)}
+.model-guide-choice:hover{border-color:#a1a1aa}
+.model-guide-choice.is-local{background:#111113;border-color:#111113;color:#fff}
+.model-guide-choice.is-local small{color:#d4d4d8}
+.model-guide-choice.is-local:hover{background:#27272a}
+.model-guide-choice:focus-visible,#model-guide-dismiss:focus-visible,
+#fab-dock>button:focus-visible{outline:2px solid #111113;outline-offset:2px}
+#model-guide-dismiss{display:block;margin:12px auto 0;padding:6px 10px;border:0;
+  background:transparent;cursor:pointer;font:inherit;font-size:13px;color:var(--muted)}
+#model-guide-dismiss:hover{color:var(--text);text-decoration:underline}
+@media(max-width:640px){
+  #model-guide{padding:20px 18px 12px}
+  .model-guide-choices{grid-template-columns:minmax(0,1fr)}
+  .model-guide-choice{min-height:0}
+}
+/* dock 分组：不常用默认藏起，点「更多」在 dock 内展开第二排（高度实测留白照常） */
+#fab-dock .dock-secondary,#fab-dock .dock-group-label{display:none}
+#fab-dock.dock-expanded .dock-secondary{display:block}
+#fab-dock.dock-expanded .dock-group-label{display:block;flex-basis:100%;
+  font-size:11px;color:var(--muted);text-align:center;padding:4px 0 0}
+#fab-dock.dock-expanded{border-radius:22px;justify-content:center;
+  width:min(680px,calc(100vw - 16px))}
+#dock-more{font-weight:650}
+@media(max-width:900px){
+  /* 窄屏展开后改换行两排，不靠横滚找入口；收起时仍是单行横滚 */
+  #fab-dock.dock-expanded{flex-wrap:wrap;justify-content:center;overflow-x:visible}
+}

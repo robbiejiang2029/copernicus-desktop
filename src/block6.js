@@ -26,11 +26,11 @@ async function render(){
  <p class="b6-muted">${T('手机是本体数据来源与随身入口，计算留本机；配对码 10 分钟失效可吊销。手机端未上线前这里只留口，不冒充已连。')}</p></section>
  </div>`;
  const note=m=>{const n=$('#b6-note');if(n)n.textContent=m;};
- document.querySelectorAll('[data-ok]').forEach(x=>x.onclick=async()=>{const dbl=x.dataset.double==='1';if(dbl){if(!await window.confirmHighRisk())return;}else if(!confirm(T('确认批准这项操作并继续执行？')))return;await invoke('cmd_resolve_approval',{id:x.dataset.ok,approved:true,confirmed:dbl});render();});
+ document.querySelectorAll('[data-ok]').forEach(x=>x.onclick=async()=>{const dbl=x.dataset.double==='1';if(dbl){if(!await window.confirmHighRisk())return;}else if(!await confirmInPage(T('确认批准这项操作并继续执行？')))return;await invoke('cmd_resolve_approval',{id:x.dataset.ok,approved:true,confirmed:dbl});render();});
  document.querySelectorAll('[data-no]').forEach(x=>x.onclick=async()=>{await invoke('cmd_resolve_approval',{id:x.dataset.no,approved:false,confirmed:true});render();});
  document.querySelectorAll('[data-reapply]').forEach(x=>x.onclick=async()=>{try{await invoke('cmd_reapply_approval',{id:x.dataset.reapply});}catch(e){alert(HE(e));}render();});
  document.querySelectorAll('[data-ws]').forEach(x=>x.onclick=async()=>{const p=await g('cmd_ensure_task_workspace',{taskId:x.dataset.ws});note(p?(T('隔离区：')+p):T('隔离区创建失败'));});
- const ann=(id,decision)=>async()=>{const v=prompt(decision==='accept'?T('接受批注写什么？'):T('打回原因写什么？'));if(v){await invoke('cmd_annotate_task',{taskId:id,note:v,decision});note(T('批注已记录。'));}};
+ const ann=(id,decision)=>async()=>{const v=await askInPage({title:decision==='accept'?T('接受批注写什么？'):T('打回原因写什么？'),hint:T('点一个现成的说法填好，可以再改；也可以自己写一句'),multiline:true,chips:(decision==='accept'?['就这样，按这个办','写得好，继续']:['没说清，补充依据再交','方向不对，换个做法']).map(k=>T(k))});if(v){await invoke('cmd_annotate_task',{taskId:id,note:v,decision});note(T('批注已记录。'));}};
  document.querySelectorAll('[data-acc]').forEach(x=>x.onclick=ann(x.dataset.acc,'accept'));
  document.querySelectorAll('[data-rej]').forEach(x=>x.onclick=ann(x.dataset.rej,'reject'));
  $('#b6-pair').onclick=async()=>{const s=await g('cmd_create_pairing_code');alert(s?s.note:T('生成失败'));render();};

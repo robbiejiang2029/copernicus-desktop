@@ -153,7 +153,7 @@ async function render(){const d=await data();const gs=groups(d.cand);const total
    catch(e){note=HE(e);}render();};
  const py=$('#b5-pending-yes');if(py)py.onclick=()=>resolvePending(true);
  const pn=$('#b5-pending-no');if(pn)pn.onclick=()=>resolvePending(false);
- on('[data-ok]',async x=>{const dbl=x.dataset.double==='1';if(dbl){if(!await window.confirmHighRisk())return;}else if(!confirm(T('确认批准这项操作并继续执行？')))return;await invoke('cmd_resolve_approval',{id:x.dataset.ok,approved:true,confirmed:dbl});render();});
+ on('[data-ok]',async x=>{const dbl=x.dataset.double==='1';if(dbl){if(!await window.confirmHighRisk())return;}else if(!await confirmInPage(T('确认批准这项操作并继续执行？')))return;await invoke('cmd_resolve_approval',{id:x.dataset.ok,approved:true,confirmed:dbl});render();});
  on('[data-no]',async x=>{await invoke('cmd_resolve_approval',{id:x.dataset.no,approved:false,confirmed:true});render();});
 }
 let firstOpen=false;

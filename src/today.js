@@ -265,7 +265,7 @@ async function refreshToday() {
       }
       button.title = task.title;
       button.onclick = async () => {
-        if (!confirm(uiText('恢复后任务将按原指令继续执行。继续？'))) return;
+        if (!await confirmInPage(uiText('恢复后任务将按原指令继续执行。继续？'))) return;
         try {
           await invoke('cmd_resume_task', { id: task.id });
           showToast(uiText('任务已恢复，原指令不变'));

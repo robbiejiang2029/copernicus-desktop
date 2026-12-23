@@ -26,7 +26,7 @@ ok(today.includes("invoke('cmd_get_day_carryover')"), '今天页拉取跨天任�
 ok(today.includes('之前没做完的事'), '专门区块标题');
 ok(today.includes('task.paused ?'), '暂停中状态如实标注');
 ok(today.includes("invoke('cmd_resume_task'"), '恢复走既有命令（原指令不变）');
-ok(today.includes("confirm(uiText('恢复后任务将按原指令继续执行。继续？'))"), '恢复前一次确认（副作用授权，哲学⑥）');
+ok(today.includes("confirmInPage(uiText('恢复后任务将按原指令继续执行。继续？'))"), '恢复前一次确认（副作用授权，哲学⑥）');
 ok(today.includes("'任务已恢复，原指令不变'"), '成功提示复用既有文案');
 ok(today.includes("'恢复失败：'"), '失败如实展示');
 ok(today.includes('refreshToday()'), '恢复后刷新今天页');

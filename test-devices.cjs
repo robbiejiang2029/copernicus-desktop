@@ -34,7 +34,7 @@ const context = vm.createContext({
     if (command === 'cmd_remove_device') { removed.push(args); return null; }
     throw new Error(command);
   },
-  confirm: () => confirmed,
+  confirmInPage: async () => confirmed,
   showToast() {},
   loadDevices: null
 });

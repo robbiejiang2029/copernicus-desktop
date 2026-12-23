@@ -28,7 +28,7 @@ const context = vm.createContext({
   },
   activeScanPath: '',
   document: { getElementById: id => controls[id], createElement: element },
-  confirm: () => approve,
+  confirmInPage: async () => approve,
   showToast() {}, loadIndexStatus() {}, loadOntologyStats() {}, filterOntology() {},
   async invoke(command, args) {
     switch (command) {
@@ -65,6 +65,8 @@ vm.runInContext(code, context);
   approve = true;
   const pending = resume.onclick();
   await rescan.onclick();
+  // 页内确认是异步的（原生确认框是同步的）：等确认结果落定、扫描真正发出再断言。
+  await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(scans, [{ path: root, allowWholeVolume: false }]);
   releaseScan('完成');
   await pending;

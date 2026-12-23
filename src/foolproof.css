@@ -1,0 +1,20 @@
+/* 傻瓜化 P1：页内确认 / 点选 / 粘贴弹窗 + 发送派活小字说明（黑白灰） */
+.fp-overlay{position:fixed;inset:0;background:rgba(17,17,19,.45);display:flex;align-items:center;justify-content:center;z-index:9998;padding:16px}
+.fp-card{background:#fff;color:#111113;border-radius:14px;padding:20px;max-width:440px;width:100%;max-height:calc(100vh - 32px);overflow:auto;box-shadow:0 12px 40px rgba(0,0,0,.18)}
+.fp-title{margin:0 0 8px;font-size:16px;line-height:1.4}
+.fp-hint-text{margin:0 0 12px;font-size:13px;line-height:1.6;color:#55565c}
+.fp-message{margin:0 0 4px;font-size:14px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
+.fp-choices{display:flex;flex-direction:column;gap:8px;max-height:46vh;overflow:auto;margin:4px 0}
+.fp-choice{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:10px 12px;border:1px solid #d8d8dc;border-radius:10px;background:#f7f7f8;color:#111113;font:inherit;font-size:14px;cursor:pointer;overflow-wrap:anywhere}
+.fp-choice:hover,.fp-choice:focus-visible{background:#111113;color:#fff;outline:none}
+.fp-choice small{font-size:12px;opacity:.65}
+.fp-chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.fp-chip{padding:7px 12px;border:1px solid #d8d8dc;border-radius:999px;background:#f7f7f8;color:#111113;font:inherit;font-size:13px;cursor:pointer}
+.fp-chip:hover,.fp-chip:focus-visible{background:#111113;color:#fff;outline:none}
+.fp-field{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #d8d8dc;border-radius:10px;background:#fff;color:#111113;font:inherit;font-size:14px;line-height:1.6;resize:vertical}
+.fp-field:focus{outline:2px solid #111113;outline-offset:1px}
+.fp-note{margin:8px 0 0;font-size:12px;line-height:1.6;color:#55565c}
+.fp-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
+.fp-actions .btn[disabled]{opacity:.45;cursor:not-allowed}
+.fp-paste{margin-right:auto}
+.fp-send-hint{margin:6px 2px 0;font-size:12px;line-height:1.6;color:var(--muted,#77787f)}
