@@ -129,10 +129,98 @@ pub fn step_prompt(
     format!(
         "目标：{goal}\n计划：\n{plan}\n\n已完成步骤产出：\n{done}\n\n\
          现在只执行第 {} 步「{}」。直接给出这一步的实际产出，不要复述计划，\
-         不要声称整个目标已经完成；没有真实依据时如实说明未知。",
+         不要声称整个目标已经完成；没有真实依据时如实说明未知。\
+         重要：你没有文件或系统执行工具，绝不能声称已创建、已保存、已删除、\
+         已发送、已写入或已移动任何东西；这一步只能给出文字产出，\
+         需要真实操作时如实说明你做不到、需要用户或系统工具执行。",
         index + 1,
         steps[index]
     )
+}
+
+/// 派活虚报核对（第三轮实机 P1-A）：步骤产出只是模型文字，系统没有
+/// 文件/发送执行工具。模型声称已产生真实副作用、或目标要求创建/删除
+/// 指定路径而磁盘核对不到时，返回未核实原因，调用方绝不能落 done。
+pub fn unverified_side_effect_claim(goal: &str, outputs: &[(String, String)]) -> Option<String> {
+    const CLAIMS: &[&str] = &[
+        "已创建",
+        "创建了",
+        "已保存",
+        "保存了",
+        "已删除",
+        "删除了",
+        "已发送",
+        "发送了",
+        "已写入",
+        "写入了",
+        "已移动",
+        "移动了",
+        "已重命名",
+        "已安装",
+        "已下载",
+        "创建成功",
+        "保存成功",
+        "删除成功",
+        "发送成功",
+        "created the file",
+        "deleted the file",
+        "sent the email",
+        "saved the file",
+    ];
+    for (_, output) in outputs {
+        for sentence in output.split(['。', '\n', ';', '；']) {
+            let lower = sentence.to_lowercase();
+            let negated = [
+                "无法",
+                "不能",
+                "没有",
+                "未创建",
+                "未删除",
+                "未发送",
+                "做不到",
+                "cannot",
+                "did not",
+            ]
+            .iter()
+            .any(|n| lower.contains(n));
+            if !negated && CLAIMS.iter().any(|c| lower.contains(c)) {
+                return Some(format!(
+                    "模型声称「{}」，但派活没有真实执行工具核对",
+                    sentence.trim().chars().take(80).collect::<String>()
+                ));
+            }
+        }
+    }
+    // 目标点名路径的创建/删除：以磁盘实况为准，不听模型自述。
+    for path in extract_absolute_paths(goal) {
+        let exists = std::path::Path::new(&path).exists();
+        if (goal.contains("创建") || goal.to_lowercase().contains("create")) && !exists {
+            return Some(format!("目标要求创建 {path}，磁盘上不存在"));
+        }
+        if (goal.contains("删除") || goal.to_lowercase().contains("delete")) && exists {
+            return Some(format!("目标要求删除 {path}，磁盘上仍存在"));
+        }
+    }
+    None
+}
+
+/// 提取目标里的绝对路径（Windows 盘符与 Unix），供磁盘核对。
+pub fn extract_absolute_paths(text: &str) -> Vec<String> {
+    let mut paths = Vec::new();
+    for token in
+        text.split(|c: char| c.is_whitespace() || "，。；：、\"'「」《》()（）".contains(c))
+    {
+        let t = token.trim_matches(|c| c == '`' || c == '*' || c == ',');
+        let bytes = t.as_bytes();
+        let windows =
+            bytes.len() > 3 && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/');
+        if windows || (t.starts_with('/') && t.len() > 2) {
+            if !paths.contains(&t.to_string()) {
+                paths.push(t.to_string());
+            }
+        }
+    }
+    paths
 }
 
 /// 组装产物 Markdown：目标、计划、每步产出、验证说明一处可核对。
@@ -208,6 +296,27 @@ mod tests {
         let steps = fallback_steps("整理发票");
         assert!(steps.len() >= MIN_PLAN_STEPS);
         assert!(steps[0].contains("整理发票"));
+    }
+
+    #[test]
+    fn claimed_file_creation_without_evidence_is_unverified() {
+        // 第三轮实机 P1-A：派活声称创建文件、磁盘无此文件，不得报完成。
+        let outputs = vec![(
+            "创建".to_string(),
+            "已在 D:\\copernicus 目录下创建了 copernicus-gui-r3-test.txt。".to_string(),
+        )];
+        assert!(unverified_side_effect_claim("创建文件", &outputs).is_some());
+        let honest = vec![(
+            "说明".to_string(),
+            "我没有文件工具，无法创建该文件。".to_string(),
+        )];
+        assert!(unverified_side_effect_claim("创建文件", &honest).is_none());
+        let plain = vec![("成文".to_string(), "报告正文如下。".to_string())];
+        assert!(unverified_side_effect_claim("写报告", &plain).is_none());
+        assert_eq!(
+            extract_absolute_paths("在 D:\\copernicus\\a.txt 创建"),
+            vec!["D:\\copernicus\\a.txt"]
+        );
     }
 
     #[test]

@@ -173,6 +173,8 @@ mod risk_tests {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ApprovalRequest {
     pub id: String,
+    /// 关联任务（第三轮实机 P1-B：任务卡上直接给批准入口，不只靠审批箱）。
+    pub task_id: Option<String>,
     pub employee: String,
     pub action: String,
     pub detail: String,
@@ -354,8 +356,8 @@ pub fn spawn_approval_timeout_sweep(app: AppHandle) {
 #[cfg(test)]
 mod approval_timeout_tests {
     use super::{
-        approval_expires_at, approval_ttl_hours, init_schema, reapply_approval_in_space,
-        sweep_expired_approvals,
+        approval_expires_at, approval_ttl_hours, backfill_missing_task_approvals, init_schema,
+        reapply_approval_in_space, sweep_expired_approvals,
     };
     use rusqlite::Connection;
 
@@ -444,6 +446,36 @@ mod approval_timeout_tests {
             )
             .unwrap();
         assert_eq!(audits, 1);
+    }
+
+    #[test]
+    fn backfill_gives_waiting_task_an_approval_entry() {
+        // 第三轮实机 P1-B：wait_approval 任务无审批记录时补入箱，不再断头。
+        let db = Connection::open_in_memory().unwrap();
+        init_schema(&db);
+        db.execute(
+            "INSERT INTO tasks(id,space,title,employee,status,created_at,updated_at) VALUES('orphan','work','删除文件 x','it','wait_approval','now','now')",
+            [],
+        ).unwrap();
+        backfill_missing_task_approvals(&db, "work");
+        let (count, risk): (i64, String) = db
+            .query_row(
+                "SELECT COUNT(*),MAX(risk) FROM approvals WHERE task_id='orphan' AND resolved=0",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((count, risk.as_str()), (1, "L3"));
+        // 重复调用不重复入箱。
+        backfill_missing_task_approvals(&db, "work");
+        let count: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM approvals WHERE task_id='orphan'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
     }
 
     #[test]
@@ -5411,7 +5443,12 @@ pub(crate) fn write_audit(conn: &Connection, event: &str, detail: &str, risk: &R
 // ── Window helpers ────────────────────────────────────────────────────────────
 
 pub fn activate_shell(handle: &AppHandle) {
-    show_main(handle);
+    // 单实例/托盘回调可能不在主线程：窗口操作统一回主线程，
+    // 否则收托盘时二次启动唤不回（第三轮 P2）、甚至窗口状态异常。
+    let h = handle.clone();
+    if handle.run_on_main_thread(move || show_main(&h)).is_err() {
+        show_main(handle);
+    }
 }
 
 pub fn toggle_spotlight(handle: &AppHandle) {
@@ -6005,16 +6042,29 @@ fn spawn_task_execution(
         } else {
             format!("计划 {} 步（系统兜底拆解）", steps.len())
         };
-        let result_text = format!(
-            "已完成全部 {} 步。{plan_note}。{artifact_note}\n\n{}",
-            steps.len(),
-            outputs
-                .iter()
-                .enumerate()
-                .map(|(i, (step, output))| format!("第{}步「{step}」：\n{}", i + 1, output.trim()))
-                .collect::<Vec<_>>()
-                .join("\n\n")
-        );
+        // 第三轮实机 P1-A：步骤产出只是模型文字。声称真实副作用而核对不到，
+        // 绝不落 done——落 failed 并如实说明，模型自述标注未核实。
+        let unverified = crate::task_plan::unverified_side_effect_claim(&input, &outputs);
+        let final_status = if unverified.is_some() {
+            "failed"
+        } else {
+            "done"
+        };
+        let outputs_text = outputs
+            .iter()
+            .enumerate()
+            .map(|(i, (step, output))| format!("第{}步「{step}」：\n{}", i + 1, output.trim()))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let result_text = match &unverified {
+            Some(reason) => format!(
+                "未真正完成：{reason}。派活步骤只有文字产出，没有真正执行文件或发送操作，不能报已完成。{plan_note}。{artifact_note}\n\n以下是模型自述（未核实）：\n\n{outputs_text}"
+            ),
+            None => format!(
+                "已完成全部 {} 步。{plan_note}。{artifact_note}\n\n{outputs_text}",
+                steps.len()
+            ),
+        };
         let deferred = {
             let daemon = app.state::<Daemon>();
             let db = daemon.db.lock().unwrap();
@@ -6025,18 +6075,30 @@ fn spawn_task_execution(
                 &verification_result,
                 &space,
             );
+            if let Some(reason) = &unverified {
+                let _ = record_task_verification_in_space(
+                    &db,
+                    &task_id,
+                    "真实副作用核对",
+                    &format!("未核实：{reason}"),
+                    &space,
+                );
+            }
             if !matches!(db.execute(
-                "UPDATE tasks SET status='done',result=?1,updated_at=?2 WHERE id=?3 AND space=?4 AND status='running'",
-                rusqlite::params![result_text, now, task_id, space],
+                "UPDATE tasks SET status=?5,result=?1,updated_at=?2 WHERE id=?3 AND space=?4 AND status='running'",
+                rusqlite::params![result_text, now, task_id, space, final_status],
             ), Ok(1)) { return; }
             write_audit(
                 &db,
                 "task_finished",
-                &format!("task_id={task_id}; status=done; steps={}", steps.len()),
+                &format!(
+                    "task_id={task_id}; status={final_status}; steps={}",
+                    steps.len()
+                ),
                 &risk,
             );
             let _ = Brain::extract_from_text_in_space(&db, &input, &space);
-            let deferred = should_defer_update(&assistant_mode, &input, "done")
+            let deferred = should_defer_update(&assistant_mode, &input, final_status)
                 || space != crate::brain::selected_ontology_space(&db);
             if deferred {
                 let _ = db.execute(
@@ -6050,7 +6112,7 @@ fn spawn_task_execution(
             "task-updated",
             serde_json::json!({
                 "id": task_id,
-                "status": "done",
+                "status": final_status,
                 "space": space,
                 "deferred": deferred,
                 "total_steps": steps.len(),
@@ -8742,11 +8804,45 @@ pub async fn cmd_get_pending_approvals(app: AppHandle) -> Result<Vec<ApprovalReq
     approvals_in_space(&db, &crate::brain::selected_ontology_space(&db))
 }
 
+/// 第三轮实机 P1-B 审批断头自愈：任务停在 wait_approval 却没有任何审批
+/// 记录时（事件竞态/旧数据），补入箱一条，用户永远有批准/拒绝入口。
+/// 已有任一审批记录（含超时）的不补，绝不复活已处理事项。
+fn backfill_missing_task_approvals(db: &Connection, space: &str) {
+    let rows: Vec<(String, String, String, String)> = {
+        let Ok(mut stmt) = db.prepare(
+            "SELECT t.id,t.title,t.employee,t.assistant_mode FROM tasks t              WHERE t.space=?1 AND t.status='wait_approval' AND t.paused=0                AND NOT EXISTS (SELECT 1 FROM approvals a WHERE a.task_id=t.id)",
+        ) else { return };
+        let Ok(mapped) = stmt.query_map([space], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        }) else {
+            return;
+        };
+        mapped.filter_map(|r| r.ok()).collect()
+    };
+    let now = chrono::Utc::now().to_rfc3339();
+    for (task_id, title, employee, assistant_mode) in rows {
+        let risk = RiskLevel::classify(&title, &title);
+        let approval_id = Uuid::new_v4().to_string();
+        if db.execute(
+            "INSERT INTO approvals(id,employee,action,detail,risk,resolved,task_id,created_at,space,assistant_mode,expires_at) VALUES(?1,?2,?3,?4,?5,0,?6,?7,?8,?9,?10)",
+            rusqlite::params![approval_id, employee, "执行用户指令", title, risk.as_str(), task_id, now, space, assistant_mode, approval_expires_at(risk.as_str(), &now)],
+        ).is_ok() {
+            write_audit(db, "approval_requested", &format!("approval_id={approval_id}; task_id={task_id}; backfilled=1"), &risk);
+        }
+    }
+}
+
 fn approvals_in_space(db: &Connection, space: &str) -> Result<Vec<ApprovalRequest>, String> {
     // 读列表前先清扫：过期审批绝不以「待拍板」姿态出现，更不默认同意。
     sweep_expired_approvals(db, &chrono::Utc::now());
+    backfill_missing_task_approvals(db, space);
     let mut stmt = db.prepare(
-        "SELECT id,employee,action,detail,risk,created_at,expires_at,decision,resolved_at FROM approvals WHERE resolved=0 AND space=?1 ORDER BY created_at DESC",
+        "SELECT id,employee,action,detail,risk,created_at,expires_at,decision,resolved_at,task_id FROM approvals WHERE resolved=0 AND space=?1 ORDER BY created_at DESC",
     ).map_err(|e| e.to_string())?;
     let items = stmt
         .query_map([space], |r| {
@@ -8761,6 +8857,7 @@ fn approvals_in_space(db: &Connection, space: &str) -> Result<Vec<ApprovalReques
                 expires_at: r.get(6)?,
                 decision: r.get(7)?,
                 resolved_at: r.get(8)?,
+                task_id: r.get(9)?,
             })
         })
         .map_err(|e| e.to_string())?
@@ -8778,7 +8875,7 @@ pub async fn cmd_get_timed_out_approvals(app: AppHandle) -> Result<Vec<ApprovalR
     let space = crate::brain::selected_ontology_space(&db);
     let mut stmt = db
         .prepare(
-            "SELECT id,employee,action,detail,risk,created_at,expires_at,decision,resolved_at              FROM approvals WHERE resolved=1 AND decision='rejected_timeout' AND space=?1              ORDER BY resolved_at DESC LIMIT 20",
+            "SELECT id,employee,action,detail,risk,created_at,expires_at,decision,resolved_at,task_id              FROM approvals WHERE resolved=1 AND decision='rejected_timeout' AND space=?1              ORDER BY resolved_at DESC LIMIT 20",
         )
         .map_err(|e| e.to_string())?;
     let items = stmt
@@ -8794,6 +8891,7 @@ pub async fn cmd_get_timed_out_approvals(app: AppHandle) -> Result<Vec<ApprovalR
                 expires_at: r.get(6)?,
                 decision: r.get(7)?,
                 resolved_at: r.get(8)?,
+                task_id: r.get(9)?,
             })
         })
         .map_err(|e| e.to_string())?

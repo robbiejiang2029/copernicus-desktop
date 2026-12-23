@@ -1057,6 +1057,9 @@ async function boot() {
     }
   });
   listen('approval-resolved', () => loadAll());
+  // 第三轮实机 P1-B 审批断头：task-created 在审批入箱前发出，旧前端又不听
+  // approval-needed，审批箱停在空态。入箱事件必须刷新并提示用户拍板。
+  listen('approval-needed', () => { loadAll(); showToast(uiText('等我拍板')); });
   listen('chat-execution-progress', e => {
     if (!activeExecution) return;
     const progress = e.payload || {};
@@ -2589,8 +2592,12 @@ function renderInto(ids, html) {
 }
 async function loadTasks() {
   const seq = ontologySpaceRefreshSeq;
-  const tasks = await invoke('cmd_get_tasks');
+  const [tasks, approvals] = await Promise.all([
+    invoke('cmd_get_tasks'),
+    invoke('cmd_get_pending_approvals').catch(() => []),
+  ]);
   if (seq !== ontologySpaceRefreshSeq) return;
+  const approvalByTask = new Map((approvals || []).filter(a => a.task_id).map(a => [a.task_id, a]));
   const html = tasks.length ? tasks.map(t => {
     const active = ['pending','running','wait_approval','waitapproval'].includes(t.status);
     return `
@@ -2602,6 +2609,10 @@ async function loadTasks() {
       ${t.goal ? `<div class="task-meta" style="margin-top:4px">${esc(uiText('目标'))}：${esc(t.goal)}</div>` : ''}
       <div class="row" style="justify-content:space-between;margin-top:4px">
         <span class="task-meta">${esc(fmtTime(t.created_at))} · ${esc(uiText('点击查看'))}</span>
+        ${t.status === 'wait_approval' && approvalByTask.has(t.id) ? `<span>
+          <button class="btn btn-approve" style="padding:2px 7px;font-size:10px" onclick="event.stopPropagation();resolve('${escAttr(approvalByTask.get(t.id).id)}',true,${Boolean(approvalByTask.get(t.id).needs_double_confirm)})">✓ ${esc(uiText('批准'))}</button>
+          <button class="btn btn-reject" style="padding:2px 7px;font-size:10px" onclick="event.stopPropagation();resolve('${escAttr(approvalByTask.get(t.id).id)}',false,false)">✕ ${esc(uiText('拒绝'))}</button>
+        </span>` : ''}
         ${active ? `<span>
           <button class="btn btn-ghost" style="padding:2px 7px;font-size:10px" data-paused="${t.paused ? '1' : '0'}" onclick="pauseOrResumeTask(event,this.closest('.task-item').dataset.taskId,this.dataset.paused==='1')">${t.paused ? esc(uiText('恢复')) : esc(uiText('暂停'))}</button>
           <button class="btn btn-ghost" style="padding:2px 7px;font-size:10px" onclick="stopTask(event,this.closest('.task-item').dataset.taskId)">${esc(uiText('停止'))}</button>

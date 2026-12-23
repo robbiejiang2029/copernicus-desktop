@@ -29,17 +29,42 @@ pub mod updater;
 pub mod version_gate;
 pub mod video_verify;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconEvent},
-    Manager, WindowEvent,
+    Manager, RunEvent, WindowEvent,
 };
+
+/// 只有托盘菜单「退出」才允许进程真正退出（第三轮实机 P1-C：
+/// 窗口消失且进程静默退出、无崩溃记录）。其余 ExitRequested 一律拦下，
+/// 把主窗口唤回，绝不静默消失。
+static EXPLICIT_QUIT: AtomicBool = AtomicBool::new(false);
+
+fn log_window_event(message: &str) {
+    eprintln!("[window] {message}");
+    let path = std::env::temp_dir().join("copernicus-window.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        use std::io::Write;
+        let _ = writeln!(file, "{} {message}", chrono::Utc::now().to_rfc3339());
+    }
+}
 
 #[cfg(target_os = "macos")]
 use tauri::ActivationPolicy;
 
 pub fn run() {
-    tauri::Builder::default()
+    // 静默退出留痕：panic 写日志文件，下轮实机可定位，不再无据可查。
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log_window_event(&format!("panic: {info}"));
+        default_hook(info);
+    }));
+    let app = tauri::Builder::default()
         // 单实例锁（Issue #17）：重复双击快捷方式只唤起已有窗口，
         // 不再多开进程同时写同一 SQLite 数据库。必须最先注册。
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -129,7 +154,10 @@ pub fn run() {
                 }
                 tray.on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => daemon::activate_shell(app),
-                    "quit" => app.exit(0),
+                    "quit" => {
+                        EXPLICIT_QUIT.store(true, Ordering::SeqCst);
+                        app.exit(0);
+                    }
                     _ => {}
                 });
             }
@@ -386,8 +414,29 @@ pub fn run() {
             mobile_sync::cmd_pick_mobile_bundle_source,
             mobile_sync::cmd_pick_mobile_bundle_destination,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+    app.run(|app_handle, event| match event {
+        RunEvent::ExitRequested { api, .. } => {
+            if EXPLICIT_QUIT.load(Ordering::SeqCst) {
+                log_window_event("explicit quit, exiting");
+            } else {
+                // 窗口全关/被销毁触发的退出：拦下并唤回主窗口。
+                log_window_event("exit requested without explicit quit, prevented");
+                api.prevent_exit();
+                daemon::ensure_main_window(app_handle);
+            }
+        }
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::Destroyed,
+            ..
+        } if label == "main" && !EXPLICIT_QUIT.load(Ordering::SeqCst) => {
+            log_window_event("main window destroyed, recreating");
+            daemon::ensure_main_window(app_handle);
+        }
+        _ => {}
+    });
 }
 
 // ── Shell mode ───────────────────────────────────────────────────────────────
