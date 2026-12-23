@@ -68,10 +68,26 @@ workflows:
         script: |
           set -e
           cd src-tauri/target/x86_64-apple-darwin/release/bundle
-          lipo -verify_arch x86_64 macos/*.app/Contents/MacOS/copernicus
-          hdiutil verify dmg/*.dmg
+          echo "bundle contents:"
+          find . -maxdepth 3 | sort
+          # .app 内的可执行文件名 = productName（Copernicus，大写 C），
+          # 不是 Cargo bin 名 copernicus；写死小写会 lipo file not found。
+          # 这里自动找，不写死名字/大小写。
+          APP_BIN="$(find macos -path '*.app/Contents/MacOS/*' -type f | head -n 1)"
+          if [ -z "$APP_BIN" ]; then
+            echo "ERROR: no executable found under macos/*.app/Contents/MacOS/"
+            exit 1
+          fi
+          echo "verifying $APP_BIN"
+          lipo -verify_arch x86_64 "$APP_BIN"
+          DMG="$(find dmg -name '*.dmg' -type f | head -n 1)"
+          if [ -z "$DMG" ]; then
+            echo "ERROR: no .dmg found under dmg/"
+            exit 1
+          fi
+          hdiutil verify "$DMG"
           ls -lh dmg/ macos/
-          shasum -a 256 dmg/*.dmg
+          shasum -a 256 "$DMG"
     artifacts:
       - src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg
       - src-tauri/target/x86_64-apple-darwin/release/bundle/macos/*.app.tar.gz
