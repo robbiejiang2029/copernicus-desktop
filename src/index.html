@@ -4164,7 +4164,7 @@ async function checkForUpdate() {
   btn.disabled = true;
   el.textContent = uiText('正在检查更新…');
   try {
-    const r = await invoke('cmd_check_update');
+    const r = await Promise.race([invoke('cmd_check_update'), new Promise((_,rej)=>setTimeout(()=>rej(new Error(uiText('检查超时，请稍后重试'))),15000))]);
     if (r.error) { el.textContent = uiText('检查更新失败：') + humanError(r.error); return; }
     if (r.rollout_deferred != null) {
       // 放量态（成熟客户端 ④）：更新已发布但本机桶位尚未轮到——如实展示放量进度，独立于无更新分支
@@ -4444,6 +4444,11 @@ async function sendChat(inputId, containerId, retryMessage = null) {
     container.scrollTop = container.scrollHeight;
     return div;
   });
+  const thinkStart = Date.now();
+  const thinkTimer = setInterval(() => {
+    const sec = Math.floor((Date.now()-thinkStart)/1000);
+    thinkingDivs.forEach(div => { const b=div.querySelector('.msg-bubble'); if(b) b.textContent = uiText('管家思考中…') + ' ' + sec + uiText('秒'); });
+  }, 1000);
   try {
     const reply = await invoke('cmd_chat', { message: msg, retry: retryMessage !== null });
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
@@ -4483,7 +4488,7 @@ async function sendChat(inputId, containerId, retryMessage = null) {
       bubble.appendChild(document.createElement('br'));
       bubble.appendChild(retry);
     });
-  } finally { finishExecution(); }
+  } finally { clearInterval(thinkTimer); finishExecution(); }
   ['chat-messages', 'fs-chat-messages'].forEach(cid => {
     const container = document.getElementById(cid);
     container.scrollTop = container.scrollHeight;

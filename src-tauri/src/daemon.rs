@@ -6351,6 +6351,8 @@ pub async fn cmd_chat(
         employee_system_prompt("majordomo", mode)
     };
     let mut conversation = vec![("system".to_string(), mode_prompt)];
+    // 实机 P1（2026-12-23）：普通对话无工具执行，禁止声称已创建/保存/删除文件等执行结果。
+    conversation.push(("system".to_string(), "重要：这是普通对话，你没有任何文件或系统执行工具。绝不能声称已创建、已保存、已删除、已发送或已完成任何实际操作；用户要求执行时，明确说明普通对话做不到，请改用派活入口。".to_string()));
     conversation.extend(history);
     // 无模型前置检查（PR #22 P1）：首页发送与派活同口径。用户原文已落库
     // （回显不丢、可重试），无模型立即诚实报错，不进「正在生成结果」转圈。
@@ -6489,6 +6491,7 @@ pub async fn cmd_chat(
         })?,
     };
 
+    let reply = guard_fabricated_execution_claim(reply);
     // Save assistant reply
     {
         let reply_id = Uuid::new_v4().to_string();
@@ -6507,6 +6510,15 @@ pub async fn cmd_chat(
     }
 
     Ok(reply)
+}
+
+
+/// 实机 P1 防编造：普通对话回复若声称已执行文件/发送等操作，追加如实纠正。
+fn guard_fabricated_execution_claim(reply: String) -> String {
+    let claims = ["已创建", "已保存", "已删除", "已发送", "文件已", "创建成功", "保存成功"];
+    if claims.iter().any(|c| reply.contains(c)) {
+        format!("{reply}\n\n（说明：普通对话没有真正执行文件或发送操作，以上说法不代表已完成；需要真执行请用派活入口。）")
+    } else { reply }
 }
 
 struct ChatExecutionGuard {
@@ -6539,8 +6551,13 @@ pub fn cmd_stop_current_chat(app: AppHandle) -> bool {
 
 #[cfg(test)]
 mod chat_cancel_tests {
-    use super::{wait_for_chat_cancel, Arc, AtomicBool, Ordering};
+    use super::{guard_fabricated_execution_claim, wait_for_chat_cancel, Arc, AtomicBool, Ordering};
 
+    #[test]
+    fn fabricated_claim_gets_correction() {
+        assert!(guard_fabricated_execution_claim("已创建 copernicus-e2e.txt".into()).contains("没有真正执行"));
+        assert_eq!(guard_fabricated_execution_claim("你好".into()), "你好");
+    }
     #[tokio::test]
     async fn cancellation_signal_ends_the_wait_promptly() {
         let cancelled = Arc::new(AtomicBool::new(false));

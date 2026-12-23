@@ -9,7 +9,7 @@ assert.match(html, /id="execution-overlay" hidden/);
 assert.match(html, /controlExecution\('pause'\)/);
 assert.match(html, /controlExecution\('stop'\)/);
 assert.match(html, /now - lastEscapeAt < 800/);
-assert.match(html, /finally \{ finishExecution\(\); \}/);
+assert.match(html, /finally \{ clearInterval\(thinkTimer\); finishExecution\(\); \}/);
 assert.match(html, /Array\.isArray\(activeExecution\.userMessage\)/); // pause removes echo from both containers
 assert.match(html, /originalInput\?\.offsetParent === null/);
 assert.match(html, /currentView === 'fullscreen' \? 'fs-chat-input' : 'chat-input'/);
