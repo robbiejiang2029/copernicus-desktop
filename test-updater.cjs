@@ -38,7 +38,7 @@ ok(cargoToml.includes('tauri-plugin-updater = "2"'), 'Cargo.toml 缺 updater 依
 ok(html.includes("invoke('cmd_check_update')") && html.includes("invoke('cmd_install_update')"), '前端未接 updater 命令');
 ok(html.includes('检查更新失败：') && html.includes('更新失败：'), '更新失败未如实展示');
 ok(html.includes('id="btn-check-update"'), '关于页缺检查更新按钮');
-ok(html.includes('Copernicus 0.6.0'), '关于页版本号未更新');
+ok(html.includes('Copernicus 1.0.0'), '关于页版本号未更新');
 
 // 5. 语言键 ×7
 for (const key of ['所用资料：', '正在检查更新…', '检查更新失败：', '下载并安装']) {
