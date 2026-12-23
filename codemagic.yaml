@@ -1,0 +1,78 @@
+# Copernicus Mac (Intel) DMG 打包 —— Codemagic
+#
+# 为什么有这个文件：GitHub 托管 macOS 机器容量紧张，intel-mac job 两次
+# 排队约 15 分钟被系统取消（一步没跑）。Codemagic 个人账号每月有免费
+# Mac mini M2 分钟数，拿来补 Mac DMG；Windows 仍走 GitHub Actions。
+#
+# 怎么用：Codemagic 连上本仓库后，在界面手动 Start new build，
+# 选 workflow「Mac Intel DMG (Codemagic)」、分支 main。
+# 这里故意不写 triggering：不自动触发，不白烧免费分钟。
+#
+# 签名说明（如实）：
+# - Apple 代码签名/公证：没有（签名不管，robbie 已拍板）。
+#   DMG 未签名，首次打开要右键 -> 打开。
+# - Tauri updater 签名：私钥现在只在 GitHub Secrets 里，读不回来。
+#   若 Codemagic 环境里有 TAURI_SIGNING_PRIVATE_KEY
+#   (+ TAURI_SIGNING_PRIVATE_KEY_PASSWORD)，本 workflow 自动带
+#   updater 签名产物；没有就关掉 updater 产物只出 DMG（够实机验收，
+#   但不能拿去填更新清单的 darwin 条目）。日志里会明说走了哪条路。
+#   要启用：在 Codemagic 应用设置 Environment variables 建组
+#   tauri_signing 放这两个变量（勾 Secret），并在本文件 environment
+#   下加 groups: [tauri_signing]。
+
+workflows:
+  mac-intel-dmg:
+    name: Mac Intel DMG (Codemagic)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      node: v22.11.0
+      vars:
+        CARGO_TERM_COLOR: always
+    cache:
+      cache_paths:
+        - $HOME/.cargo/registry
+        - $HOME/.cargo/git
+    scripts:
+      - name: Install Rust + Intel target
+        script: |
+          set -e
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          fi
+          source "$HOME/.cargo/env"
+          rustup target add x86_64-apple-darwin
+          node --version
+          npm --version
+          rustc --version
+          cargo --version
+      - name: Install JS dependencies
+        script: |
+          set -e
+          npm ci
+      - name: Build Intel DMG
+        script: |
+          set -e
+          source "$HOME/.cargo/env"
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "TAURI_SIGNING_PRIVATE_KEY present: building with signed updater artifacts."
+            npm run build -- --target x86_64-apple-darwin --bundles dmg
+          else
+            echo "WARNING: TAURI_SIGNING_PRIVATE_KEY not set in Codemagic."
+            echo "Building DMG without updater artifacts (fine for real-machine test;"
+            echo "not usable for the darwin entry of the update manifest)."
+            npm run build -- --target x86_64-apple-darwin --bundles dmg \
+              --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          fi
+      - name: Verify Intel executable and disk image
+        script: |
+          set -e
+          cd src-tauri/target/x86_64-apple-darwin/release/bundle
+          lipo -verify_arch x86_64 macos/*.app/Contents/MacOS/copernicus
+          hdiutil verify dmg/*.dmg
+          ls -lh dmg/ macos/
+          shasum -a 256 dmg/*.dmg
+    artifacts:
+      - src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg
+      - src-tauri/target/x86_64-apple-darwin/release/bundle/macos/*.app.tar.gz
+      - src-tauri/target/x86_64-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
