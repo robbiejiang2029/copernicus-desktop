@@ -1,0 +1,59 @@
+/* 1.1 极简三栏：左通讯/多智能体 · 中间任务区 · 右产出物（固定贴右可折叠）
+   右上角唯一设置入口；无底部 dock、无漂移悬浮框；弹框只剩居中确认+顶部 toast。 */
+#app.v11{display:grid;grid-template-rows:auto 1fr;grid-template-columns:280px minmax(0,1fr) 320px;height:100vh}
+#app.v11.right-collapsed{grid-template-columns:280px minmax(0,1fr) 44px}
+#app.v11>#topbar{grid-column:1/-1}
+#app.v11 .mode-pill{display:none!important}
+#v11-left{grid-row:2;grid-column:1;border-right:1px solid var(--border);background:var(--surface);display:flex;flex-direction:column;min-height:0}
+#v11-center{grid-row:2;grid-column:2;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+#v11-center>.view{flex:1;min-height:0;overflow-y:auto}
+#v11-right{grid-row:2;grid-column:3;border-left:1px solid var(--border);background:var(--surface);display:flex;flex-direction:column;min-height:0;overflow:hidden}
+#v11-right-body{flex:1;overflow-y:auto;padding:12px}
+.right-collapsed #v11-right-body,.right-collapsed #v11-right-title{display:none}
+.v11-rail-head{display:flex;align-items:center;justify-content:space-between;padding:12px 14px 8px;font-weight:700;font-size:13px}
+.v11-icon-btn{border:1px solid var(--border);background:var(--surface);border-radius:8px;width:28px;height:28px;cursor:pointer;color:var(--text)}
+#v11-search{margin:0 12px 8px;width:calc(100% - 24px)}
+#v11-conversations{flex:1;overflow-y:auto;padding:0 8px 12px}
+.v11-conv{display:flex;gap:10px;align-items:center;width:100%;text-align:left;border:0;background:transparent;padding:10px 8px;border-radius:10px;cursor:pointer;color:var(--text);font-family:inherit}
+.v11-conv:hover{background:var(--surface2)}
+.v11-conv.active{background:var(--accent-bg)}
+.v11-avatar{width:38px;height:38px;flex:none;border-radius:10px;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700}
+.v11-conv-main{flex:1;min-width:0}
+.v11-conv-name{font-weight:650;font-size:13px;display:flex;gap:6px;align-items:center}
+.v11-conv-sub{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.v11-pin{font-size:10px;color:var(--muted);border:1px solid var(--border);border-radius:99px;padding:0 6px;font-weight:500}
+.v11-badge{background:var(--danger);color:#fff;border-radius:99px;min-width:18px;height:18px;font-size:11px;display:none;align-items:center;justify-content:center;padding:0 5px}
+.v11-badge.show{display:inline-flex}
+.v11-group-label{font-size:11px;color:var(--muted);font-weight:700;padding:12px 8px 4px}
+/* 右栏里的旧入口堆：静态竖排，不再悬浮 */
+#v11-right #fab-dock{position:static!important;transform:none!important;display:flex;flex-direction:column;align-items:stretch;gap:6px;background:transparent;border:0;box-shadow:none;padding:0;margin-top:8px}
+#v11-right #fab-dock button{width:100%;text-align:left}
+#v11-right #panel-sidebar{width:auto!important;margin:0;padding:0;box-shadow:none;border:0}
+#v11-right details.v11-fold{border-top:1px solid var(--border);padding:8px 0}
+#v11-right details.v11-fold>summary{cursor:pointer;font-weight:700;font-size:12px;padding:4px 0}
+/* 清理概览一屏 */
+#view-cleaner{padding:20px;max-width:860px;margin:0 auto;width:100%}
+.v11-disk-bar{display:flex;height:14px;border-radius:99px;overflow:hidden;background:var(--accent-bg);margin:10px 0}
+.v11-disk-used{background:var(--accent)}
+.v11-disk-junk{background:#a1a1aa}
+.v11-disk-free{background:#e4e4e7}
+.v11-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}
+.v11-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px}
+.v11-card b{font-size:20px;display:block}
+.v11-card span{font-size:12px;color:var(--muted)}
+/* toast 固定顶部居中，单例不堆叠 */
+#toast{bottom:auto!important;top:18px}
+/* 窄屏：右栏自动收竖条，左栏收窄，不遮挡中间 */
+@media(max-width:1150px){
+  #app.v11{grid-template-columns:240px minmax(0,1fr) 44px}
+  #app.v11 #v11-right-body,#app.v11 #v11-right-title{display:none}
+  #app.v11.right-open{grid-template-columns:240px minmax(0,1fr) 300px}
+  #app.v11.right-open #v11-right-body{display:block}
+  #app.v11.right-open #v11-right-title{display:block}
+}
+@media(max-width:760px){
+  #app.v11,#app.v11.right-collapsed{grid-template-columns:64px minmax(0,1fr) 44px}
+  #app.v11.right-open{grid-template-columns:64px minmax(0,1fr) 260px}
+  #v11-search,.v11-conv-main,.v11-group-label,#v11-left-title{display:none}
+  .v11-cards{grid-template-columns:1fr}
+}
