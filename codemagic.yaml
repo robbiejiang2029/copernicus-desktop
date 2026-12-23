@@ -4,8 +4,10 @@
 # 排队约 15 分钟被系统取消（一步没跑）。Codemagic 个人账号每月有免费
 # Mac mini M2 分钟数，拿来补 Mac DMG；Windows 仍走 GitHub Actions。
 #
-# 怎么用：Codemagic 连上本仓库后，在界面手动 Start new build，
-# 选 workflow「Mac Intel DMG (Codemagic)」、分支 main。
+# 怎么用：Codemagic 连上本仓库后，在界面手动 Start new build，分支 main，
+# 按芯片选 workflow：Intel 机选「Mac Intel DMG (Codemagic)」，
+# M 芯片（Apple Silicon）选「Mac Apple Silicon DMG (Codemagic)」原生包
+# （aarch64，不靠 Rosetta）。两个 workflow 各自手动跑、互不触发。
 # 这里故意不写 triggering：不自动触发，不白烧免费分钟。
 #
 # 签名说明（如实）：
@@ -117,3 +119,99 @@ workflows:
       - src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg
       - src-tauri/target/x86_64-apple-darwin/release/bundle/macos/*.app.tar.gz
       - src-tauri/target/x86_64-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
+  mac-arm64-dmg:
+    name: Mac Apple Silicon DMG (Codemagic)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      node: v22.11.0
+      vars:
+        CARGO_TERM_COLOR: always
+    cache:
+      cache_paths:
+        - $HOME/.cargo/registry
+        - $HOME/.cargo/git
+    scripts:
+      - name: Install Rust + Apple Silicon target
+        script: |
+          set -e
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          fi
+          source "$HOME/.cargo/env"
+          rustup target add aarch64-apple-darwin
+          node --version
+          npm --version
+          rustc --version
+          cargo --version
+      - name: Install JS dependencies
+        script: |
+          set -e
+          npm ci
+      - name: Build Apple Silicon DMG
+        script: |
+          set -e
+          source "$HOME/.cargo/env"
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "TAURI_SIGNING_PRIVATE_KEY present: building with signed updater artifacts."
+            npm run build -- --target aarch64-apple-darwin --bundles dmg
+          else
+            echo "WARNING: TAURI_SIGNING_PRIVATE_KEY not set in Codemagic."
+            echo "Building DMG without updater artifacts (fine for real-machine test;"
+            echo "not usable for the darwin entry of the update manifest)."
+            npm run build -- --target aarch64-apple-darwin --bundles dmg \
+              --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          fi
+      - name: Verify Apple Silicon executable and disk image
+        script: |
+          set -e
+          cd src-tauri/target/aarch64-apple-darwin/release/bundle
+          echo "bundle contents:"
+          find . -maxdepth 3 | sort
+          # 只打 --bundles dmg 时 Tauri 不产出 macos/*.app（macos/ 为空
+          # 目录），.app 只在 DMG 里面。旧校验硬要求 macos/ 下有可执行
+          # 文件，两次把已打好的 DMG 卡在发布前。改为：DMG 本身必查
+          # （存在 + hdiutil verify + SHA-256，查不过才红）；架构校验
+          # 挂载 DMG 后在里面的 .app 上做，挂不上/找不到只警告不卡
+          # 发布，但真查到架构不对仍红（那是真打错包）。
+          DMG="$(find dmg -name '*.dmg' -type f | head -n 1)"
+          if [ -z "$DMG" ]; then
+            echo "ERROR: no .dmg found under dmg/"
+            exit 1
+          fi
+          hdiutil verify "$DMG"
+          ls -lh dmg/
+          shasum -a 256 "$DMG"
+          # .app 内的可执行文件名 = productName（Copernicus，大写 C），
+          # 不是 Cargo bin 名 copernicus；自动找，不写死名字/大小写。
+          APP_BIN="$(find macos -path '*.app/Contents/MacOS/*' -type f 2>/dev/null | head -n 1)"
+          MOUNT_POINT=""
+          if [ -z "$APP_BIN" ]; then
+            MOUNT_POINT="$(mktemp -d /tmp/copernicus-dmg-verify.XXXXXX)"
+            if hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$MOUNT_POINT" >/dev/null; then
+              APP_BIN="$(find "$MOUNT_POINT" -path '*.app/Contents/MacOS/*' -type f | head -n 1)"
+            else
+              echo "WARNING: could not mount DMG for arch check; DMG itself verified OK, continuing."
+              rmdir "$MOUNT_POINT" 2>/dev/null || true
+              MOUNT_POINT=""
+            fi
+          fi
+          if [ -n "$APP_BIN" ]; then
+            echo "verifying $APP_BIN"
+            if ! lipo -verify_arch arm64 "$APP_BIN"; then
+              echo "ERROR: executable in DMG is not arm64"
+              [ -n "$MOUNT_POINT" ] && hdiutil detach "$MOUNT_POINT" >/dev/null 2>&1 || true
+              exit 1
+            fi
+            echo "arch check passed: arm64"
+          else
+            echo "WARNING: no .app executable found for arch check; DMG itself verified OK, continuing."
+          fi
+          if [ -n "$MOUNT_POINT" ]; then
+            hdiutil detach "$MOUNT_POINT" >/dev/null 2>&1 || true
+            rmdir "$MOUNT_POINT" 2>/dev/null || true
+          fi
+    artifacts:
+      - src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+      - src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz
+      - src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
