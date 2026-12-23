@@ -5445,9 +5445,7 @@ pub fn ensure_main_window(handle: &AppHandle) {
         .iter()
         .find(|w| w.label == "main")
     {
-        match tauri::WebviewWindowBuilder::from_config(handle, cfg)
-            .and_then(|b| b.build())
-        {
+        match tauri::WebviewWindowBuilder::from_config(handle, cfg).and_then(|b| b.build()) {
             Ok(w) => {
                 w.show().ok();
                 w.set_focus().ok();
