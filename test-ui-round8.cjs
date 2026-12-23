@@ -76,6 +76,10 @@ assert(pref.includes("addEventListener('languagechange-ui', () => { label(); app
   'about re-applied on language change');
 assert(!pref.includes("replace('Copernicus 0.6.0'"), 'about no zh-only replace');
 
+// 5b) 状态栏本机 AI 标签：切语言后跟随语言（实机发现 updateStatusBar 只在启动/保存连接时调用）
+assert(html.includes("addEventListener('languagechange-ui', async () => {"), 'status bar listener registered');
+assert(html.includes("updateStatusBar(await invoke('cmd_get_state'))"), 'status bar re-applied on language change');
+
 // 6) 今天页返回形状防御：非数组不抛错、引导卡照常渲染
 assert(today.includes('Array.isArray(progress.value)'), 'progress guard');
 assert(today.includes('Array.isArray(carryover.value)'), 'carryover guard');

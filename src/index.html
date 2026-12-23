@@ -1194,6 +1194,14 @@ function updateStatusBar(state) {
   document.getElementById('lbl-provider').textContent = state.cloud_provider && state.cloud_provider !== 'local' ? state.cloud_provider : (state.local_model_ok ? uiText('本机 AI') : uiText('本机 AI 离线'));
 }
 
+// 实机回归发现（2026-12-23，main 47322bc）：updateStatusBar 只在启动与保存连接时被调用，
+// 切语言后右上角“本机 AI”标签停留在旧语言（英文界面残留中文，重启才刷新）。
+// 语言切换时重取状态刷新，让标签跟随当前语言。
+window.addEventListener('languagechange-ui', async () => {
+  try { updateStatusBar(await invoke('cmd_get_state')); }
+  catch (error) { console.error('[copernicus]', error); }
+});
+
 // 本机 AI 启动自动检测并拉起已安装的 Ollama：全程不用用户动手。
 // 中间态「检测中/唤醒中」；未安装与未启动分开提示，不冒充可用。
 async function autoWakeLocalModel(localModelOk) {
