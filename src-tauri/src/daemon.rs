@@ -6512,13 +6512,22 @@ pub async fn cmd_chat(
     Ok(reply)
 }
 
-
 /// 实机 P1 防编造：普通对话回复若声称已执行文件/发送等操作，追加如实纠正。
 fn guard_fabricated_execution_claim(reply: String) -> String {
-    let claims = ["已创建", "已保存", "已删除", "已发送", "文件已", "创建成功", "保存成功"];
+    let claims = [
+        "已创建",
+        "已保存",
+        "已删除",
+        "已发送",
+        "文件已",
+        "创建成功",
+        "保存成功",
+    ];
     if claims.iter().any(|c| reply.contains(c)) {
         format!("{reply}\n\n（说明：普通对话没有真正执行文件或发送操作，以上说法不代表已完成；需要真执行请用派活入口。）")
-    } else { reply }
+    } else {
+        reply
+    }
 }
 
 struct ChatExecutionGuard {
@@ -6551,11 +6560,16 @@ pub fn cmd_stop_current_chat(app: AppHandle) -> bool {
 
 #[cfg(test)]
 mod chat_cancel_tests {
-    use super::{guard_fabricated_execution_claim, wait_for_chat_cancel, Arc, AtomicBool, Ordering};
+    use super::{
+        guard_fabricated_execution_claim, wait_for_chat_cancel, Arc, AtomicBool, Ordering,
+    };
 
     #[test]
     fn fabricated_claim_gets_correction() {
-        assert!(guard_fabricated_execution_claim("已创建 copernicus-e2e.txt".into()).contains("没有真正执行"));
+        assert!(
+            guard_fabricated_execution_claim("已创建 copernicus-e2e.txt".into())
+                .contains("没有真正执行")
+        );
         assert_eq!(guard_fabricated_execution_claim("你好".into()), "你好");
     }
     #[tokio::test]
