@@ -1576,4 +1576,6 @@ const translations = {
   "填一个已登记的参数（可以留空）：\n{args}": ["填一個已登記的參數（可以留空）：\n{args}", "Enter one registered argument (can be empty):\n{args}", "登録済みの引数を1つ入力（空でも可）：\n{args}", "등록된 인자를 하나 입력하세요(비워도 됨):\n{args}", "Ein registriertes Argument eingeben (darf leer sein):\n{args}", "Saisissez un argument enregistré (peut être vide) :\n{args}", "Escribe un argumento registrado (puede quedar vacío):\n{args}"],
   "检查超时，请稍后重试": ["檢查逾時，請稍後重試","Update check timed out, try again later","確認がタイムアウトしました","확인 시간 초과","Zeitüberschreitung","Délai dépassé","Tiempo agotado"],
   "秒": ["秒","s","秒","초","s","s","s"],
+  "模型（点选）": ["模型（點選）","Model (tap to pick)","モデル（点選択）","모델(클릭 선택)","Modell (Antippen)","Modèle (clic pour choisir)","Modelo (clic para elegir)"],
+  "高级设置：自定义服务地址或协议": ["高級設定：自訂服務位址或協定","Advanced: custom service URL or protocol","詳細設定：サービスのURLやプロトコルを自分で指定","고급 설정: 서비스 주소 또는 프로토콜 직접 지정","Erweitert: Dienstadresse oder Protokoll anpassen","Avancé : adresse de service ou protocole personnalisé","Avanzado: dirección de servicio o protocolo personalizado"],
 };

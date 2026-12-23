@@ -95,4 +95,14 @@ assert(r8.includes('.skyline{transform:none}'), 'skyline not clipped');
 assert(r8.includes('.shell-cards{grid-template-columns:minmax(0,1fr)!important'), 'shell cards stack');
 assert(r8.includes('text-wrap:balance'), 'balanced wrapping');
 assert(!/#(dc2626|059669|d97706|2563eb)/i.test(r8), 'round8 grayscale only');
+// 8) 实机回归二轮（2026-12-23，main d8da0ff 实测发现）：编辑配置区「模型（点选）」
+//    与「高级设置：自定义服务地址或协议」两个静态标签整段没有译文；助手列表空态
+//    文案切语言后不重渲染。补译文 + 补 languagechange-ui 重渲染监听。
+for (const key of ['模型（点选）', '高级设置：自定义服务地址或协议']) {
+  assert(html.includes(key), `static label present: ${key}`);
+  seven(key);
+}
+assert(html.includes("addEventListener('languagechange-ui', renderSmartAgents)"),
+  'smart agent list re-rendered on language change');
+
 console.log('test-ui-round8 ok');

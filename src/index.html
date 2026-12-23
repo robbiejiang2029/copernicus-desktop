@@ -4686,6 +4686,9 @@ function renderSmartAgents() {
       '</div></div>';
   }).join('');
 }
+// 实机回归发现（2026-12-23，main d8da0ff）：切语言后助手列表空态文案停留在旧语言
+// （uiText 只在渲染时求值，语言切换不重渲染）。语言切换时重渲染助手列表。
+if (typeof window !== 'undefined') window.addEventListener('languagechange-ui', renderSmartAgents);
 
 async function loadSmartAgents() {
   const section = document.getElementById('agents-section');
