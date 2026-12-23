@@ -5428,13 +5428,37 @@ pub fn toggle_spotlight(handle: &AppHandle) {
     }
 }
 
-fn show_main(handle: &AppHandle) {
+pub fn ensure_main_window(handle: &AppHandle) {
     if let Some(w) = handle.get_webview_window("main") {
-        // 重复启动/托盘唤起时窗口可能最小化，先还原再显示聚焦（Issue #17）。
         w.unminimize().ok();
         w.show().ok();
         w.set_focus().ok();
+        return;
     }
+    // P1 主窗口静默消失：窗口对象缺失时旧 show_main 什么都不做，
+    // 托盘/二次启动都唤不回。按配置重建，绝不静默失败。
+    eprintln!("[window] main 窗口缺失，按配置重建");
+    if let Some(cfg) = handle
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+    {
+        match tauri::WebviewWindowBuilder::from_config(handle, cfg)
+            .and_then(|b| b.build())
+        {
+            Ok(w) => {
+                w.show().ok();
+                w.set_focus().ok();
+            }
+            Err(e) => eprintln!("[window] main 窗口重建失败: {e}"),
+        }
+    }
+}
+
+fn show_main(handle: &AppHandle) {
+    ensure_main_window(handle);
 }
 
 // ── Commands ──────────────────────────────────────────────────────────────────

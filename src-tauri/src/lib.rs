@@ -30,8 +30,9 @@ pub mod version_gate;
 pub mod video_verify;
 
 use tauri::{
+    menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconEvent},
-    Manager,
+    Manager, WindowEvent,
 };
 
 #[cfg(target_os = "macos")]
@@ -50,6 +51,14 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         // tauri-plugin-store removed: settings stored in SQLite
+        .on_window_event(|window, event| {
+            // P1 主窗口静默消失：点 X 只收进托盘，不销毁窗口对象，
+            // 否则托盘/二次启动无窗口可唤。彻底退出走托盘菜单「退出」。
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                window.hide().ok();
+            }
+        })
         .setup(|app| {
             let handle = app.handle().clone();
 
@@ -110,6 +119,32 @@ pub fn run() {
                     }
                 });
                 tray.set_visible(true).ok();
+                if let (Ok(show), Ok(quit)) = (
+                    MenuItem::with_id(app, "show", "打开 Copernicus", true, None::<&str>),
+                    MenuItem::with_id(app, "quit", "退出", true, None::<&str>),
+                ) {
+                    if let Ok(menu) = Menu::with_items(app, &[&show, &quit]) {
+                        tray.set_menu(Some(menu)).ok();
+                    }
+                }
+                tray.on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => daemon::activate_shell(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                });
+            }
+
+            // 窗口看门狗：主窗口对象意外缺失时自动重建（P1 静默消失兜底）。
+            {
+                let h = handle.clone();
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    if h.get_webview_window("main").is_none() {
+                        let hh = h.clone();
+                        h.run_on_main_thread(move || daemon::ensure_main_window(&hh))
+                            .ok();
+                    }
+                });
             }
 
             // Global shortcut: Alt+Shift+Space

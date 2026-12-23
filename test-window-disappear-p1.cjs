@@ -1,0 +1,12 @@
+const fs=require('fs'),assert=require('assert');
+const lib=fs.readFileSync('src-tauri/src/lib.rs','utf8');
+const daemon=fs.readFileSync('src-tauri/src/daemon.rs','utf8');
+assert(lib.includes('CloseRequested'),'close handler');
+assert(lib.includes('api.prevent_close()'),'prevent destroy');
+assert(lib.includes('window.hide()'),'hide to tray');
+assert(lib.includes('"quit"')&&lib.includes('app.exit(0)'),'tray quit path');
+assert(lib.includes('ensure_main_window'),'watchdog rebuild');
+assert(daemon.includes('pub fn ensure_main_window'),'ensure fn');
+assert(daemon.includes('WebviewWindowBuilder::from_config'),'rebuild from config');
+assert(daemon.includes('main 窗口缺失'),'log missing');
+console.log('window-disappear-p1: 8/8');
