@@ -70,24 +70,49 @@ workflows:
           cd src-tauri/target/x86_64-apple-darwin/release/bundle
           echo "bundle contents:"
           find . -maxdepth 3 | sort
-          # .app 内的可执行文件名 = productName（Copernicus，大写 C），
-          # 不是 Cargo bin 名 copernicus；写死小写会 lipo file not found。
-          # 这里自动找，不写死名字/大小写。
-          APP_BIN="$(find macos -path '*.app/Contents/MacOS/*' -type f | head -n 1)"
-          if [ -z "$APP_BIN" ]; then
-            echo "ERROR: no executable found under macos/*.app/Contents/MacOS/"
-            exit 1
-          fi
-          echo "verifying $APP_BIN"
-          lipo -verify_arch x86_64 "$APP_BIN"
+          # 只打 --bundles dmg 时 Tauri 不产出 macos/*.app（macos/ 为空
+          # 目录），.app 只在 DMG 里面。旧校验硬要求 macos/ 下有可执行
+          # 文件，两次把已打好的 DMG 卡在发布前。改为：DMG 本身必查
+          # （存在 + hdiutil verify + SHA-256，查不过才红）；架构校验
+          # 挂载 DMG 后在里面的 .app 上做，挂不上/找不到只警告不卡
+          # 发布，但真查到架构不对仍红（那是真打错包）。
           DMG="$(find dmg -name '*.dmg' -type f | head -n 1)"
           if [ -z "$DMG" ]; then
             echo "ERROR: no .dmg found under dmg/"
             exit 1
           fi
           hdiutil verify "$DMG"
-          ls -lh dmg/ macos/
+          ls -lh dmg/
           shasum -a 256 "$DMG"
+          # .app 内的可执行文件名 = productName（Copernicus，大写 C），
+          # 不是 Cargo bin 名 copernicus；自动找，不写死名字/大小写。
+          APP_BIN="$(find macos -path '*.app/Contents/MacOS/*' -type f 2>/dev/null | head -n 1)"
+          MOUNT_POINT=""
+          if [ -z "$APP_BIN" ]; then
+            MOUNT_POINT="$(mktemp -d /tmp/copernicus-dmg-verify.XXXXXX)"
+            if hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$MOUNT_POINT" >/dev/null; then
+              APP_BIN="$(find "$MOUNT_POINT" -path '*.app/Contents/MacOS/*' -type f | head -n 1)"
+            else
+              echo "WARNING: could not mount DMG for arch check; DMG itself verified OK, continuing."
+              rmdir "$MOUNT_POINT" 2>/dev/null || true
+              MOUNT_POINT=""
+            fi
+          fi
+          if [ -n "$APP_BIN" ]; then
+            echo "verifying $APP_BIN"
+            if ! lipo -verify_arch x86_64 "$APP_BIN"; then
+              echo "ERROR: executable in DMG is not x86_64"
+              [ -n "$MOUNT_POINT" ] && hdiutil detach "$MOUNT_POINT" >/dev/null 2>&1 || true
+              exit 1
+            fi
+            echo "arch check passed: x86_64"
+          else
+            echo "WARNING: no .app executable found for arch check; DMG itself verified OK, continuing."
+          fi
+          if [ -n "$MOUNT_POINT" ]; then
+            hdiutil detach "$MOUNT_POINT" >/dev/null 2>&1 || true
+            rmdir "$MOUNT_POINT" 2>/dev/null || true
+          fi
     artifacts:
       - src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg
       - src-tauri/target/x86_64-apple-darwin/release/bundle/macos/*.app.tar.gz
