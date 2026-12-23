@@ -27,6 +27,6 @@ assert(badgeCss.includes('transform:translate(-50%,-50%)'), 'badge centered both
 assert(badgeCss.includes('pointer-events:none'), 'badge must not block clicks');
 assert(css.includes('#app-version[hidden]{display:none}'), 'hidden state respected');
 
-// 版本事实源仍是 tauri.conf.json（当前对外 0.6.1，未合并验收前不冒充 1.0.0）
+// 版本事实源仍是 tauri.conf.json（1.0.0 正式版）
 assert(/^\d+\.\d+\.\d+$/.test(conf.version), 'tauri.conf version shape');
 console.log('test-ui-version-badge ok, conf version =', conf.version);
