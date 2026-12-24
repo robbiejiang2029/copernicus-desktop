@@ -375,7 +375,8 @@
       var noModel = state.model.known && !state.model.connected;
       guide.hidden = !noModel;
       input.disabled = noModel;
-      sendBtn.disabled = !canSend({ busy: state.busy, text: input.value, model: state.model });
+      // 空文本不再禁用发送键：禁用=点了没反应。真点了就如实说一句，别让界面装死。
+      sendBtn.disabled = state.busy || (state.model.known && !state.model.connected);
       QUICK_ACTIONS.forEach(function (q) {
         var qb = quickBtns[q.id];
         if (!qb) return;
@@ -521,6 +522,12 @@
 
     function submit() {
       var text = input.value.trim();
+      if (!text) {
+        // 空输入不静默：按模式如实说一句，光标回输入框。不假装发送过任何东西。
+        toast(state.mode === 'dispatch' ? T('先说要做什么，再点派活') : T('先写点内容，再发送'));
+        input.focus();
+        return;
+      }
       if (!canSend({ busy: state.busy, text: text, model: state.model })) return;
       input.value = '';
       syncComposer();

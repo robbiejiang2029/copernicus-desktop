@@ -541,6 +541,8 @@ const translations = {
   "密钥": ["密鑰","key","キー","열쇠","Schlüssel","clé","clave"],
   "删除失败：": ["刪除失敗：","Delete failed:","削除に失敗しました:","삭제 실패:","Löschen fehlgeschlagen:","Échec de la suppression :","Error al eliminar:"],
   "处理中…": ["處理中…","Processing…","処理中…","처리 중…","Verarbeitung…","Traitement…","Procesando…"],
+  "先说要做什么，再点派活": ["先說要做什麼，再點派活","Say what you need first, then tap Dispatch","まず何をしたいか書いてから「派活」を押してください","먼저 할 일을 적은 뒤 '맡기기'를 누르세요","Zuerst sagen, was zu tun ist, dann auf „Auftragen“ klicken","Dites d'abord ce qu'il faut faire, puis cliquez sur « Confier »","Di primero qué hay que hacer y luego pulsa «Encargar»"],
+  "先写点内容，再发送": ["先寫點內容，再發送","Write something first, then send","まず何か書いてから送信してください","먼저 내용을 적은 뒤 보내세요","Zuerst etwas schreiben, dann senden","Écrivez d'abord quelque chose, puis envoyez","Escribe algo primero y luego envía"],
   "出错了": ["出錯了","something went wrong","何か問題が発生しました","뭔가 잘못됐어","etwas ist schief gelaufen","quelque chose s'est mal passé","algo salió mal"],
   "打开项目失败：": ["打開項目失敗：","Cannot open project:","開けません：","열기 실패:","Öffnen fehlgeschlagen:","Échec de l’ouverture :","Error al abrir:"],
   "已保存项目进度": ["已保存項目進度","Progress saved","進捗を保存しました","진행 상황 저장됨","Gespeichert","Progression enregistrée","Avance guardado"],
