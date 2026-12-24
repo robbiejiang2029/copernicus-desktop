@@ -213,6 +213,10 @@
     { id: 'today', label: '今天怎么样', needsModel: false },
     { id: 'clean', label: '帮我清理', needsModel: false },
     { id: 'remember', label: '记住这件事', needsModel: true },
+    // 导航型：中间区一键直达真实工具面（右栏秘书草稿表单）。nav 项只在宿主
+    // 传了 onOpenSecretary 回调时才渲染——没有真实落点就不画入口（哲学⑪）。
+    { id: 'email', label: '帮我写邮件', needsModel: false, nav: true },
+    { id: 'schedule', label: '排日程', needsModel: false, nav: true },
   ];
 
   // 记住这件事：输入框已有内容就直接发（后端从你的原话里记）；没有就把话头填好，
@@ -296,10 +300,12 @@
     head.append(seg, clearBtn);
     var modeDesc = h('p', 'cc-mode-desc');
 
-    // 快捷日常入口：点选，不手输
+    // 快捷日常入口：点选，不手输。导航型（nav）入口依赖宿主回调提供真实落点，
+    // 没传回调就不渲染——宁缺毋假。
     var quick = h('div', 'cc-quick');
     var quickBtns = {};
     QUICK_ACTIONS.forEach(function (q) {
+      if (q.nav && typeof opts.onOpenSecretary !== 'function') return;
       var b = btn('cc-chip', T(q.label), function () { runQuick(q.id); });
       quickBtns[q.id] = b;
       quick.appendChild(b);
@@ -370,7 +376,9 @@
       input.disabled = noModel;
       sendBtn.disabled = !canSend({ busy: state.busy, text: input.value, model: state.model });
       QUICK_ACTIONS.forEach(function (q) {
-        quickBtns[q.id].disabled = state.quickBusy ||
+        var qb = quickBtns[q.id];
+        if (!qb) return;
+        qb.disabled = state.quickBusy ||
           (q.needsModel && (state.busy || noModel));
       });
       if (noModel) input.placeholder = T('先连上 AI，这里就能说话了');
@@ -628,6 +636,12 @@
     }
 
     function runQuick(id) {
+      // 导航型：跳到真实工具面（宿主 v11 外壳负责展开右栏秘书表单并聚焦）。
+      // 不在本模块里假装发送或生成——草稿只由秘书表单的真实后端命令创建。
+      if (id === 'email' || id === 'schedule') {
+        if (typeof opts.onOpenSecretary === 'function') opts.onOpenSecretary(id === 'email' ? 'email' : 'schedule');
+        return;
+      }
       if (id === 'remember') {
         var plan = rememberPlan(input.value);
         setMode('chat');

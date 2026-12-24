@@ -128,6 +128,18 @@
     function openGroupChatById(id) {
       if (typeof window.openGroupChat === 'function') window.openGroupChat(id);
     }
+    // 对话快捷动作（帮我写邮件/排日程）的真实落点：右栏秘书草稿表单。
+    // 右栏收起先展开；折叠组打开、类型选中、光标落到输入框——一键可用，不再三层翻找。
+    function openSecretaryDraft(kind) {
+      const kindSel = document.getElementById('secretary-kind');
+      const fold = kindSel && kindSel.closest('details.panel-fold');
+      if (!fold) return;
+      if (app.classList.contains('right-collapsed')) setRight(true);
+      fold.open = true;
+      if (kind) kindSel.value = kind;
+      fold.scrollIntoView({ block: 'start' });
+      document.getElementById('secretary-request')?.focus({ preventScroll: true });
+    }
 
     // 副文案一律真实数据：读不到就留空，不编口号
     async function refreshChatSub() {
@@ -406,7 +418,8 @@
       { mod: () => window.CopernicusCleanup, host: foldOld(cleanerView, '旧清理区（保留）'), opts: coreOpts, ctl: null },
       { mod: () => window.CopernicusOntology, host: foldOld(document.getElementById('view-library'), '资料库（保留）'), opts: coreOpts, ctl: null },
       { mod: () => window.CopernicusChat, host: foldOld(document.getElementById('view-panel'), '多智能体与群聊（保留）'),
-        opts: { ...coreOpts, onOpenCleaner: () => window.openCleaner(), onConnectModel: () => switchView('settings') }, ctl: null },
+        opts: { ...coreOpts, onOpenCleaner: () => window.openCleaner(), onConnectModel: () => switchView('settings'),
+                onOpenSecretary: openSecretaryDraft }, ctl: null },
     ];
     const mountCore = () => coreScreens.forEach(s => {
       try { if (s.mod() && s.host) s.ctl = s.mod().mount(s.host, s.opts); } catch (_) { s.ctl = null; }
