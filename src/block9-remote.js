@@ -25,7 +25,7 @@
     if (device.state === 'connected') return T('在线（按最近在线时间判断）');
     if (device.state === 'device_offline') return T('离线');
     if (device.state === 'disconnected') return T('已断开');
-    return T('状态未知（{state}）').replace('{state}', String(device.state || T('无')));
+    return T('状态未知');
   }
 
   // 只有远端、未吊销的设备能吊销；本机不能移除自己。

@@ -1560,6 +1560,13 @@ async function loadPermissionCapabilities() {
     }
   } catch (error) { target.textContent = uiText('基础能力清单读取失败：') + humanError(error); }
 }
+// 设备/关系/夜间建议稳定键 → 人话；未知不回显英文原码、不冒充已知状态。
+function devicePlatformLabel(p){return {windows:'Windows',macos:'Mac',linux:'Linux',ios:'iPhone / iPad',android:'Android'}[p]||uiText('系统没记清');}
+function deviceArchLabel(a){return {x86_64:'Intel / AMD 64 位',aarch64:'ARM 64 位',arm64:'ARM 64 位',x86:'32 位'}[a]||'';}
+function deviceCapabilityLabel(c){return uiText({chat:'对话',file_index:'文件索引',cli_execution:'命令行执行',connector_sync:'连接器同步'}[c]||'其他能力');}
+function ontologyRelationLabel(r){return uiText({mentions:'在文件中提到',mentioned_in_chat:'在对话里提到'}[r]||'关系没记清');}
+function nightlyKindLabel(k){return uiText({merge:'合并重复资料的建议',stale_file:'清理失效证据'}[k]||'建议类别没记清');}
+function spaceLabel(s){return uiText(s==='work'?'工作':s==='life'?'生活':'空间没记清');}
 // 设备 detail 稳定键 → 界面文案；身份丢失与普通离线分开提示。
 const DEVICE_DETAIL_KEYS = {
   detail_device_removed: '设备已移除，相关能力已失效；重新登录后可恢复',
@@ -1576,11 +1583,11 @@ async function loadDevices() {
       const card = document.createElement('article'); card.className = 'task-item';
       const title = document.createElement('strong'); title.textContent = device.name;
       const meta = document.createElement('div');
-      meta.textContent = `${device.platform} · ${device.arch}${device.is_local ? ' · ' + uiText('本机') : ''} · ${connectionStateLabel(device.state)}`;
+      meta.textContent = [devicePlatformLabel(device.platform), deviceArchLabel(device.arch), device.is_local ? uiText('本机') : '', connectionStateLabel(device.state)].filter(Boolean).join(' · ');
       card.append(title, meta);
       if (device.capabilities?.length) {
         const caps = document.createElement('div');
-        caps.textContent = `${uiText('可用能力：')}${device.capabilities.join('、')}`;
+        caps.textContent = `${uiText('可用能力：')}${[...new Set(device.capabilities.map(deviceCapabilityLabel))].join('、')}`;
         card.append(caps);
       }
       const lastSeen = document.createElement('small');
@@ -2475,6 +2482,18 @@ async function createSecretaryDraft() {
   finally { button.disabled = false; }
 }
 
+function secretaryKindLabel(kind) {
+  if (kind === 'email') return uiText('邮件草稿');
+  if (kind === 'schedule') return uiText('日程建议');
+  return uiText('秘书草稿');
+}
+function secretaryStateLabel(state) {
+  if (state === 'ready') return uiText('已审阅，可复制到邮件或日历');
+  if (state === 'discarded') return uiText('已弃用');
+  if (state === 'sent') return uiText('已发送');
+  if (state == null || state === '') return uiText('待审阅');
+  return uiText('状态未知');
+}
 async function loadSecretaryDrafts() {
   const drafts = await invoke('cmd_list_secretary_drafts');
   const reviews = await invoke('cmd_list_secretary_draft_reviews');
@@ -2486,13 +2505,13 @@ async function loadSecretaryDrafts() {
     const box = document.createElement('div');
     box.className = 'task-item';
     const title = document.createElement('strong');
-    title.textContent = draft.kind === 'email' ? uiText('邮件草稿') : uiText('日程建议');
+    title.textContent = secretaryKindLabel(draft.kind);
     const body = document.createElement('div');
     body.style.whiteSpace = 'pre-wrap';
     body.style.fontSize = '12px';
     body.textContent = draft.content;
     const state = document.createElement('div');
-    state.textContent = states.get(draft.id) === 'ready' ? uiText('已审阅，可复制到邮件或日历') : states.get(draft.id) === 'discarded' ? uiText('已弃用') : uiText('待审阅');
+    state.textContent = secretaryStateLabel(states.get(draft.id));
     const ready = document.createElement('button');
     ready.className = 'btn'; ready.textContent = uiText('标记已审阅');
     ready.onclick = () => reviewSecretaryDraft(draft.id, 'ready');
@@ -2502,7 +2521,9 @@ async function loadSecretaryDrafts() {
     const copy = document.createElement('button');
     copy.className = 'btn'; copy.textContent = uiText('复制内容');
     copy.onclick = async () => { await navigator.clipboard.writeText(draft.content); showToast(uiText('草稿已复制')); };
-    box.append(title, state, body, ready, discard, copy);
+    // 已发送的草稿不能再改审阅状态，避免改回 ready 后重复发送。
+    if (states.get(draft.id) === 'sent') box.append(title, state, body, copy);
+    else box.append(title, state, body, ready, discard, copy);
     target.append(box);
   }
 }
@@ -2907,8 +2928,8 @@ async function loadMorningReport() {
     ${items || `<p style="font-size:11px;color:var(--muted)">${esc(uiText('暂无任务'))}</p>`}
     <div id="morning-nightly-block"></div>
     <div class="row" style="margin-top:8px">
-      <button class="btn btn-ghost" style="font-size:11px" onclick="snoozeMorningReport()">${esc(uiText('推迟今天'))}</button>
-      <button class="btn btn-ghost" style="font-size:11px" onclick="correctMorningReport('${escAttr(r.date)}')">${esc(uiText('报告有误？'))}</button>
+      <button class="btn btn-ghost" style="font-size:11px" onclick="snoozeMorningReport(this)">${esc(uiText('推迟今天'))}</button>
+      <button class="btn btn-ghost" style="font-size:11px" onclick="correctMorningReport(this,'${escAttr(r.date)}')">${esc(uiText('报告有误？'))}</button>
     </div>`);
   const sum = document.getElementById('fs-morning-summary');
   if (sum) sum.textContent = r.summary;
@@ -2921,8 +2942,14 @@ async function renderMorningNightly() {
   const host = document.getElementById('morning-nightly-block');
   if (!host) return;
   let items = [];
-  try { items = await invoke('cmd_list_nightly_suggestions'); } catch (_) { items = []; }
-  if (!items.length) return;
+  try { items = await invoke('cmd_list_nightly_suggestions'); }
+  catch (error) {
+    // 读取失败不能留旧卡片冒充还没处理，也不能装作没有建议。
+    host.innerHTML = `<p style="font-size:11px;color:var(--muted)">${esc(uiText('读取失败：') + humanError(error))}</p>`;
+    return;
+  }
+  // 处理完最后一条必须清掉旧卡片，否则已处理的建议还能再点一次。
+  if (!items.length) { host.innerHTML = ''; return; }
   const cards = items.slice(0, 3).map(s => `
     <div class="task-item" style="margin-top:4px" data-sid="${escAttr(s.id)}" data-kind="${escAttr(s.kind)}" data-detail="${escAttr(s.detail)}">
       <div style="font-size:12px">${esc(s.detail)}</div>
@@ -2938,38 +2965,49 @@ async function renderMorningNightly() {
       const card = btn.closest('[data-sid]');
       const sid = card.dataset.sid, kind = card.dataset.kind;
       const act = btn.dataset.act;
-      btn.disabled = true;
+      // 同卡三动作互斥：只禁用被点的按钮，应用/忽略/关闭同类仍可竞态连点。
+      const cardBtns = [...card.querySelectorAll('[data-act]')];
+      cardBtns.forEach(b => { b.disabled = true; });
       try {
         if (act === 'dismiss') {
-          if (!await confirmInPage(uiText('关闭后这类建议不再出现，可在设置页恢复。确定关闭？'))) { btn.disabled = false; return; }
+          if (!await confirmInPage(uiText('关闭后这类建议不再出现，可在设置页恢复。确定关闭？'))) {
+            cardBtns.forEach(b => { b.disabled = false; });
+            return;
+          }
           showToast(await invoke('cmd_dismiss_nightly_kind', { kind, space: 'work' }));
         } else {
           showToast(await invoke('cmd_resolve_nightly_suggestion', { id: sid, apply: act === 'apply' }));
         }
         await renderMorningNightly();
       } catch (error) {
-        btn.disabled = false;
+        cardBtns.forEach(b => { b.disabled = false; });
         showToast(uiText('处理失败：') + humanError(error));
       }
     };
   });
 }
 
-async function snoozeMorningReport() {
+async function snoozeMorningReport(btn) {
+  if (btn) btn.disabled = true;
   try {
     showToast(await invoke('cmd_snooze_morning_report'));
     morningReportExpanded = false;
     await loadMorningReport();
-  } catch (error) { showToast(humanError(error)); }
+  } catch (error) {
+    if (btn) btn.disabled = false;
+    showToast(humanError(error));
+  }
 }
 
 // 纠错反馈：落库可查；如实告知不自动改动生成逻辑（不画假承诺）。
-async function correctMorningReport(date) {
-  const text = await askInPage({ title: uiText('请描述早报哪里有误'), hint: uiText('点一个现成的说法填好，可以再改；也可以自己写一句'), multiline: true, chips: [uiText('时间不对'), uiText('这件事已经办完了'), uiText('漏了一件重要的事'), uiText('不是我的事')] });
-  if (!text || !text.trim()) return;
+async function correctMorningReport(btn, date) {
+  if (btn) btn.disabled = true;
   try {
+    const text = await askInPage({ title: uiText('请描述早报哪里有误'), hint: uiText('点一个现成的说法填好，可以再改；也可以自己写一句'), multiline: true, chips: [uiText('时间不对'), uiText('这件事已经办完了'), uiText('漏了一件重要的事'), uiText('不是我的事')] });
+    if (!text || !text.trim()) return;
     showToast(await invoke('cmd_submit_morning_correction', { date, text: text.trim() }));
   } catch (error) { showToast(humanError(error)); }
+  finally { if (btn) btn.disabled = false; }
 }
 
 // ── Message history ────────────────────────────────────────────
@@ -4055,7 +4093,7 @@ async function loadOntologyEdges() {
       details.className = 'info-row';
       details.style.cssText = 'display:block;overflow-wrap:anywhere';
       const summary = document.createElement('summary');
-      summary.textContent = `${edge.source_label} · ${edge.relation === 'mentions' ? uiText('在文件中提到') : edge.relation} · ${edge.target_label}`;
+      summary.textContent = `${edge.source_label} · ${ontologyRelationLabel(edge.relation)} · ${edge.target_label}`;
       const evidence = document.createElement('div');
       evidence.style.cssText = 'font-size:11px;margin:6px 0;white-space:pre-wrap';
       const review = document.createElement('button');
@@ -4106,7 +4144,7 @@ async function loadOntologyEdges() {
   }
 }
 function nodeKindLabel(k) {
-  return {person:uiText('人物'),org:uiText('组织'),project:uiText('项目'),event:uiText('事件'),promise:uiText('承诺'),money:uiText('金额'),document:uiText('文档'),spreadsheet:uiText('表格'),image:uiText('图片'),video:uiText('视频'),folder:uiText('目录'),file:uiText('文件'),conversation:uiText('会话')}[k] || k;
+  return {person:uiText('人物'),org:uiText('组织'),project:uiText('项目'),event:uiText('事件'),promise:uiText('承诺'),money:uiText('金额'),document:uiText('文档'),spreadsheet:uiText('表格'),image:uiText('图片'),video:uiText('视频'),folder:uiText('目录'),file:uiText('文件'),conversation:uiText('会话')}[k] || uiText('条目');
 }
 
 async function exportOntology() {
@@ -4449,7 +4487,7 @@ async function renderNightlyDismissedKinds() {
   if (!kinds.length) { host.innerHTML = ''; return; }
   const rows = kinds.map(k => `
     <div class="task-item" style="margin-top:4px" data-kind="${escAttr(k.kind)}" data-space="${escAttr(k.space)}">
-      <span style="font-size:12px">${esc(k.kind)} · ${esc(k.space)} · ${esc(fmtTime(k.dismissed_at))}</span>
+      <span style="font-size:12px">${esc(nightlyKindLabel(k.kind))} · ${esc(spaceLabel(k.space))} · ${esc(fmtTime(k.dismissed_at))}</span>
       <div class="row" style="margin-top:4px"><button class="btn btn-ghost" style="font-size:11px" data-restore>${esc(uiText('恢复'))}</button></div>
     </div>`).join('');
   host.innerHTML = `<div style="font-size:11px;color:var(--muted)">${esc(uiText('已关闭的建议类别'))}</div>${rows}`;

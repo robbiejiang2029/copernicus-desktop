@@ -2,7 +2,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const html = fs.readFileSync(`${__dirname}/src/index.html`, 'utf8');
-const code = html.slice(html.indexOf('async function loadOntologyEdges()'), html.indexOf('function nodeKindLabel('));
+const helper = html.match(/function ontologyRelationLabel[^\n]*\n/)[0];
+const code = helper + html.slice(html.indexOf('async function loadOntologyEdges()'), html.indexOf('function nodeKindLabel('));
 function element() {
   return {
     style: {}, children: [], textContent: '',
@@ -16,6 +17,8 @@ let requestCount = 0;
 const reviews = [];
 const context = vm.createContext({
   uiText: key => key,
+  esc: s => String(s),
+  humanError: e => String(e),
   ontologySpaceRefreshSeq: 0,
   document: { getElementById: () => panel, createElement: element },
   showToast(error) { throw new Error(error); },
@@ -38,6 +41,8 @@ vm.runInContext(code, context);
 (async () => {
   await context.loadOntologyEdges();
   const [first, second] = panel.children;
+  assert.match(first.children[0].textContent, /在文件中提到/);
+  assert.match(second.children[0].textContent, /关系没记清/);
   assert.equal(first.children[2].hidden, true);
   await first.ontoggle();
   assert.equal(requestCount, 0);

@@ -7,7 +7,8 @@ const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 async function call(c,a){return await invoke(c,a)}
 let pendingPath=null;
 const PROVIDER_LABEL={mobile_note:'随手记',mobile_share:'分享',mobile_photo:'相册',mobile_file:'文件',mobile_contact:'通讯录',mobile_calendar:'日历'};
-const providerLabel=k=>PROVIDER_LABEL[k]?T(PROVIDER_LABEL[k]):k;
+const providerLabel=k=>PROVIDER_LABEL[k]?T(PROVIDER_LABEL[k]):T('来源没记清');
+const spaceLabel=s=>s==='work'?T('工作'):s==='life'?T('生活'):T('空间没记清');
 
 function note(msg){const n=$('#ms-note');if(n)n.textContent=msg;}
 function countsText(c){
@@ -23,7 +24,7 @@ async function renderList(){
     box.innerHTML=items.length?items.map(i=>`
       <section class="ms-card">
         <p><strong>${esc(i.title||T('（无标题）'))}</strong>
-        <span class="ms-muted">${esc(providerLabel(i.provider))} · ${i.space==='work'?T('工作'):T('生活')} · ${esc(String(i.updated_at||'').slice(0,10))}</span></p>
+        <span class="ms-muted">${esc(providerLabel(i.provider))} · ${esc(spaceLabel(i.space))} · ${esc(String(i.updated_at||'').slice(0,10))}</span></p>
         ${i.excerpt?`<p class="ms-muted">${esc(i.excerpt)}</p>`:''}
       </section>`).join('')
       :'<p class="ms-muted">'+T('还没有从手机导入过内容。导入后会出现在这里，也能在对话里被搜到（按工作/生活空间分开）。')+'</p>';
@@ -71,7 +72,8 @@ function mount(){
   b.onclick=()=>{p.hidden=false;renderList();};
   window.addEventListener('languagechange-ui',()=>{shell();if(!p.hidden)renderList();});
   function bindFileButtons(){
-  p.querySelector('#ms-import').onclick=async()=>{
+  p.querySelector('#ms-import').onclick=async ev=>{
+    ev.target.disabled=true;
     try{
       const path=await call('cmd_pick_mobile_bundle_source');
       if(!path){note(T('已取消导入。'));return;}
@@ -84,9 +86,10 @@ function mount(){
         (r.truncated?T(' 这个包只含一部分内容（生产者已标注截断）。'):'')+
         T('确认导入？');
       $('#ms-confirm').hidden=false;note('');
-    }catch(e){note(T('这个文件导入不了：')+HE(e));}
+    }catch(e){note(T('这个文件导入不了：')+HE(e));}finally{ev.target.disabled=false;}
   };
-  p.querySelector('#ms-export').onclick=async()=>{
+  p.querySelector('#ms-export').onclick=async ev=>{
+    ev.target.disabled=true;
     try{
       const path=await call('cmd_pick_mobile_bundle_destination');
       if(!path){note(T('已取消导出。'));return;}
@@ -94,7 +97,7 @@ function mount(){
       note(T('已导出 {n} 条到分享文件，可以发到手机或另一台电脑导入。').replace('{n}',r.count)+
         (r.truncated?T(' 条目太多，本包只含最近更新的一部分（已标注截断）。'):'')+
         T('文件不含密钥，已删除内容只带删除信号、不带正文。'));
-    }catch(e){note(T('导出失败：')+HE(e));}
+    }catch(e){note(T('导出失败：')+HE(e));}finally{ev.target.disabled=false;}
   };
   }
   shell();

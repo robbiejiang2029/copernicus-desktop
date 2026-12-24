@@ -113,27 +113,28 @@ async function render(){const d=await data();const gs=groups(d.cand);const total
  on('[data-open]',x=>{drill=x.dataset.open.split('/');render();});
  on('[data-drill]',x=>{drill=x.dataset.drill===''?[]:drill.slice(0,+x.dataset.drill+1);render();});
  on('[data-outcome]',async x=>{outcomeClass=outcomeClass===x.dataset.outcome?null:x.dataset.outcome;outcomeBatch=null;outcomeItems=null;render();});
- on('[data-batch]',async x=>{outcomeBatch=x.dataset.batch;
+ // 异步动作点击即禁用防连点重复提交（恢复/导入/待确认处理重复执行会重复搬记忆或重复处理）；render 重建 DOM 后恢复。
+ on('[data-batch]',async x=>{x.disabled=true;outcomeBatch=x.dataset.batch;
    try{outcomeItems=await invoke('cmd_list_cleaner_outcome_items',{class:outcomeClass,batchKey:outcomeBatch,limit:100,offset:0});}
    catch(e){note=HE(e);}render();});
  on('[data-batch-back]',()=>{outcomeBatch=null;outcomeItems=null;render();});
- on('[data-restore]',async x=>{try{const r=await invoke('cmd_cleaner_restore',{paths:[x.dataset.restore]});
+ on('[data-restore]',async x=>{x.disabled=true;try{const r=await invoke('cmd_cleaner_restore',{paths:[x.dataset.restore]});
    note=r&&r.restored?T('已恢复，文件放回原处了。'):T('没恢复成功，文件还在隔离区。');}
    catch(e){note=HE(e);}outcomeBatch=null;outcomeItems=null;render();});
  on('[data-brief]',x=>{briefOpen=briefOpen===x.dataset.brief?null:x.dataset.brief;render();});
- on('[data-fresh]',async x=>{try{await invoke('cmd_confirm_memory_fresh',{nodeIds:[x.dataset.fresh]});note=T('好，这条记下了，还对。');}catch(e){note=HE(e);}render();});
- on('[data-fresh-all]',async()=>{const ids=d.fresh?d.fresh.review_batch_ids||[]:[];
+ on('[data-fresh]',async x=>{x.disabled=true;try{await invoke('cmd_confirm_memory_fresh',{nodeIds:[x.dataset.fresh]});note=T('好，这条记下了，还对。');}catch(e){note=HE(e);}render();});
+ on('[data-fresh-all]',async x=>{x.disabled=true;const ids=d.fresh?d.fresh.review_batch_ids||[]:[];
    try{await invoke('cmd_confirm_memory_fresh',{nodeIds:ids});note=T('好，这些都还对。');briefOpen=null;}catch(e){note=HE(e);}render();});
  on('[data-edit]',x=>{editingId=x.dataset.edit;deletingId=null;render();});
  on('[data-edit-cancel]',()=>{editingId=null;render();});
  on('[data-edit-save]',async x=>{const v=($('#b5-edit-input')||{}).value||'';
    if(!v.trim()){note=T('记忆不能为空。');render();return;}
-   try{await invoke('cmd_update_ontology_memory',{nodeId:x.dataset.editSave,label:v.trim()});editingId=null;note=T('改好了。');}catch(e){note=HE(e);}render();});
+   x.disabled=true;try{await invoke('cmd_update_ontology_memory',{nodeId:x.dataset.editSave,label:v.trim()});editingId=null;note=T('改好了。');}catch(e){note=HE(e);}render();});
  on('[data-del]',x=>{deletingId=x.dataset.del;editingId=null;render();});
  on('[data-del-no]',()=>{deletingId=null;render();});
- on('[data-del-yes]',async x=>{try{await invoke('cmd_delete_ontology_memory',{nodeId:x.dataset.delYes});deletingId=null;note=T('删掉了。');}catch(e){note=HE(e);}render();});
+ on('[data-del-yes]',async x=>{x.disabled=true;try{await invoke('cmd_delete_ontology_memory',{nodeId:x.dataset.delYes});deletingId=null;note=T('删掉了。');}catch(e){note=HE(e);}render();});
  const importBtn=$('#b5-import-file');
- if(importBtn)importBtn.onclick=async()=>{try{
+ if(importBtn)importBtn.onclick=async()=>{importBtn.disabled=true;try{
    const path=await invoke('cmd_pick_memory_import_source');
    if(!path){note=T('已取消搬家。');render();return;}
    const r=await invoke('cmd_import_external_memory_preview',{path,text:null});
@@ -143,10 +144,13 @@ async function render(){const d=await data();const gs=groups(d.cand);const total
  if(pasteBtn)pasteBtn.onclick=()=>{pasteOpen=!pasteOpen;render();};
  const pasteGo=$('#b5-paste-go');
  if(pasteGo)pasteGo.onclick=async()=>{const text=($('#b5-paste')||{}).value||'';
+   if(!text.trim()){note=T('先粘贴几条记忆，一行一条。');render();return;}
+   pasteGo.disabled=true;
    try{const r=await invoke('cmd_import_external_memory_preview',{path:null,text});
    pasteOpen=false;note=T('搬来 {n} 条，先放在等你点头区，你点头的才算数。').replace('{n}',r.total);}
    catch(e){note=HE(e);}render();};
  const resolvePending=async accept=>{
+   document.querySelectorAll('#b5-pending-yes,#b5-pending-no').forEach(b=>b.disabled=true);
    const ids=[...document.querySelectorAll('[data-pending]:checked')].map(x=>x.dataset.pending);
    if(!ids.length){note=T('先勾选几条再点。');render();return;}
    try{const r=await invoke('cmd_resolve_pending_memory',{ids,accept});
@@ -154,8 +158,12 @@ async function render(){const d=await data();const gs=groups(d.cand);const total
    catch(e){note=HE(e);}render();};
  const py=$('#b5-pending-yes');if(py)py.onclick=()=>resolvePending(true);
  const pn=$('#b5-pending-no');if(pn)pn.onclick=()=>resolvePending(false);
- on('[data-ok]',async x=>{const dbl=x.dataset.double==='1';if(dbl){if(!await window.confirmHighRisk())return;}else if(!await confirmInPage(T('确认批准这项操作并继续执行？')))return;await invoke('cmd_resolve_approval',{id:x.dataset.ok,approved:true,confirmed:dbl});render();});
- on('[data-no]',async x=>{await invoke('cmd_resolve_approval',{id:x.dataset.no,approved:false,confirmed:true});render();});
+ // 批准/拒绝失败不许零反馈：禁用同排按钮防连点竞态，失败明说没处理成、卡片保留可重试，成功才报已批准/已拒绝。
+ const resolveApproval=async(x,approved,confirmed)=>{const btns=x.parentElement?x.parentElement.querySelectorAll('button'):[];btns.forEach(b=>b.disabled=true);
+   try{await invoke('cmd_resolve_approval',{id:approved?x.dataset.ok:x.dataset.no,approved,confirmed});note=approved?T('已批准，任务继续执行'):T('已拒绝');}
+   catch(e){note=T('处理失败：')+HE(e);}render();};
+ on('[data-ok]',async x=>{const dbl=x.dataset.double==='1';if(dbl){if(!await window.confirmHighRisk())return;}else if(!await confirmInPage(T('确认批准这项操作并继续执行？')))return;await resolveApproval(x,true,dbl);});
+ on('[data-no]',async x=>{await resolveApproval(x,false,true);});
 }
 let firstOpen=false;
 function fabLabel(){const t=typeof uiText==='function'?uiText:(x=>x);return t(firstOpen?'先认识我':'认识我');}

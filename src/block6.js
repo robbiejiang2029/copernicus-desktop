@@ -29,15 +29,20 @@ async function render(){
  <p class="b6-muted">${T('手机是本体数据来源与随身入口，计算留本机；配对码 10 分钟失效可吊销。手机端未上线前这里只留口，不冒充已连。')}</p></section>
  </div>`;
  const note=m=>{const n=$('#b6-note');if(n)n.textContent=m;};
- document.querySelectorAll('[data-ok]').forEach(x=>x.onclick=async()=>{const dbl=x.dataset.double==='1';if(dbl){if(!await window.confirmHighRisk())return;}else if(!await confirmInPage(T('确认批准这项操作并继续执行？')))return;await invoke('cmd_resolve_approval',{id:x.dataset.ok,approved:true,confirmed:dbl});render();});
- document.querySelectorAll('[data-no]').forEach(x=>x.onclick=async()=>{await invoke('cmd_resolve_approval',{id:x.dataset.no,approved:false,confirmed:true});render();});
- document.querySelectorAll('[data-reapply]').forEach(x=>x.onclick=async()=>{try{await invoke('cmd_reapply_approval',{id:x.dataset.reapply});}catch(e){alert(HE(e));}render();});
+ // 批准/拒绝失败不许零反馈：禁用同排按钮防连点竞态，失败明说没处理成、卡片保留可重试，成功才报已批准/已拒绝。
+ const resolveApproval=async(x,approved,confirmed)=>{const btns=x.parentElement?x.parentElement.querySelectorAll('button'):[];btns.forEach(b=>b.disabled=true);
+   try{await invoke('cmd_resolve_approval',{id:approved?x.dataset.ok:x.dataset.no,approved,confirmed});alert(approved?T('已批准，任务继续执行'):T('已拒绝'));}
+   catch(e){alert(T('处理失败：')+HE(e));}render();};
+ document.querySelectorAll('[data-ok]').forEach(x=>x.onclick=async()=>{const dbl=x.dataset.double==='1';if(dbl){if(!await window.confirmHighRisk())return;}else if(!await confirmInPage(T('确认批准这项操作并继续执行？')))return;await resolveApproval(x,true,dbl);});
+ document.querySelectorAll('[data-no]').forEach(x=>x.onclick=async()=>{await resolveApproval(x,false,true);});
+ // 重新申请/批注/吊销失败不许零反馈：吊销失败时配对码还有效，必须明说，不能让用户以为已吊销。
+ document.querySelectorAll('[data-reapply]').forEach(x=>x.onclick=async()=>{x.disabled=true;try{await invoke('cmd_reapply_approval',{id:x.dataset.reapply});alert(T('已重新申请，等你拍板。'));}catch(e){alert(T('处理失败：')+HE(e));}render();});
  document.querySelectorAll('[data-ws]').forEach(x=>x.onclick=async()=>{const p=await g('cmd_ensure_task_workspace',{taskId:x.dataset.ws});note(p?(T('隔离区：')+p):T('隔离区创建失败'));});
- const ann=(id,decision)=>async()=>{const v=await askInPage({title:decision==='accept'?T('接受批注写什么？'):T('打回原因写什么？'),hint:T('点一个现成的说法填好，可以再改；也可以自己写一句'),multiline:true,chips:(decision==='accept'?['就这样，按这个办','写得好，继续']:['没说清，补充依据再交','方向不对，换个做法']).map(k=>T(k))});if(v){await invoke('cmd_annotate_task',{taskId:id,note:v,decision});note(T('批注已记录。'));}};
+ const ann=(id,decision)=>async()=>{const v=await askInPage({title:decision==='accept'?T('接受批注写什么？'):T('打回原因写什么？'),hint:T('点一个现成的说法填好，可以再改；也可以自己写一句'),multiline:true,chips:(decision==='accept'?['就这样，按这个办','写得好，继续']:['没说清，补充依据再交','方向不对，换个做法']).map(k=>T(k))});if(v){try{await invoke('cmd_annotate_task',{taskId:id,note:v,decision});note(T('批注已记录。'));}catch(e){note(T('批注没记上：')+HE(e));}}};
  document.querySelectorAll('[data-acc]').forEach(x=>x.onclick=ann(x.dataset.acc,'accept'));
  document.querySelectorAll('[data-rej]').forEach(x=>x.onclick=ann(x.dataset.rej,'reject'));
- $('#b6-pair').onclick=async()=>{const s=await g('cmd_create_pairing_code');alert(s?s.note:T('生成失败'));render();};
- $('#b6-revoke').onclick=async()=>{await g('cmd_revoke_pairing_code');render();};
+ $('#b6-pair').onclick=async ev=>{ev.target.disabled=true;const s=await g('cmd_create_pairing_code');alert(s?s.note:T('生成失败'));render();};
+ $('#b6-revoke').onclick=async ev=>{ev.target.disabled=true;try{await invoke('cmd_revoke_pairing_code');alert(T('配对码已吊销。'));}catch(e){alert(T('没吊销成功，配对码还有效。再试一次。'));}render();};
 }
 function fabLabel(){return typeof uiText==='function'?uiText('等我拍板'):'等我拍板';}
 function mount(){if($('#b6-fab'))return;const b=document.createElement('button');b.id='b6-fab';b.textContent=fabLabel();

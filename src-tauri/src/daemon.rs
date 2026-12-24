@@ -1403,6 +1403,17 @@ fn review_secretary_draft(db: &Connection, id: &str, state: &str) -> Result<(), 
     if exists == 0 {
         return Err("草稿不存在".into());
     }
+    // 已发送是终态：不许改回 ready/discarded，否则发送侧的 sent 防重发会被绕过。
+    let current: Option<String> = db
+        .query_row(
+            "SELECT state FROM secretary_draft_reviews WHERE draft_id=?1",
+            [id],
+            |r| r.get(0),
+        )
+        .ok();
+    if current.as_deref() == Some("sent") {
+        return Err("这份草稿已经发送过，不能再改状态，避免重复发送".into());
+    }
     db.execute(
         "INSERT INTO secretary_draft_reviews(draft_id,state,reviewed_at) VALUES(?1,?2,?3)
         ON CONFLICT(draft_id) DO UPDATE SET state=excluded.state,reviewed_at=excluded.reviewed_at",
@@ -5167,6 +5178,22 @@ mod secretary_tests {
             .unwrap();
         assert_eq!(count, 1);
         assert!(review_secretary_draft(&db, "missing", "ready").is_err());
+        // 已发送终态不可改回 ready/discarded，防绕过防重发。
+        db.execute(
+            "INSERT INTO secretary_draft_reviews(draft_id,state,reviewed_at) VALUES('b','sent','2026-12-05')",
+            [],
+        )
+        .unwrap();
+        assert!(review_secretary_draft(&db, "b", "ready").is_err());
+        assert!(review_secretary_draft(&db, "b", "discarded").is_err());
+        let state: String = db
+            .query_row(
+                "SELECT state FROM secretary_draft_reviews WHERE draft_id='b'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(state, "sent");
     }
 
     #[test]

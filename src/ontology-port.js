@@ -19,9 +19,9 @@ function showConfirm(text,action){
   $('#op-confirm-text').textContent=text;
 }
 function hideConfirm(){pending=null;const b=$('#op-confirm');if(b)b.hidden=true;}
-function scopeText(s){return s==='full_access'?T('完全访问'):s==='workspace'?T('授权目录内'):T('只读');}
-function tierText(t){return t==='longterm'?T('长期可以'):t==='task'?T('这个任务里可以'):T('只这一次');}
-function statusText(s){return s==='revoked'?T('已收回'):s==='expired'?T('已过期'):s==='consumed'?T('已用完'):T('生效中');}
+function scopeText(s){return s==='full_access'?T('完全访问'):s==='workspace'?T('授权目录内'):s==='read_only'?T('只读'):T('访问范围未知');}
+function tierText(t){return t==='longterm'?T('长期可以'):t==='task'?T('这个任务里可以'):t==='once'?T('只这一次'):T('授权时长未知');}
+function statusText(s){return s==='revoked'?T('已收回'):s==='expired'?T('已过期'):s==='consumed'?T('已用完'):s==='active'?T('生效中'):T('状态未知');}
 
 async function render(){
   const g=async(c,a)=>{try{return await call(c,a)}catch(e){return null}};
@@ -67,12 +67,14 @@ async function render(){
     <div class="op-row"><button id="op-grant-go">${T('就这样授权')}</button><span class="op-muted">${T('默认最严：只这一次，用完就失效。')}</span></div>`
     :'<p class="op-muted">'+T('还没有外部助手。连上一个助手后，这里能给它分档授权。')+'</p>'}`;
   document.querySelectorAll('[data-revoke]').forEach(b=>b.onclick=async()=>{
+    b.disabled=true;
     try{await call('cmd_revoke_access_grant',{id:b.dataset.revoke});setNote(T('已收回，马上生效，它再动会被拒绝。'));}
     catch(e){setNote(T('没成功：')+HE(e));}
     render();});
   document.querySelectorAll('[data-tier]').forEach(b=>b.onclick=()=>{grantTier=b.dataset.tier;render();});
   const go=$('#op-grant-go');
   if(go)go.onclick=async()=>{
+    go.disabled=true;
     const who=$('#op-grant-who');const scope=$('#op-grant-scope');
     const taskEl=$('#op-grant-task');const okEl=$('#op-grant-longterm-ok');
     try{
@@ -162,15 +164,17 @@ function mount(){
   b.onclick=()=>{p.hidden=false;render();};
   window.addEventListener('languagechange-ui',()=>{shell();if(!p.hidden)render();});
   function bindFileButtons(){
-  p.querySelector('#op-export').onclick=async()=>{
+  p.querySelector('#op-export').onclick=async ev=>{
+    ev.target.disabled=true;
     try{
       const path=await call('cmd_pick_ontology_export_destination');
       if(!path){setNote(T('已取消导出。'));return;}
       setNote(T('导出中…'));
       setNote(String(await call('cmd_export_ontology',{path})));
-    }catch(e){setNote(T('导出失败：')+HE(e));}
+    }catch(e){setNote(T('导出失败：')+HE(e));}finally{ev.target.disabled=false;}
   };
-  p.querySelector('#op-import').onclick=async()=>{
+  p.querySelector('#op-import').onclick=async ev=>{
+    ev.target.disabled=true;
     try{
       const path=await call('cmd_pick_ontology_import_source');
       if(!path){setNote(T('已取消导入。'));return;}
@@ -179,7 +183,7 @@ function mount(){
       showConfirm(T('导入「{name}」？里面有 {n} 条记忆，其中 {o} 条会覆盖你现在的，{a} 条是新增。导入前会先帮你留一份现在的备份，不满意能退回来。')
         .replace('{name}',name).replace('{n}',preview.nodes).replace('{o}',preview.overwrite_nodes).replace('{a}',preview.new_nodes),
         {kind:'import',path,label:name});
-    }catch(e){setNote(T('导入失败：')+HE(e));}
+    }catch(e){setNote(T('导入失败：')+HE(e));}finally{ev.target.disabled=false;}
   };
   }
   shell();

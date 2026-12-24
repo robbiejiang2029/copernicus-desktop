@@ -2,6 +2,8 @@
 (function(){
 const $=s=>document.querySelector(s);const T=s=>typeof uiText==='function'?uiText(s):s;const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 async function g(c,a){try{return await invoke(c,a)}catch(e){return null}}
+// 保存类命令成功也回空，g() 的 null 分不清成败，必须直调判错，失败不许报已保存。
+async function call(c,a){try{await invoke(c,a);return true}catch(e){return false}}
 const KEY='copernicus-night-settle';
 function cfg(){try{return JSON.parse(localStorage.getItem(KEY))||{on:true,hour:2}}catch(e){return{on:true,hour:2}}}
 function save(c){localStorage.setItem(KEY,JSON.stringify(c))}
@@ -31,9 +33,9 @@ async function render(){
  ${quota.map(q=>`<div class="b7-row"><span>${esc(q.name||q.agent||'Agent')}</span><span>${q.used}${q.limit!=null?' / '+q.limit+'（'+q.percent+'%）':T(' 次 · 未设上限')}${q.warning?T(' · 快用完了'):''}</span></div>`).join('')||'<p>'+T('还没有计量记录。用过模型之后，这里会显示真实用量，不估算。')+'</p>'}
  <p class="b7-muted">${T('计量真实读库；token 级费用计量接通前不显示金额，不估算冒充。')}</p></section>
  </div>`;
- $('#b7-toggle').onclick=async()=>{const v=!on;c.on=v;save(c);await g('cmd_set_nightly_config',{enabled:v,startHour:hour,endHour:(hour+5)%24});render();};
+ $('#b7-toggle').onclick=async ev=>{const v=!on;ev.target.disabled=true;const okSave=await call('cmd_set_nightly_config',{enabled:v,startHour:hour,endHour:(hour+5)%24});if(okSave){c.on=v;save(c);render();}else{ev.target.disabled=false;$('#b7-note').textContent=T('没保存成功，设置还是原来的。再试一次。');}};
  const run=document.createElement('button');run.textContent=T('现在沉淀一次');run.onclick=async()=>{run.disabled=true;run.textContent=T('沉淀中…');const r=await g('cmd_run_nightly_now');run.textContent=r?T('沉淀完成'):T('沉淀失败，看日志');setTimeout(render,1200);};$('#b7-note').before(run);
- $('#b7-hour').onchange=async e=>{c.hour=+e.target.value;save(c);await g('cmd_set_nightly_config',{enabled:on,startHour:c.hour,endHour:(c.hour+5)%24});$('#b7-note').textContent=T('已保存到后端：每天凌晨 {h} 点开始沉淀。').replace('{h}',c.hour);};
+ $('#b7-hour').onchange=async e=>{const h=+e.target.value;e.target.disabled=true;const okSave=await call('cmd_set_nightly_config',{enabled:on,startHour:h,endHour:(h+5)%24});e.target.disabled=false;if(okSave){c.hour=h;save(c);$('#b7-note').textContent=T('已保存到后端：每天凌晨 {h} 点开始沉淀。').replace('{h}',h);}else{e.target.value=String(hour);$('#b7-note').textContent=T('没保存成功，设置还是原来的。再试一次。');}};
 }
 function fabLabel(){return typeof uiText==='function'?uiText('夜里整理'):'夜里整理';}
 function mount(){if($('#b7-fab'))return;const b=document.createElement('button');b.id='b7-fab';b.textContent=fabLabel();

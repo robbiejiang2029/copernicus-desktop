@@ -49,7 +49,9 @@ vm.runInContext(code, context);
   assert.match(local.children[1].textContent, /本机/);
   assert.match(local.children[1].textContent, /已连接/);
   assert.match(local.children[2].textContent, /可用能力：/);
-  assert.match(local.children[2].textContent, /cli_execution/);
+  assert.match(local.children[2].textContent, /命令行执行/);
+  assert.doesNotMatch(local.children[1].textContent, /windows|x86_64/);
+  assert.match(local.children[1].textContent, /Windows/);
   assert.match(local.children[3].textContent, /最后在线：/);
   assert.equal(local.children.length, 4, '本机设备不应渲染移除按钮');
 

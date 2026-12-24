@@ -32,7 +32,7 @@ var TIERS = {
 function classifyTier(tier) {
   var info = TIERS[tier];
   if (info) return { label: T(info.label), canWrite: info.canWrite, scope: T(info.scope) };
-  return { label: T('未知档位（{tier}）').replace('{tier}', String(tier || T('空'))), canWrite: false, scope: T('档位不认识时按最严处理：不给写权限') };
+  return { label: T('未知档位'), canWrite: false, scope: T('档位不认识时按最严处理：不给写权限') };
 }
 // 一个 Agent 的目录边界：可写 / 只读 / 不限，全部来自后端真实登记，不编造路径。
 function boundaryForAdapter(a) {

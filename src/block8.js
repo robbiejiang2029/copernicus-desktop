@@ -9,7 +9,7 @@ async function render(){
  const state=Object.fromEntries(reviews.map(r=>[r.draft_id,r.state]));
  const feishu=channels.filter(c=>c.provider==='feishu'&&c.enabled);
  body.innerHTML=(feishu.length?'':'<p class="b8-muted">'+T('还没连接飞书：先在连接器里一次授权连接，秘书才能真发送。没连接前只生成草稿，不冒充已发送。')+'</p>')
- + (drafts.length?drafts.map(d=>`<section class="b8-card"><div class="b8-row"><strong>${esc(d.kind==='email'?T('邮件草稿'):T('日程建议'))}</strong><span>${esc(state[d.id]==='sent'?T('已发送'):state[d.id]==='ready'?T('审阅通过，可发送'):state[d.id]==='discarded'?T('已丢弃'):T('待审阅'))}</span></div>
+ + (drafts.length?drafts.map(d=>`<section class="b8-card"><div class="b8-row"><strong>${esc(d.kind==='email'?T('邮件草稿'):d.kind==='schedule'?T('日程建议'):T('秘书草稿'))}</strong><span>${esc(state[d.id]==='sent'?T('已发送'):state[d.id]==='ready'?T('审阅通过，可发送'):state[d.id]==='discarded'?T('已丢弃'):state[d.id]==null||state[d.id]===''?T('待审阅'):T('状态未知'))}</span></div>
  <p class="b8-pre">${esc(d.content)}</p>
  ${state[d.id]==='ready'&&feishu.length?`<div class="b8-row"><select id="ch-${d.id}">${feishu.map(c=>`<option value="${esc(c.id)}">${esc(c.name||T('飞书'))}</option>`).join('')}</select>
  <input id="to-${d.id}" placeholder="${esc(T('飞书群 chat_id（高级）'))}" autocomplete="off">
