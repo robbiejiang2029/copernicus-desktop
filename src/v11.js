@@ -116,10 +116,11 @@
 
     function openAgentEditor() {
       switchView('settings');
-      requestAnimationFrame(() => {
+      // 双 rAF：设置视图真正可见后再定位；同视图重复进入时 rAF 也可靠触发滚动
+      requestAnimationFrame(() => requestAnimationFrame(() => {
         document.getElementById('agents-section')?.scrollIntoView({ block: 'start' });
         document.getElementById('agent-name')?.focus({ preventScroll: true });
-      });
+      }));
     }
     function focusChatInput() {
       requestAnimationFrame(() => document.getElementById('chat-input')?.focus({ preventScroll: true }));
