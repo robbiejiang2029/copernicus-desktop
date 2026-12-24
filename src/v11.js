@@ -40,7 +40,7 @@
     const contacts = { agents: [], chats: [] };
     const toolRows = {};       // 有对应视图的行，选中态跟随 switchView
     const agentRows = [];      // 智能体/群聊行，点击后短暂高亮自身
-    let chatSubEl = null, todaySubEl = null, ontoSubEl = null;
+    let chatSubEl = null, todaySubEl = null, ontoSubEl = null, mailSubEl = null;
 
     function addRow(opts) {
       // opts: { group, view, avatar, avatarTool, name, sub, go, subEl(out) }
@@ -71,15 +71,22 @@
       const g = el('div', 'v11-group-label', T(key)); g.dataset.group = group;
       list.append(g); return g;
     }
+    // 组内小节标：多智能体下的「协作管理」「群组」，比组标低一级
+    function addSubLabel(key, group) {
+      const g = el('div', 'v11-group-label v11-sub-label', T(key)); g.dataset.group = group;
+      list.append(g); return g;
+    }
 
     function renderContacts() {
       list.textContent = '';
       agentRows.length = 0;
-      // 对话：和管家的对话是通讯录第一个实体；副文案放最近一句话（真消息，不是口号）
+      // ── 多智能体（Patchat）：对话 + 协作管理 + 群组 ──
+      addGroupLabel('多智能体', 'agents');
+      // 对话：和管家的对话是第一个实体；副文案放最近一句话（真消息，不是口号）
       addRow({ view: 'panel', avatar: '聊', name: '对话', go: () => switchView('panel'), subRef: n => { chatSubEl = n; } });
       refreshChatSub();
-      // 智能体：一行一个，头像取名字首字，副文案是职责（真实数据）
-      const agLabel = addGroupLabel('智能体', 'agents');
+      // 协作管理：智能体一行一个，头像取名字首字，副文案是职责（真实数据）
+      addSubLabel('协作管理', 'agents');
       if (!contacts.agents.length) {
         const emptyBtn = el('button', 'v11-empty', T('还没有智能体，点上面的 + 创建一个'));
         emptyBtn.dataset.group = 'agents';
@@ -91,16 +98,26 @@
             sub: trunc(a.responsibility, 22), go: () => { switchView('panel'); focusChatInput(); } });
         });
       }
-      // 群聊：有才显示分组，一行一个，副文案是轮次与状态（真实数据）
+      // 群组：有才显示小节，一行一个，副文案是轮次与状态（真实数据）
       if (contacts.chats.length) {
-        addGroupLabel('群聊', 'chats');
+        addSubLabel('群组', 'chats');
         contacts.chats.forEach(c => {
           addRow({ group: 'chats', avatar: '群', name: trunc(c.goal, 20),
             sub: T('第') + c.round + T('轮 · ') + (c.status === 'ended' ? T('已结束') : T('进行中')),
             go: () => { switchView('panel'); openGroupChatById(c.id); } });
         });
       }
-      // 常用：页面与工具，不再冒充联系人（不置顶；工具头像用灰底，和「人」区分开）
+      // ── 邮箱智能：秘书草稿真实能力（写/排/审），落点全在右栏秘书表单 ──
+      addGroupLabel('邮箱智能', 'mail');
+      addRow({ group: 'mail', avatar: '邮', avatarTool: true, name: '帮我写邮件',
+        go: () => openSecretaryDraft('email') });
+      addRow({ group: 'mail', avatar: '排', avatarTool: true, name: '排日程',
+        go: () => openSecretaryDraft('schedule') });
+      // 草稿箱：副文案是真实草稿数（读不到就留空，不编数字）
+      addRow({ group: 'mail', avatar: '箱', avatarTool: true, name: '草稿箱',
+        go: () => openSecretaryDraft('drafts'), subRef: n => { mailSubEl = n; } });
+      refreshMailSub();
+      // ── 常用：页面与工具，不再冒充联系人（不置顶；工具头像用灰底，和「人」区分开） ──
       addGroupLabel('常用', 'tools');
       addRow({ group: 'tools', view: 'today', avatar: '今', avatarTool: true, name: '今天',
         go: () => switchView('today'), subRef: n => { todaySubEl = n; } });
@@ -128,17 +145,26 @@
     function openGroupChatById(id) {
       if (typeof window.openGroupChat === 'function') window.openGroupChat(id);
     }
-    // 对话快捷动作（帮我写邮件/排日程）的真实落点：右栏秘书草稿表单。
-    // 右栏收起先展开；折叠组打开、类型选中、光标落到输入框——一键可用，不再三层翻找。
+    // 邮箱智能三行的真实落点：右栏秘书草稿表单。
+    // 右栏收起先展开；写/排→选中类型并聚焦需求输入框；草稿箱→刷新并滚到草稿列表。
     function openSecretaryDraft(kind) {
       const kindSel = document.getElementById('secretary-kind');
       const fold = kindSel && kindSel.closest('details.panel-fold');
       if (!fold) return;
       if (app.classList.contains('right-collapsed')) setRight(true);
       fold.open = true;
-      if (kind) kindSel.value = kind;
-      fold.scrollIntoView({ block: 'start' });
-      document.getElementById('secretary-request')?.focus({ preventScroll: true });
+      if (kind === 'email' || kind === 'schedule') {
+        kindSel.value = kind;
+        fold.scrollIntoView({ block: 'start' });
+        document.getElementById('secretary-request')?.focus({ preventScroll: true });
+        return;
+      }
+      if (kind === 'drafts') {
+        if (typeof window.loadSecretaryDrafts === 'function') window.loadSecretaryDrafts();
+        refreshMailSub();
+        const draftsEl = document.getElementById('secretary-drafts');
+        if (draftsEl) draftsEl.scrollIntoView({ block: 'nearest' });
+      }
     }
 
     // 副文案一律真实数据：读不到就留空，不编口号
@@ -166,9 +192,21 @@
         ontoSubEl.textContent = n ? tpl('{n} 条资料', { n }) : '';
       } catch (_) { ontoSubEl.textContent = ''; }
     }
+    // 草稿箱副文案：真实草稿数（后端 limit 30，超出按 30+ 计，不虚报）
+    async function refreshMailSub() {
+      if (!mailSubEl) return;
+      try {
+        const drafts = await invoke('cmd_list_secretary_drafts');
+        const n = Array.isArray(drafts) ? drafts.length : 0;
+        mailSubEl.textContent = n ? tpl('{n} 份草稿', { n }) : '';
+      } catch (_) { mailSubEl.textContent = ''; }
+    }
 
     // 智能体/群聊数据变化（设置里保存/删除、群聊开新局）→ 左栏跟着长
     document.addEventListener('copernicus:contacts-changed', loadContacts);
+    // 草稿箱数跟随草稿列表变化（生成/审阅都在 #secretary-drafts 里发生）
+    const draftsBox = document.getElementById('secretary-drafts');
+    if (draftsBox) new MutationObserver(refreshMailSub).observe(draftsBox, { childList: true });
     async function loadContacts() {
       const space = (typeof agentSpace === 'function' ? agentSpace() : 'work');
       try { contacts.agents = (await invoke('cmd_list_smart_agents', { space })) || []; } catch (_) { contacts.agents = []; }

@@ -57,4 +57,29 @@ ok(/id="secretary-kind"/.test(html) && /id="secretary-request"/.test(html) &&
     `languages.js 键「${k}」恰好 7 个非空译文`);
 });
 
+// ── 左栏 IA（用户定版）：通讯 = 多智能体（对话+协作管理+群组）+ 邮箱智能 + 常用 ──
+ok(/addGroupLabel\('多智能体', 'agents'\)/.test(v11), '左栏第一大块「多智能体」组标');
+ok(/addSubLabel\('协作管理', 'agents'\)/.test(v11), '协作管理小节标（智能体列表）');
+ok(/addSubLabel\('群组', 'chats'\)/.test(v11), '群组小节标（群聊列表）');
+ok(/addGroupLabel\('邮箱智能', 'mail'\)/.test(v11), '左栏第二大块「邮箱智能」组标');
+ok(/name: '帮我写邮件',\s*\n\s*go: \(\) => openSecretaryDraft\('email'\)/.test(v11),
+  '邮箱智能·帮我写邮件行落点真实');
+ok(/name: '排日程',\s*\n\s*go: \(\) => openSecretaryDraft\('schedule'\)/.test(v11),
+  '邮箱智能·排日程行落点真实');
+ok(/name: '草稿箱',/.test(v11) && /openSecretaryDraft\('drafts'\)/.test(v11),
+  '邮箱智能·草稿箱行落点真实');
+ok(/refreshMailSub/.test(v11) && /cmd_list_secretary_drafts/.test(v11) &&
+   /tpl\('\{n\} 份草稿', \{ n \}\)/.test(v11),
+  '草稿箱副文案是真实草稿数（后端命令，读不到留空）');
+ok(/kind === 'drafts'/.test(v11) && /window\.loadSecretaryDrafts/.test(v11),
+  '草稿箱落点刷新真实草稿列表');
+ok(/MutationObserver\(refreshMailSub\)/.test(v11),
+  '草稿数跟随草稿列表变化（生成/审阅即时联动）');
+ok(/v11-sub-label\{/.test(read('src/v11.css')), '小节标有降一级的视觉样式');
+['多智能体', '协作管理', '群组', '邮箱智能', '草稿箱', '{n} 份草稿'].forEach(k => {
+  const v = translations[k];
+  ok(Array.isArray(v) && v.length === 7 && v.every(x => typeof x === 'string' && x.trim()),
+    `languages.js 键「${k}」恰好 7 个非空译文`);
+});
+
 console.log(`\n${passed} checks passed`);

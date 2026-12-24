@@ -25,6 +25,7 @@
 .v11-badge{background:var(--danger);color:#fff;border-radius:99px;min-width:18px;height:18px;font-size:11px;display:none;align-items:center;justify-content:center;padding:0 5px}
 .v11-badge.show{display:inline-flex}
 .v11-group-label{font-size:11px;color:var(--muted);font-weight:700;padding:12px 8px 4px}
+.v11-sub-label{font-size:10px;font-weight:600;padding:6px 8px 2px 20px}
 /* 右栏里的旧入口堆：静态竖排，不再悬浮 */
 #v11-right #fab-dock{position:static!important;transform:none!important;display:flex;flex-direction:column;align-items:stretch;gap:6px;background:transparent;border:0;box-shadow:none;padding:0;margin-top:8px}
 #v11-right #fab-dock button{width:100%;text-align:left}
