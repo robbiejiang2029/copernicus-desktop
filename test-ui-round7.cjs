@@ -75,7 +75,7 @@ for (const label of ['等我拍板', '帮我写邮件 · 排日程', '几个助�
 }
 assert(!sidebar.includes('连接器成果') && !sidebar.includes('智能体群聊')
   && !sidebar.includes('延后更新') && !sidebar.includes('最近审计'), 'sidebar jargon gone');
-assert((sidebar.match(/<details class="panel-fold">/g) || []).length >= 7, 'sidebar folded');
+assert((sidebar.match(/<details class="panel-fold/g) || []).length >= 7, 'sidebar folded');
 
 // 5) 报错人话：六轮漏网的原始 error 全部走 humanError；新规则齐全
 for (const raw of ["uiText('断开失败：')+error", 'error.textContent=config.last_error',

@@ -1,11 +1,14 @@
-// 1.1 极简三栏外壳（只开发不发布，版本号不动）：
-// 左栏通讯/多智能体（像微信，置顶磁盘清理+我的本体）· 中间任务区 ·
-// 右栏产出物固定贴右可折叠 · 右上角唯一设置入口 · 无底部 dock。
-// 只重组现有 DOM 与入口，不删功能：旧 dock 按钮收进右栏「更多功能」，
-// 清理从设置折叠组升为中间一屏，审批/任务/晨报等收进右栏。
+// 1.1 极简三栏外壳 v2（人化布局改造，依据 布局与交互问题清单_v1.1三栏_2026-12-24.md）：
+// 左栏是真的通讯录——智能体一行一个、群聊一行一个，对话/常用工具排前；
+// 启动首屏回到「今天」，磁盘清理降级为常用工具（不置顶、不冒充联系人）；
+// 待审批数角标移到右栏「等我拍板」标题旁，左栏不再借微信红点说治理的事；
+// 右栏更名「动态」，折叠展开状态记住；旧「全屏工作台」双外壳退役，v11 即唯一外壳。
+// 只重组现有 DOM 与入口，不删功能：旧 dock 按钮仍收进右栏「更多功能」。
 (function () {
   const T = s => (typeof uiText === 'function' ? uiText(s) : s);
+  const tpl = (s, vars) => { let o = T(s); Object.keys(vars || {}).forEach(k => { o = o.split('{' + k + '}').join(String(vars[k])); }); return o; };
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const trunc = (s, n) => (s && s.length > n ? s.slice(0, n) + '…' : (s || ''));
 
   function build() {
     const app = document.getElementById('app');
@@ -20,56 +23,170 @@
     [...app.children].forEach(n => { if (n !== topbar) center.append(n); });
     app.append(left, center, right);
 
-    // ── 左栏：搜索 + 置顶双核心 + 通讯/多智能体列表 + 单个「+」 ──
+    // ── 左栏头：通讯 + 「+」（加智能体，不再挂「新建任务」的羊头） ──
     const lh = el('div', 'v11-rail-head');
     const lt = el('span', null, T('通讯')); lt.id = 'v11-left-title';
-    const plus = el('button', 'v11-icon-btn', '+'); plus.title = T('新建任务');
-    plus.setAttribute('aria-label', T('新建任务'));
-    plus.onclick = () => { switchView('panel'); document.getElementById('chat-input')?.focus(); };
+    const plus = el('button', 'v11-icon-btn', '+'); plus.title = T('新建智能体');
+    plus.setAttribute('aria-label', T('新建智能体'));
+    plus.onclick = openAgentEditor;
     lh.append(lt, plus);
     const search = el('input'); search.id = 'v11-search'; search.type = 'search';
     search.placeholder = T('搜人、智能体、任务…');
     const list = el('div'); list.id = 'v11-conversations';
-    left.append(lh, search, list);
+    const searchEmpty = el('div', 'v11-search-empty'); searchEmpty.hidden = true;
+    left.append(lh, search, list, searchEmpty);
 
-    const entries = [
-      { id: 'cleaner', pin: true, avatar: '清', name: '磁盘清理', sub: '看空间、扫垃圾、一键清理', go: () => window.openCleaner() },
-      { id: 'library', pin: true, avatar: '体', name: '我的本体', sub: '它有多懂你，长到哪了', go: () => switchView('library') },
-      { id: 'today', avatar: '今', name: '今天', sub: '今天要做的事', go: () => switchView('today') },
-      { id: 'panel', avatar: '聊', name: '助手与多智能体', sub: '对话、派活、群聊协作', go: () => switchView('panel'), badge: true },
-    ];
-    const rows = {};
-    const rowParts = [];
-    let groupLabel = null;
-    for (const e of entries) {
-      if (e.id === 'today') { groupLabel = el('div', 'v11-group-label', T('通讯与任务')); list.append(groupLabel); }
-      const b = el('button', 'v11-conv'); b.dataset.view = e.id;
+    // ── 动态通讯录：数据来自真实后端（智能体/群聊），渲染成一行一个实体 ──
+    const contacts = { agents: [], chats: [] };
+    const toolRows = {};       // 有对应视图的行，选中态跟随 switchView
+    const agentRows = [];      // 智能体/群聊行，点击后短暂高亮自身
+    let chatSubEl = null, todaySubEl = null, ontoSubEl = null;
+
+    function addRow(opts) {
+      // opts: { group, view, avatar, avatarTool, name, sub, go, subEl(out) }
+      const b = el('button', 'v11-conv');
+      if (opts.group) b.dataset.group = opts.group;
+      if (opts.view) b.dataset.view = opts.view;
+      if (opts.avatar) {
+        const av = el('span', opts.avatarTool ? 'v11-avatar v11-avatar-tool' : 'v11-avatar', T(opts.avatar));
+        b.append(av);
+      }
       const main = el('span', 'v11-conv-main');
-      const name = el('span', 'v11-conv-name');
-      const nameLabel = el('span', null, T(e.name)); name.append(nameLabel);
-      let pin = null;
-      if (e.pin) { pin = el('span', 'v11-pin', T('置顶')); name.append(pin); }
-      const sub = el('span', 'v11-conv-sub', T(e.sub));
-      const avatar = el('span', 'v11-avatar', T(e.avatar));
-      main.append(name, sub);
-      b.append(avatar, main);
-      rowParts.push({ e, nameLabel, sub, avatar, pin });
-      if (e.badge) { const bd = el('span', 'v11-badge'); bd.id = 'v11-approval-badge'; b.append(bd); }
-      b.onclick = e.go;
-      rows[e.id] = b; list.append(b);
+      const name = el('span', 'v11-conv-name', T(opts.name));
+      const sub = el('span', 'v11-conv-sub');
+      if (opts.sub) sub.textContent = T(opts.sub);
+      main.append(name, sub); b.append(main);
+      if (opts.subRef) opts.subRef(sub);
+      b.onclick = () => {
+        if (!opts.view) { agentRows.forEach(r => r.classList.remove('active')); b.classList.add('active'); }
+        opts.go();
+      };
+      if (opts.view) toolRows[opts.view] = b;
+      else agentRows.push(b);
+      list.append(b);
+      return b;
     }
-    search.oninput = () => {
-      const q = search.value.trim().toLowerCase();
-      list.querySelectorAll('.v11-conv').forEach(r => {
-        r.style.display = !q || r.textContent.toLowerCase().includes(q) ? '' : 'none';
-      });
-    };
 
-    // ── 右栏：产出物，固定贴右、可折叠成竖条 ──
+    function addGroupLabel(key, group) {
+      const g = el('div', 'v11-group-label', T(key)); g.dataset.group = group;
+      list.append(g); return g;
+    }
+
+    function renderContacts() {
+      list.textContent = '';
+      agentRows.length = 0;
+      // 对话：和管家的对话是通讯录第一个实体；副文案放最近一句话（真消息，不是口号）
+      addRow({ view: 'panel', avatar: '聊', name: '对话', go: () => switchView('panel'), subRef: n => { chatSubEl = n; } });
+      refreshChatSub();
+      // 智能体：一行一个，头像取名字首字，副文案是职责（真实数据）
+      const agLabel = addGroupLabel('智能体', 'agents');
+      if (!contacts.agents.length) {
+        const emptyBtn = el('button', 'v11-empty', T('还没有智能体，点上面的 + 创建一个'));
+        emptyBtn.dataset.group = 'agents';
+        emptyBtn.onclick = openAgentEditor;
+        list.append(emptyBtn);
+      } else {
+        contacts.agents.forEach(a => {
+          addRow({ group: 'agents', avatar: (a.name || '?').slice(0, 1), name: a.name,
+            sub: trunc(a.responsibility, 22), go: () => { switchView('panel'); focusChatInput(); } });
+        });
+      }
+      // 群聊：有才显示分组，一行一个，副文案是轮次与状态（真实数据）
+      if (contacts.chats.length) {
+        addGroupLabel('群聊', 'chats');
+        contacts.chats.forEach(c => {
+          addRow({ group: 'chats', avatar: '群', name: trunc(c.goal, 20),
+            sub: T('第') + c.round + T('轮 · ') + (c.status === 'ended' ? T('已结束') : T('进行中')),
+            go: () => { switchView('panel'); openGroupChatById(c.id); } });
+        });
+      }
+      // 常用：页面与工具，不再冒充联系人（不置顶；工具头像用灰底，和「人」区分开）
+      addGroupLabel('常用', 'tools');
+      addRow({ group: 'tools', view: 'today', avatar: '今', avatarTool: true, name: '今天',
+        go: () => switchView('today'), subRef: n => { todaySubEl = n; } });
+      refreshTodaySub();
+      addRow({ group: 'tools', view: 'library', avatar: '体', avatarTool: true, name: '我的本体',
+        go: () => switchView('library'), subRef: n => { ontoSubEl = n; } });
+      refreshOntologySub();
+      addRow({ group: 'tools', view: 'cleaner', avatar: '清', avatarTool: true, name: '磁盘清理',
+        go: () => window.openCleaner() });
+      paintActive();
+      applyFilter();
+    }
+
+    function openAgentEditor() {
+      switchView('settings');
+      requestAnimationFrame(() => {
+        document.getElementById('agents-section')?.scrollIntoView({ block: 'start' });
+        document.getElementById('agent-name')?.focus({ preventScroll: true });
+      });
+    }
+    function focusChatInput() {
+      requestAnimationFrame(() => document.getElementById('chat-input')?.focus({ preventScroll: true }));
+    }
+    function openGroupChatById(id) {
+      if (typeof window.openGroupChat === 'function') window.openGroupChat(id);
+    }
+
+    // 副文案一律真实数据：读不到就留空，不编口号
+    async function refreshChatSub() {
+      if (!chatSubEl) return;
+      try {
+        const msgs = await invoke('cmd_get_messages');
+        const last = Array.isArray(msgs) ? msgs[msgs.length - 1] : null;
+        chatSubEl.textContent = last && last.content ? trunc(String(last.content).replace(/\s+/g, ' ').trim(), 24) : '';
+      } catch (_) { chatSubEl.textContent = ''; }
+    }
+    async function refreshTodaySub() {
+      if (!todaySubEl) return;
+      try {
+        const r = await invoke('cmd_get_morning_report');
+        const n = Number(r && r.pending_approvals) || 0, m = Number(r && r.running_tasks) || 0;
+        todaySubEl.textContent = (n || m) ? tpl('{n} 待拍板 · {m} 进行中', { n, m }) : '';
+      } catch (_) { todaySubEl.textContent = ''; }
+    }
+    async function refreshOntologySub() {
+      if (!ontoSubEl) return;
+      try {
+        const s = await invoke('cmd_ontology_stats');
+        const n = Number(s && s.total) || 0;
+        ontoSubEl.textContent = n ? tpl('{n} 条资料', { n }) : '';
+      } catch (_) { ontoSubEl.textContent = ''; }
+    }
+
+    // 智能体/群聊数据变化（设置里保存/删除、群聊开新局）→ 左栏跟着长
+    document.addEventListener('copernicus:contacts-changed', loadContacts);
+    async function loadContacts() {
+      const space = (typeof agentSpace === 'function' ? agentSpace() : 'work');
+      try { contacts.agents = (await invoke('cmd_list_smart_agents', { space })) || []; } catch (_) { contacts.agents = []; }
+      try { contacts.chats = (await invoke('cmd_list_group_chats', { space })) || []; } catch (_) { contacts.chats = []; }
+      renderContacts();
+    }
+    loadContacts();
+
+    // 搜索接真数据：过滤的就是上面这些真实行；没结果给空态，不再整栏变白板
+    search.oninput = applyFilter;
+    function applyFilter() {
+      const q = search.value.trim().toLowerCase();
+      let visible = 0;
+      const groupHasVisible = {};
+      list.querySelectorAll('.v11-conv,.v11-empty').forEach(r => {
+        const hit = !q || r.textContent.toLowerCase().includes(q);
+        r.style.display = hit ? '' : 'none';
+        if (hit) { visible++; groupHasVisible[r.dataset.group] = true; }
+      });
+      list.querySelectorAll('.v11-group-label').forEach(g => {
+        g.style.display = groupHasVisible[g.dataset.group] ? '' : 'none';
+      });
+      searchEmpty.hidden = !(q && !visible);
+      if (!searchEmpty.hidden) searchEmpty.textContent = tpl('没找到「{q}」', { q: search.value.trim() });
+    }
+
+    // ── 右栏：动态（审批/任务/晨报/通知/工具），固定贴右、可折叠成竖条 ──
     const rh = el('div', 'v11-rail-head');
-    const rt = el('span', null, T('产出物')); rt.id = 'v11-right-title';
-    const toggle = el('button', 'v11-icon-btn', '›'); toggle.title = T('折叠产出物');
-    toggle.setAttribute('aria-label', T('折叠产出物'));
+    const rt = el('span', null, T('动态')); rt.id = 'v11-right-title';
+    const toggle = el('button', 'v11-icon-btn', '›'); toggle.title = T('折叠动态');
+    toggle.setAttribute('aria-label', T('折叠动态'));
     const setRight = open => {
       app.classList.toggle('right-collapsed', !open);
       app.classList.toggle('right-open', open);
@@ -87,6 +204,40 @@
     // 审批/任务进度/晨报/本体概览/审计：原 panel-sidebar 整体进右栏，不再占中间
     const sidebar = document.getElementById('panel-sidebar');
     if (sidebar) rbody.append(sidebar);
+
+    // 待审批数：角标搬到「等我拍板」标题旁——治理的事在治理的地方说，不借微信红点
+    const badge = el('span', 'v11-badge'); badge.id = 'v11-approval-badge';
+    const sidebarTitle = sidebar && sidebar.querySelector('.section-title');
+    if (sidebarTitle) sidebarTitle.append(badge);
+    const approvalList = document.getElementById('approval-list-panel');
+    if (approvalList && badge) {
+      const sync = () => {
+        const n = approvalList.querySelectorAll('[data-ok],button').length;
+        badge.textContent = n || '';
+        badge.classList.toggle('show', n > 0);
+      };
+      new MutationObserver(sync).observe(approvalList, { childList: true, subtree: true });
+      sync();
+    }
+
+    // 折叠组：展开状态记住（copernicus.v11.folds），首次默认展开任务进度与最近做过
+    if (sidebar) {
+      const foldsKey = 'copernicus.v11.folds';
+      const folds = [...sidebar.querySelectorAll('details.panel-fold')];
+      let foldState = null;
+      try { foldState = JSON.parse(localStorage.getItem(foldsKey) || 'null'); } catch (_) { foldState = null; }
+      const defaults = { 3: true, 5: true }; // 任务进度 / 最近做过什么
+      folds.forEach((d, i) => {
+        d.open = foldState ? !!foldState[i] : !!defaults[i];
+        d.addEventListener('toggle', () => {
+          try {
+            const cur = JSON.parse(localStorage.getItem(foldsKey) || '{}');
+            cur[i] = d.open; localStorage.setItem(foldsKey, JSON.stringify(cur));
+          } catch (_) {}
+        });
+      });
+    }
+
     // 旧底部 dock 的全部入口收进右栏折叠组（入口一个不少，不再悬浮堆叠）
     const more = el('details', 'v11-fold');
     const moreSummary = el('summary', null, T('更多功能'));
@@ -160,7 +311,7 @@
     const summary = document.getElementById('cleaner-scan-summary');
     if (summary) new MutationObserver(refreshOverview).observe(summary, { childList: true, characterData: true, subtree: true });
 
-    // openCleaner 改走中间清理屏（顶栏/dock/左栏置顶同一入口）
+    // openCleaner 改走中间清理屏（顶栏/dock/左栏常用同一入口）
     window.openCleaner = function () {
       switchView('cleaner');
       if (typeof loadCleanerStatus === 'function') loadCleanerStatus();
@@ -184,29 +335,49 @@
       settingsBody.prepend(sec);
     }
 
-    // 左栏选中态跟随中间视图；等我拍板红点跟随审批列表
+    // 双外壳退役：设置里「全屏工作台」卡片藏掉——v11 就是全屏外壳，不再给旧壳留门
+    const fsCard = document.getElementById('card-fullscreen');
+    if (fsCard) fsCard.style.display = 'none';
+
+    // 选中态跟随中间视图；fullscreen 一律落对话（旧工作台不再可达）
     const origSwitch = window.switchView;
-    let booted = false;
     window.switchView = function (v) {
-      // 启动首屏落清理（boot 的 today/fullscreen 只此一次改道，之后用户点哪去哪）
-      if (!booted && (v === 'today' || v === 'fullscreen')) { booted = true; v = 'cleaner'; }
-      else if (v !== 'cleaner') booted = true;
+      if (v === 'fullscreen') v = 'panel';
       origSwitch(v);
       if (v === 'cleaner') { if (typeof loadCleanerStatus === 'function') loadCleanerStatus(); refreshOverview(); }
-      Object.entries(rows).forEach(([id, r]) => r.classList.toggle('active', id === v));
+      paintActive(v);
     };
-    const approvalList = document.getElementById('approval-list-panel');
-    const badge = document.getElementById('v11-approval-badge');
-    if (approvalList && badge) {
-      const sync = () => {
-        const n = approvalList.querySelectorAll('[data-ok],button').length;
-        badge.textContent = n || '';
-        badge.classList.toggle('show', n > 0);
-      };
-      new MutationObserver(sync).observe(approvalList, { childList: true, subtree: true });
-      sync();
+    function paintActive(forced) {
+      const cur = document.querySelector('#v11-center > .view.active');
+      const v = forced || (cur && cur.id.startsWith('view-') ? cur.id.slice(5) : null);
+      Object.entries(toolRows).forEach(([id, r]) => r.classList.toggle('active', id === v));
     }
 
+    // 对话副文案跟随最新一条消息（真摘要，不编话术）
+    const chatBox = document.getElementById('chat-messages');
+    if (chatBox) new MutationObserver(refreshChatSub).observe(chatBox, { childList: true, subtree: true, characterData: true });
+
+    // 外壳静态标签切语言即时换：动态行整体重渲染（数据仍在，标签跟语言走）
+    const relabelShell = () => {
+      lt.textContent = T('通讯');
+      plus.title = T('新建智能体'); plus.setAttribute('aria-label', T('新建智能体'));
+      search.placeholder = T('搜人、智能体、任务…');
+      renderContacts();
+      rt.textContent = T('动态');
+      toggle.title = T('折叠动态'); toggle.setAttribute('aria-label', T('折叠动态'));
+      moreSummary.textContent = T('更多功能');
+      paintOverviewLabels();
+      if (settingsLangTitle) settingsLangTitle.textContent = T('语言与外观');
+      const onto = document.getElementById('v11-scan-ontology');
+      if (onto && onto.textContent) onto.textContent =
+        T('这次扫描认出的目录与文件已同步进本体，点左栏「我的本体」能看到它长了什么。');
+      refreshOverview();
+    };
+    window.addEventListener('languagechange-ui', () => {
+      relabelShell();
+      coreScreens.forEach(s => { try { if (s.ctl && s.ctl.destroy) s.ctl.destroy(); } catch (_) {} s.ctl = null; });
+      mountCore();
+    });
 
     // ── 双核心+日常对话做透：清理/本体/对话新一屏挂载，旧区收进折叠不删功能 ──
     const coreConfirm = msg => new Promise(res => {
@@ -240,37 +411,6 @@
       try { if (s.mod() && s.host) s.ctl = s.mod().mount(s.host, s.opts); } catch (_) { s.ctl = null; }
     });
     mountCore();
-    // 外壳静态标签（左/右栏、搜索、置顶行、概览、设置标题）切语言即时换，不用重启
-    const relabelShell = () => {
-      lt.textContent = T('通讯');
-      plus.title = T('新建任务'); plus.setAttribute('aria-label', T('新建任务'));
-      search.placeholder = T('搜人、智能体、任务…');
-      if (groupLabel) groupLabel.textContent = T('通讯与任务');
-      rowParts.forEach(r => {
-        r.nameLabel.textContent = T(r.e.name);
-        r.sub.textContent = T(r.e.sub);
-        r.avatar.textContent = T(r.e.avatar);
-        if (r.pin) r.pin.textContent = T('置顶');
-      });
-      rt.textContent = T('产出物');
-      toggle.title = T('折叠产出物'); toggle.setAttribute('aria-label', T('折叠产出物'));
-      moreSummary.textContent = T('更多功能');
-      paintOverviewLabels();
-      if (settingsLangTitle) settingsLangTitle.textContent = T('语言与外观');
-      const onto = document.getElementById('v11-scan-ontology');
-      if (onto && onto.textContent) onto.textContent =
-        T('这次扫描认出的目录与文件已同步进本体，点左栏「我的本体」能看到它长了什么。');
-      refreshOverview();
-    };
-    window.addEventListener('languagechange-ui', () => {
-      relabelShell();
-      folds.forEach(f => { f.summary.textContent = T(f.label); });
-      coreScreens.forEach(s => { try { if (s.ctl && s.ctl.destroy) s.ctl.destroy(); } catch (_) {} s.ctl = null; });
-      mountCore();
-    });
-
-    // 打开先落双核心第一主角：磁盘清理一屏
-    window.openCleaner();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', build);

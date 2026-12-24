@@ -508,8 +508,8 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
         </details>
         <!-- 原全屏工作台的内容收进对话页，复杂度留在系统内部，只保留一个对话入口 -->
         <details class="panel-fold"><summary>任务进度</summary><div id="panel-task-list"></div></details>
-        <details class="panel-fold"><summary>提醒与待办</summary><div id="panel-morning-report"></div></details>
-        <details class="panel-fold"><summary>我的资料概览</summary><div id="panel-ontology-stats"></div></details>
+        <details class="panel-fold"><summary>今天 · 提醒与待办</summary><div id="panel-morning-report"></div></details>
+        <details class="panel-fold" id="panel-ontology-fold"><summary>我的本体</summary><div id="panel-ontology-stats"></div><button class="btn" style="margin-top:6px" onclick="switchView('library')">打开我的本体</button></details>
         <details class="panel-fold"><summary>最近做过什么</summary><div id="panel-audit-log-list"></div></details>
       </div>
     </div>
@@ -4908,6 +4908,9 @@ async function loadSmartAgents() {
     smartAgentsCache = await invoke('cmd_list_smart_agents', { space });
   } catch (error) { smartAgentsCache = []; }
   renderSmartAgents();
+  // v11 左栏通讯录跟着长：智能体增删改后通知外壳重渲染。
+  // try 包住：node 沙盒里没有 CustomEvent，真窗口里必发。
+  try { document.dispatchEvent(new CustomEvent('copernicus:contacts-changed')); } catch (_) {}
 }
 
 // ── 群聊 ──
@@ -4929,6 +4932,8 @@ async function renderGroupChatList() {
   } catch (error) {
     list.innerHTML = '<p style="font-size:11px;color:var(--danger)">' + esc(humanError(error)) + '</p>';
   }
+  // v11 左栏群聊列表跟着长：群聊开新局/结束后通知外壳重渲染（node 沙盒无 CustomEvent，try 包住）
+  try { document.dispatchEvent(new CustomEvent('copernicus:contacts-changed')); } catch (_) {}
 }
 
 async function openGroupComposer() {

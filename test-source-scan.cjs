@@ -2,7 +2,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const html = fs.readFileSync(`${__dirname}/src/index.html`, 'utf8');
+// 读文件先 CRLF 归一化为 LF（铁律）：Windows 检出是 CRLF，下面的正则按 \n 写。
+const html = fs.readFileSync(`${__dirname}/src/index.html`, 'utf8').replace(/\r\n/g, '\n');
 const code = html.slice(html.indexOf('async function indexDirectory('), html.indexOf('async function removeIndexedRoot('));
 const element = () => ({
   style: {}, children: [], textContent: '', disabled: false,
