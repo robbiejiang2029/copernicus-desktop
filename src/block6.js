@@ -1,11 +1,14 @@
 // Block6 Orca P0: unified approval inbox, task workspace, annotation, quota, pairing port.
 (function(){
 const $=s=>document.querySelector(s);const T=s=>typeof uiText==='function'?uiText(s):s;const HE=e=>typeof humanError==='function'?humanError(e):String(e);const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const taskStatusLabel=s=>({pending:T('待处理'),running:T('正在处理'),waitapproval:T('等你确认'),wait_approval:T('等你确认'),done:T('已完成'),completed:T('已完成'),failed:T('未完成'),cancelled:T('已停止'),stopped:T('已停止'),paused:T('已暂停')}[s]||T('状态未知'));
+const riskLabel=r=>({L0:T('只查看'),L1:T('低风险'),L2:T('需要你确认'),L3:T('重要操作·二次确认')}[r]||T('风险未知'));
 async function g(c,a){try{return await invoke(c,a)}catch(e){return null}}
 function deadlineText(a){if(!a||!a.expires_at)return'';const t=new Date(a.expires_at);if(isNaN(t))return'';
  const now=new Date(),day=d=>d.getFullYear()+'-'+d.getMonth()+'-'+d.getDate();
  const hm=String(t.getHours()).padStart(2,'0')+':'+String(t.getMinutes()).padStart(2,'0');
  const when=day(t)===day(now)?T('今天')+' '+hm:(day(t)===day(new Date(now.getTime()+864e5))?T('明天')+' '+hm:T('{m}月{d}日 {hm}').replace('{m}',t.getMonth()+1).replace('{d}',t.getDate()).replace('{hm}',hm));
+ if(t-now<=0)return T('超时没答应，没做');
  return t-now<=10*60*1000?T('快到时间了：{time} 前不答应就不做了。').replace('{time}',when)
    :T('{time} 前你不答应，这件事就不做了。').replace('{time}',when);}
 async function render(){
@@ -13,13 +16,13 @@ async function render(){
  tasks=await g('cmd_get_tasks')||[],pair=await g('cmd_get_pairing_status');
  $('#b6-body').innerHTML=`<div class="b6-grid">
  <section class="b6-card"><h3>${T('统一审批箱')}</h3><p class="b6-muted">${T('要你拍板的事都在这儿。你不答应，助手就不会做。')}</p>
- ${inbox.length?inbox.map(a=>`<div class="b6-row"><span>[${esc(a.risk)}] ${esc(a.action)}<br><small>${esc(a.detail)}</small><br><small>${esc(deadlineText(a))}</small></span><span><button data-ok="${esc(a.id)}" data-double="${a.needs_double_confirm||a.risk==='L3'?1:0}">${T('批准')}</button> <button data-no="${esc(a.id)}">${T('拒绝')}</button></span></div>`).join(''):'<p>'+T('没有待拍板事项。')+'</p>'}
+ ${inbox.length?inbox.map(a=>`<div class="b6-row"><span>[${esc(riskLabel(a.risk))}] ${esc(a.action)}<br><small>${esc(a.detail)}</small><br><small>${esc(deadlineText(a))}</small></span><span><button data-ok="${esc(a.id)}" data-double="${a.needs_double_confirm||a.risk==='L3'?1:0}">${T('批准')}</button> <button data-no="${esc(a.id)}">${T('拒绝')}</button></span></div>`).join(''):'<p>'+T('没有待拍板事项。')+'</p>'}
  ${timedOut.length?`<p class="b6-muted">${T('你不在的时候，有 {n} 件事因为没等到你答应，已经不做了。').replace('{n}',timedOut.length)}</p>`+timedOut.map(a=>`<div class="b6-row"><span>${esc(a.action)}<br><small>${T('你没答应，这件事没做。')}</small></span><span><button data-reapply="${esc(a.id)}">${T('重新申请')}</button></span></div>`).join(''):''}</section>
  <section class="b6-card"><h3>${T('额度油表')}</h3>
  ${quota.length?quota.map(q=>`<div class="b6-row"><span>${esc(q.name||q.agent||'Agent')}</span><span>${q.used}${q.limit!=null?' / '+q.limit+T(' 次（{p}%）').replace('{p}',q.percent):T(' 次 · 未设上限')}${q.warning?T(' · 快用完了'):''}</span></div>${q.limit?`<div class="b6-bar"><i style="width:${Math.min(100,q.percent!=null?q.percent:Math.round(100*(+q.used||0)/q.limit))}%"></i></div>`:''}`).join(''):'<p>'+T('还没有 Agent 用量记录。派一次活之后，这里会显示用了多少、还剩多少。')+'</p>'}
  <p class="b6-muted">${T('后台任务默认限频防偷烧，用量真实读库。')}</p></section>
  <section class="b6-card"><h3>${T('任务隔离区 · 批注验收')}</h3>
- ${tasks.length?tasks.slice(0,10).map(t=>`<div class="b6-row"><span>${esc(t.title)}<br><small>${esc(t.status)}</small></span><span><button data-ws="${esc(t.id)}">${T('隔离区')}</button> <button data-acc="${esc(t.id)}">${T('批注接受')}</button> <button data-rej="${esc(t.id)}">${T('批注打回')}</button></span></div>`).join(''):'<p>'+T('还没有任务。在对话里派一件活，这里就能看它的隔离区并批注验收。')+'</p>'}
+ ${tasks.length?tasks.slice(0,10).map(t=>`<div class="b6-row"><span>${esc(t.title)}<br><small>${esc(taskStatusLabel(t.status))}</small></span><span><button data-ws="${esc(t.id)}">${T('隔离区')}</button> <button data-acc="${esc(t.id)}">${T('批注接受')}</button> <button data-rej="${esc(t.id)}">${T('批注打回')}</button></span></div>`).join(''):'<p>'+T('还没有任务。在对话里派一件活，这里就能看它的隔离区并批注验收。')+'</p>'}
  <p class="b6-muted" id="b6-note">${T('每任务独立目录互不污染；成果直接批注，不来回截图。')}</p></section>
  <section class="b6-card"><h3>${T('手机扫码配对')}</h3><p>${esc(pair?pair.note:T('状态未知'))}</p>
  <div class="b6-row"><button id="b6-pair">${T('生成配对码')}</button><button id="b6-revoke">${T('吊销')}</button></div>

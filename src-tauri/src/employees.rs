@@ -8,6 +8,7 @@ pub struct TaskItem {
     pub employee: String,
     pub status: TaskStatus,
     pub created_at: String,
+    pub updated_at: String,
     pub goal: Option<String>,
     pub paused: bool,
     pub artifact_path: Option<String>,

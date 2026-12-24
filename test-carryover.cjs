@@ -28,12 +28,12 @@ ok(today.includes('task.paused ?'), '暂停中状态如实标注');
 ok(today.includes("invoke('cmd_resume_task'"), '恢复走既有命令（原指令不变）');
 ok(today.includes("confirmInPage(uiText('恢复后任务将按原指令继续执行。继续？'))"), '恢复前一次确认（副作用授权，哲学⑥）');
 ok(today.includes("'任务已恢复，原指令不变'"), '成功提示复用既有文案');
-ok(today.includes("'恢复失败：'"), '失败如实展示');
+ok(today.includes("'继续失败：'"), '失败如实展示（继续任务语义，与恢复文件拆键）');
 ok(today.includes('refreshToday()'), '恢复后刷新今天页');
 ok(today.includes('messages,tasks,approvals,progress,carryover,nightly,connectors,cleaner]'), '拉取失败纳入统一失败态');
 
 // ③ i18n ×7
-const keys = ['之前没做完的事', '暂停中', '恢复后任务将按原指令继续执行。继续？', '恢复失败：'];
+const keys = ['之前没做完的事', '暂停中', '恢复后任务将按原指令继续执行。继续？', '继续失败：'];
 for (const k of keys) {
   const line = langs.split('\n').find(l => l.includes(`"${k}": [`));
   ok(!!line, `i18n 键存在：${k}`);

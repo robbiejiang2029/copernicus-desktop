@@ -9,6 +9,21 @@
 'use strict';
 var T = function (s) { return typeof uiText === 'function' ? uiText(s) : s; };
 var HE = function (e) { return typeof humanError === 'function' ? humanError(e) : String(e); };
+function riskLabel(r) {
+  return { L0: T('只查看'), L1: T('低风险'), L2: T('需要你确认'), L3: T('重要操作·二次确认') }[r] || T('风险未知');
+}
+function auditEventLabel(event) {
+  return {
+    approval_requested: T('请求审批'), approval_approved: T('审批通过'),
+    approval_rejected: T('审批拒绝'), approval_timeout_rejected: T('超时没答应，没做'),
+    approval_reapplied: T('重新申请'), memory_confirmed_fresh: T('确认记忆还对'),
+    memory_import_pending: T('搬来记忆等确认'), memory_import_accepted: T('存下搬来的记忆'),
+    memory_import_rejected: T('不要搬来的记忆'), access_grant_created: T('给助手授权'),
+    access_grant_revoked: T('收回授权'), access_grant_used: T('助手用了授权'),
+    access_grant_denied: T('没授权，已拒绝'), ontology_imported: T('导入本体'),
+    ontology_import_undone: T('撤销导入本体'), task_finished: T('任务结束'),
+  }[event] || T('操作记录');
+}
 var TIERS = {
   read_only:   { label: '只读',       canWrite: false, scope: '只能看，不能改任何文件；执行会被后端拒绝' },
   workspace:   { label: '授权目录内', canWrite: true,  scope: '只能改你授权的那个目录，目录外的目标路径会被后端拦下' },
@@ -215,7 +230,7 @@ function render(adapters, approvals, audits, err) {
     + (approvals.length ? approvals.map(function (a) {
         var danger = isDangerous(a);
         return '<div class="b9-agent' + (danger ? ' b9-agent-danger' : '') + '"><div class="b9-row"><strong>' + esc(a.action || T('待确认操作')) + '</strong>'
-          + '<span class="b9-tag' + (danger ? ' b9-danger' : '') + '">' + esc(a.risk || '') + (danger ? T(' 高风险，需二次确认') : '') + '</span></div>'
+          + '<span class="b9-tag' + (danger ? ' b9-danger' : '') + '">' + esc(riskLabel(a.risk)) + (danger && a.risk !== 'L3' ? T(' 高风险，需二次确认') : '') + '</span></div>'
           + '<p class="b9-muted">' + esc(a.employee || '') + ' · ' + esc(a.detail || '') + '</p>'
           + '<div class="b9-row"><button data-b9-approve="' + esc(a.id) + '">' + T('批准') + '</button>'
           + '<button class="b9-ghost" data-b9-reject="' + esc(a.id) + '">' + T('拒绝') + '</button></div>'
@@ -225,7 +240,7 @@ function render(adapters, approvals, audits, err) {
     + '</section>';
   html += '<section class="b9-card"><div class="b9-row"><h3>' + T('审计入口') + '</h3><button class="b9-ghost" id="b9s-refresh">' + T('刷新') + '</button></div>'
     + (audits.length ? audits.slice(0, 10).map(function (e) {
-        return '<div class="b9-row b9-audit"><span>' + esc(e.event) + ' · ' + esc(e.detail || '') + '</span><span class="b9-muted">' + esc(e.risk || '') + ' ' + esc(e.created_at || '') + '</span></div>';
+        return '<div class="b9-row b9-audit"><span>' + esc(auditEventLabel(e.event)) + ' · ' + esc(e.detail || '') + '</span><span class="b9-muted">' + esc(riskLabel(e.risk)) + ' ' + esc(e.created_at || '') + '</span></div>';
       }).join('')
       : '<p class="b9-muted">' + T('暂无审计记录，或审计读取失败（如上）。') + '</p>')
     + '<p class="b9-muted">' + T('完整审计在主界面「最近审计」里；这里是沙箱视角的快捷入口，只读展示，不改记录。') + '</p></section>';

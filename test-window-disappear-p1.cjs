@@ -8,5 +8,5 @@ assert(lib.includes('"quit"')&&lib.includes('app.exit(0)'),'tray quit path');
 assert(lib.includes('ensure_main_window'),'watchdog rebuild');
 assert(daemon.includes('pub fn ensure_main_window'),'ensure fn');
 assert(daemon.includes('WebviewWindowBuilder::from_config'),'rebuild from config');
-assert(daemon.includes('main 窗口缺失'),'log missing');
+assert(daemon.includes('main window missing, recreating from config'),'log missing');
 console.log('window-disappear-p1: 8/8');

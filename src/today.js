@@ -271,7 +271,7 @@ async function refreshToday() {
           showToast(uiText('任务已恢复，原指令不变'));
           await refreshToday();
         } catch (error) {
-          showToast(uiText('恢复失败：') + humanError(error));
+          showToast(uiText('继续失败：') + humanError(error));
         }
       };
       dayItems.append(button);

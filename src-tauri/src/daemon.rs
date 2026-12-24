@@ -5446,49 +5446,111 @@ pub fn activate_shell(handle: &AppHandle) {
     // 单实例/托盘回调可能不在主线程：窗口操作统一回主线程，
     // 否则收托盘时二次启动唤不回（第三轮 P2）、甚至窗口状态异常。
     let h = handle.clone();
-    if handle.run_on_main_thread(move || show_main(&h)).is_err() {
+    if let Err(e) = handle.run_on_main_thread(move || show_main(&h)) {
+        crate::log_window_event(&format!(
+            "activate_shell run_on_main_thread failed: {e}, showing directly"
+        ));
         show_main(handle);
     }
 }
 
 pub fn toggle_spotlight(handle: &AppHandle) {
+    // 快捷键按了没反应原失败全被吞掉，window.log
+    // 无据可查。失败留痕；is_visible 读不到如实记下，仍按用户按
+    // 快捷键想打开的意图尝试 show，不假装已判断出隐藏状态。
     if let Some(w) = handle.get_webview_window("spotlight") {
-        if w.is_visible().unwrap_or(false) {
-            w.hide().ok();
+        let visible = match w.is_visible() {
+            Ok(v) => v,
+            Err(e) => {
+                crate::log_window_event(&format!("spotlight is_visible failed: {e}"));
+                false
+            }
+        };
+        if visible {
+            if let Err(e) = w.hide() {
+                crate::log_window_event(&format!("spotlight hide failed: {e}"));
+            }
         } else {
-            w.center().ok();
-            w.show().ok();
-            w.set_focus().ok();
+            if let Err(e) = w.center() {
+                crate::log_window_event(&format!("spotlight center failed: {e}"));
+            }
+            if let Err(e) = w.show() {
+                crate::log_window_event(&format!("spotlight show failed: {e}"));
+            }
+            if let Err(e) = w.set_focus() {
+                crate::log_window_event(&format!("spotlight set_focus failed: {e}"));
+            }
         }
     } else {
+        crate::log_window_event("spotlight window missing, showing main instead");
         show_main(handle);
     }
 }
 
 pub fn ensure_main_window(handle: &AppHandle) {
     if let Some(w) = handle.get_webview_window("main") {
-        w.unminimize().ok();
-        w.show().ok();
-        w.set_focus().ok();
+        // show/set_focus 失败原全被 .ok() 吞掉：用户点托盘/二次启动
+        // 毫无反应，window.log 里也没有一行，无从定性（P1-C 干净
+        // 复验要靠这份日志区分唤回失败与外部重装顶掉）。
+        if let Err(e) = w.unminimize() {
+            crate::log_window_event(&format!("main window unminimize failed: {e}"));
+        }
+        if let Err(e) = w.show() {
+            crate::log_window_event(&format!("main window show failed: {e}"));
+        }
+        if let Err(e) = w.set_focus() {
+            crate::log_window_event(&format!("main window set_focus failed: {e}"));
+        }
+        match w.is_visible() {
+            Ok(true) => {
+                crate::log_window_event("main window shown (visible verified)");
+            }
+            Ok(false) => {
+                crate::log_window_event("main window show returned but still not visible");
+            }
+            Err(e) => {
+                crate::log_window_event(&format!("main window is_visible failed: {e}"));
+            }
+        }
         return;
     }
     // P1 主窗口静默消失：窗口对象缺失时旧 show_main 什么都不做，
     // 托盘/二次启动都唤不回。按配置重建，绝不静默失败。
-    eprintln!("[window] main 窗口缺失，按配置重建");
-    if let Some(cfg) = handle
+    // 重建结果必须进 window.log：Windows GUI 无控制台，eprintln 等于没记。
+    crate::log_window_event("main window missing, recreating from config");
+    let Some(cfg) = handle
         .config()
         .app
         .windows
         .iter()
         .find(|w| w.label == "main")
-    {
-        match tauri::WebviewWindowBuilder::from_config(handle, cfg).and_then(|b| b.build()) {
-            Ok(w) => {
-                w.show().ok();
-                w.set_focus().ok();
+    else {
+        crate::log_window_event("main window config missing, cannot recreate");
+        return;
+    };
+    match tauri::WebviewWindowBuilder::from_config(handle, cfg).and_then(|b| b.build()) {
+        Ok(w) => {
+            if let Err(e) = w.show() {
+                crate::log_window_event(&format!("recreated main window show failed: {e}"));
             }
-            Err(e) => eprintln!("[window] main 窗口重建失败: {e}"),
+            if let Err(e) = w.set_focus() {
+                crate::log_window_event(&format!("recreated main window set_focus failed: {e}"));
+            }
+            match w.is_visible() {
+                Ok(true) => {
+                    crate::log_window_event("main window recreated and shown (visible verified)");
+                }
+                Ok(false) => {
+                    crate::log_window_event("main window recreated but still not visible");
+                }
+                Err(e) => {
+                    crate::log_window_event(&format!(
+                        "recreated main window is_visible failed: {e}"
+                    ));
+                }
+            }
         }
+        Err(e) => crate::log_window_event(&format!("main window recreate failed: {e}")),
     }
 }
 
@@ -5719,7 +5781,25 @@ async fn run_task_model_step(
         let sys_prompt = employee_system_prompt(employee, assistant_mode);
         let execution = async {
             let daemon = app.state::<Daemon>();
-            let router = daemon.router.lock().await;
+            // 派活悬挂看门狗（第五轮实机）：模型通道被其他任务占满时，
+            // 排队等待也要有终态——等通道超过 5 分钟判失败并说清原因，
+            // 不让任务无声挂在「正在处理」。
+            let router =
+                match tokio::time::timeout(
+                    std::time::Duration::from_secs(300),
+                    daemon.router.lock(),
+                )
+                .await
+                {
+                    Ok(router) => router,
+                    Err(_) => {
+                        return (
+                        "timeout".to_string(),
+                        Err("模型通道一直被其他任务占用，等了 5 分钟还没轮到，已判失败，可重新派活"
+                            .to_string()),
+                    );
+                    }
+                };
             let history = [
                 ("system".into(), sys_prompt),
                 ("user".into(), prompt.clone()),
@@ -5764,9 +5844,30 @@ async fn check_model_available(
     risk: &RiskLevel,
 ) -> Result<(), String> {
     let daemon = app.state::<Daemon>();
-    let router = daemon.router.lock().await;
+    // 派活悬挂补漏（第五轮实机）：前置检查排队等模型通道同样要有终态，
+    // 不能在计划拆解的看门狗之前无声挂住（任务卡只剩「正在处理」）。
+    let router =
+        match tokio::time::timeout(std::time::Duration::from_secs(300), daemon.router.lock()).await
+        {
+            Ok(router) => router,
+            Err(_) => {
+                return Err(
+                    "模型通道一直被其他任务占用，等了 5 分钟还没轮到，已判失败，可重新派活"
+                        .to_string(),
+                );
+            }
+        };
     let history = [("user".to_string(), input.to_string())];
-    router.ensure_model_available(&history, risk.as_str()).await
+    // 探活本身也兜底：本机 AI 地址可达但不回话时不无限等。
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        router.ensure_model_available(&history, risk.as_str()),
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(_) => Err("检查 AI 模型是否可用超过 1 分钟无响应，已判失败，可重新派活".to_string()),
+    }
 }
 
 /// 任务落 failed 终态并通知界面（无模型等前置拒绝共用）：只改未终态任务，
@@ -5841,6 +5942,27 @@ fn spawn_task_execution(
                 return;
             }
         }
+        // 执行一开始先落进度（在无模型前置检查之前，检查排队时详情也不空白）（第五轮实机：计划没拆完前详情「暂无结果」，
+        // 用户分不清在跑还是挂死）：结果先写明正在拆解，updated_at 刷新，
+        // 界面据此显示已等待与无进展提示。
+        {
+            let daemon = app.state::<Daemon>();
+            let db = daemon.db.lock().unwrap();
+            let _ = db.execute(
+                "UPDATE tasks SET result=?1,updated_at=?2 WHERE id=?3 AND space=?4 AND status='running'",
+                rusqlite::params![
+                    "正在理解目标并拆解步骤…",
+                    chrono::Utc::now().to_rfc3339(),
+                    task_id,
+                    space
+                ],
+            );
+        }
+        app.emit(
+            "task-updated",
+            serde_json::json!({"id": task_id, "status": "running", "space": space}),
+        )
+        .ok();
         // 无模型前置检查（PR #22 P1）：审批等待后真正执行前再查一次，
         // 无可用模型直接落 failed 终态并诚实说明，不进计划/步骤转圈。
         if let Err(error) = check_model_available(&app, &input, &risk).await {
@@ -6284,8 +6406,10 @@ pub async fn cmd_submit_intent(app: AppHandle, input: String) -> Result<String, 
         let space = crate::brain::selected_ontology_space(&db);
         let assistant_mode = daemon.work_mode.lock().unwrap().clone();
         db.execute(
-            "INSERT INTO tasks(id,title,employee,status,created_at,updated_at,space,assistant_mode) VALUES(?1,?2,?3,?4,?5,?5,?6,?7)",
-            rusqlite::params![task_id, input, assigned_employee, status, now, space, assistant_mode],
+            // running 的任务建行即带进度文案：无模型前置检查排队期间
+            // 详情也不空白；等审批的任务不冒充已在拆解。
+            "INSERT INTO tasks(id,title,employee,status,created_at,updated_at,space,assistant_mode,result) VALUES(?1,?2,?3,?4,?5,?5,?6,?7,?8)",
+            rusqlite::params![task_id, input, assigned_employee, status, now, space, assistant_mode, if status == "running" { "正在理解目标并拆解步骤…" } else { "" }],
         ).map_err(|e| e.to_string())?;
         // 派活原文落对话历史（PR #22 P2）：切页/重开后回显仍在，
         // 不只靠前端乐观气泡（loadMessages 全量重绘会抹掉它）。
@@ -7429,7 +7553,7 @@ mod delete_task_tests {
 
 fn tasks_in_space(db: &Connection, space: &str, limit: i64) -> Result<Vec<TaskItem>, String> {
     let mut stmt = db.prepare(
-        "SELECT id,title,employee,status,created_at,goal,paused,artifact_path,artifact_kind FROM tasks WHERE space=?1 ORDER BY created_at DESC LIMIT ?2",
+        "SELECT id,title,employee,status,created_at,goal,paused,artifact_path,artifact_kind,updated_at FROM tasks WHERE space=?1 ORDER BY created_at DESC LIMIT ?2",
     ).map_err(|e| e.to_string())?;
     let items = stmt
         .query_map(rusqlite::params![space, limit], |r| {
@@ -7443,6 +7567,7 @@ fn tasks_in_space(db: &Connection, space: &str, limit: i64) -> Result<Vec<TaskIt
                 paused: r.get::<_, i64>(6)? != 0,
                 artifact_path: r.get(7)?,
                 artifact_kind: r.get(8)?,
+                updated_at: r.get(9)?,
             })
         })
         .map_err(|e| e.to_string())?
@@ -9020,7 +9145,7 @@ pub async fn cmd_resolve_approval(
                     )
                     .map_err(|e| e.to_string())?;
                 db.execute(
-                    "UPDATE tasks SET status='running',updated_at=?1 WHERE id=?2 AND space=?3",
+                    "UPDATE tasks SET status='running',paused=0,updated_at=?1 WHERE id=?2 AND space=?3",
                     rusqlite::params![now, task_id, space],
                 )
                 .map_err(|e| e.to_string())?;
@@ -9038,7 +9163,7 @@ pub async fn cmd_resolve_approval(
         } else {
             let daemon = app.state::<Daemon>();
             daemon.db.lock().unwrap().execute(
-                "UPDATE tasks SET status='failed',result='用户拒绝审批',updated_at=?1 WHERE id=?2 AND space=?3",
+                "UPDATE tasks SET status='failed',paused=0,result='用户拒绝审批',updated_at=?1 WHERE id=?2 AND space=?3",
                 rusqlite::params![now, task_id, space],
             ).map_err(|e| e.to_string())?;
         }
@@ -11195,7 +11320,7 @@ pub async fn cmd_get_morning_report(app: AppHandle) -> Result<MorningReport, Str
             )
             .unwrap_or(0);
         let mut stmt = db.prepare(
-            "SELECT id,title,employee,status,created_at,goal,paused,artifact_path,artifact_kind FROM tasks ORDER BY created_at DESC LIMIT 5",
+            "SELECT id,title,employee,status,created_at,goal,paused,artifact_path,artifact_kind,updated_at FROM tasks ORDER BY created_at DESC LIMIT 5",
         ).map_err(|e| e.to_string())?;
         let recent: Vec<TaskItem> = stmt
             .query_map([], |r| {
@@ -11209,6 +11334,7 @@ pub async fn cmd_get_morning_report(app: AppHandle) -> Result<MorningReport, Str
                     paused: r.get::<_, i64>(6)? != 0,
                     artifact_path: r.get(7)?,
                     artifact_kind: r.get(8)?,
+                    updated_at: r.get(9)?,
                 })
             })
             .map_err(|e| e.to_string())?
@@ -11280,6 +11406,7 @@ pub async fn cmd_get_day_carryover(app: AppHandle) -> Result<Vec<TaskItem>, Stri
                     paused: r.get::<_, i64>(6)? != 0,
                     artifact_path: r.get(7)?,
                     artifact_kind: r.get(8)?,
+                    updated_at: r.get(9)?,
                 },
                 r.get(9)?,
             ))

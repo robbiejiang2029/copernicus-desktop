@@ -21,8 +21,10 @@ ok(js.includes("cleanerView.append(cleanerSection)"), '清理搬出设置进中�
 ok(js.includes('v11-disk-bar') && js.includes('v11-safe-bytes') && js.includes('v11-confirm-bytes') && js.includes('v11-free-bytes'), '清理概览占用条+三数字卡');
 ok(js.includes("invoke('cmd_get_storage_status')"), '磁盘数字来自后端实测');
 ok(js.includes('扫描同时更新你的本体') && js.includes('loadOntologyStats'), '扫描同步本体');
-ok(js.includes("sec.append(el('h2', null, T('语言与外观')))"), '语言主题收进设置');
+ok(js.includes("settingsLangTitle = el('h2', null, T('语言与外观'))") && js.includes('sec.append(settingsLangTitle)'), '语言主题收进设置');
 ok(css.includes('#toast{bottom:auto!important;top:18px}'), 'toast 固定顶部');
 ok(!js.includes('alert(') && !js.includes('confirm('), '无原生弹窗');
 ok(js.includes("v = 'cleaner'"), '首屏落磁盘清理');
+ok(js.includes("addEventListener('languagechange-ui'") && js.includes('mountCore()') && js.includes('s.ctl.destroy()'), '切语言三屏销毁重挂不留旧语言');
+ok(js.includes('const relabelShell') && js.includes('relabelShell();') && js.includes('rowParts.forEach') && js.includes('paintOverviewLabels();'), '切语言外壳静态标签即时换不用重启');
 console.log(`v11 three-column: ${n}/${n} passed`);

@@ -141,14 +141,22 @@ pub async fn cmd_install_update(app: AppHandle) -> Result<(), String> {
         .await
         .map_err(|e| format!("检查更新失败：{e}"))?
         .ok_or("没有可安装的更新")?;
-    update
+    // 用户明确点了安装：放行正常退出，否则防静默消失的 ExitRequested
+    // 拦截会唤回窗口占住 exe，安装器替换不了文件。失败则收回放行。
+    crate::allow_explicit_quit();
+    let installed = update
         .download_and_install(
             |chunk, total| {
                 let _ = (chunk, total); // 总量未知时不冒充百分比；安装器自显进度
             },
             || {},
         )
-        .await
-        .map_err(|e| format!("下载或安装更新失败：{e}"))?;
-    Ok(())
+        .await;
+    if let Err(e) = installed {
+        crate::clear_explicit_quit();
+        return Err(format!("下载或安装更新失败：{e}"));
+    }
+    // Windows 上安装器接管时进程已退出、走不到这里；Mac 等平台替换完成
+    // 后必须主动重启，否则前端说「即将重启」而应用还跑着旧版。
+    app.restart();
 }

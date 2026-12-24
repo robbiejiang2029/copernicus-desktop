@@ -133,7 +133,8 @@ assert.match(backend, /auth_rejected=true; error=/);
 assert.match(connection, /ConnectionState::AuthorizationExpired,\r?\n\s*ConnectionState::Disconnected,\r?\n\s*\],\r?\n\s*ConnectionState::SystemRestricted/);
 assert.match(connection, /RecoveryAction::Reauthorize => "reauthorize"/);
 // 前端：独立状态标签（8 语言文案）+ 异常自动展开 + 总览恢复动作=编辑（重新填写凭证）
-assert.match(html, /config\.status === 'auth_failed' \? uiText\('凭证被拒绝，需重新连接'\)/);
+assert.match(html, /auth_failed: uiText\('凭证被拒绝，需重新连接'\)/);
+assert.match(html, /connectionStatusLabel\(config\.status, '仅认证通过'\)/);
 assert.match(html, /c\.status === 'error' \|\| c\.status === 'auth_failed'/);
 assert.match(html, /'authorization_expired', 'permission_changed', 'permission_limited'\]\.includes\(object\.state\)/);
 const authLanguages = fs.readFileSync(`${__dirname}/src/languages.js`, 'utf8');

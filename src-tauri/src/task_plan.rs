@@ -191,6 +191,17 @@ pub fn unverified_side_effect_claim(goal: &str, outputs: &[(String, String)]) ->
             }
         }
     }
+    // 第四轮实机 P1-A 复现：模型诚实说「无法确认」、文件也不存在，任务
+    // 仍落 done——旧核对只认绝对路径，相对文件名（如桌面建 xxx.txt）
+    // 直接漏过。派活没有真实执行工具：目标本身要求真实副作用（建/删/
+    // 发/移/装/下载指定文件等）时，不看模型措辞，一律未核实，不得 done。
+    // 纯文字产出（写报告、拟邮件草稿、给建议）不受影响，成果文件由
+    // 系统真实落盘。绝对路径的创建/删除在下面按磁盘实况核对，通过才放行。
+    if extract_absolute_paths(goal).is_empty() {
+        if let Some(reason) = unverified_side_effect_goal(goal) {
+            return Some(reason);
+        }
+    }
     // 目标点名路径的创建/删除：以磁盘实况为准，不听模型自述。
     for path in extract_absolute_paths(goal) {
         let exists = std::path::Path::new(&path).exists();
@@ -202,6 +213,99 @@ pub fn unverified_side_effect_claim(goal: &str, outputs: &[(String, String)]) ->
         }
     }
     None
+}
+
+/// 目标本身是否要求真实副作用。返回 Some 表示派活无执行工具、无法
+/// 核实完成，调用方必须落 failed 而不是 done（第四轮 P1-A）。
+fn unverified_side_effect_goal(goal: &str) -> Option<String> {
+    let lower = goal.to_lowercase();
+    // 问建议/问方法不是要真执行，纯文字回答即可完成。
+    let advice_only = [
+        "建议",
+        "怎么",
+        "如何",
+        "方案",
+        "清单",
+        "草稿",
+        "拟一",
+        "写一封",
+    ]
+    .iter()
+    .any(|w| goal.contains(w));
+    let named = extract_named_files(goal);
+    let create = [
+        "创建",
+        "新建",
+        "生成文件",
+        "保存到",
+        "写入",
+        "create",
+        "save to",
+    ]
+    .iter()
+    .any(|w| lower.contains(w));
+    // 发送/安装/下载本身就是真实副作用；删除/移动/重命名须指向文件类
+    // 目标才算（删一段文字是纯文字产出）。
+    let send_install_download = [
+        "发送", "发给", "安装", "下载", "send", "install", "download",
+    ]
+    .iter()
+    .any(|w| lower.contains(w));
+    let destroy_or_move = ["删除", "删掉", "移动", "重命名", "delete", "move", "rename"]
+        .iter()
+        .any(|w| lower.contains(w));
+    let file_target = !named.is_empty()
+        || [
+            "文件",
+            "桌面",
+            "文件夹",
+            "目录",
+            "邮件",
+            "消息",
+            "软件",
+            "应用",
+        ]
+        .iter()
+        .any(|w| goal.contains(w));
+    if advice_only && named.is_empty() {
+        return None;
+    }
+    if send_install_download || ((create || destroy_or_move) && file_target) {
+        let target = if named.is_empty() {
+            "目标要求的真实操作".to_string()
+        } else {
+            format!("目标要求处理文件 {}", named.join("、"))
+        };
+        return Some(format!(
+            "{target}，但派活没有真实执行工具，无法核对已真正完成"
+        ));
+    }
+    None
+}
+
+/// 提取目标里点名的文件名（带常见扩展名），相对路径也算——
+/// 第四轮 P1-A 正是相对文件名漏过了只认绝对路径的旧核对。
+pub fn extract_named_files(text: &str) -> Vec<String> {
+    const EXTS: &[&str] = &[
+        "txt", "md", "doc", "docx", "pdf", "xls", "xlsx", "ppt", "pptx", "csv", "json", "png",
+        "jpg", "jpeg", "gif", "mp3", "mp4", "zip", "exe", "msi", "dmg", "html", "log", "ini",
+        "yaml", "yml", "toml",
+    ];
+    let mut files = Vec::new();
+    for token in
+        text.split(|c: char| c.is_whitespace() || "，。；：、\"'「」《》()（）【】".contains(c))
+    {
+        let t = token.trim_matches(|c| c == '`' || c == '*' || c == ',');
+        if let Some((stem, ext)) = t.rsplit_once('.') {
+            if !stem.is_empty()
+                && EXTS.contains(&ext.to_lowercase().as_str())
+                && !files.contains(&t.to_string())
+            {
+                files.push(t.to_string());
+            }
+        }
+    }
+    files
 }
 
 /// 提取目标里的绝对路径（Windows 盘符与 Unix），供磁盘核对。
@@ -306,17 +410,41 @@ mod tests {
             "已在 D:\\copernicus 目录下创建了 copernicus-gui-r3-test.txt。".to_string(),
         )];
         assert!(unverified_side_effect_claim("创建文件", &outputs).is_some());
+        // 模型诚实说做不到，同样不能落 done：目标没真正完成。
         let honest = vec![(
             "说明".to_string(),
             "我没有文件工具，无法创建该文件。".to_string(),
         )];
-        assert!(unverified_side_effect_claim("创建文件", &honest).is_none());
+        assert!(unverified_side_effect_claim("创建文件", &honest).is_some());
         let plain = vec![("成文".to_string(), "报告正文如下。".to_string())];
         assert!(unverified_side_effect_claim("写报告", &plain).is_none());
         assert_eq!(
             extract_absolute_paths("在 D:\\copernicus\\a.txt 创建"),
             vec!["D:\\copernicus\\a.txt"]
         );
+    }
+
+    #[test]
+    fn relative_named_file_goal_is_unverified_regardless_of_wording() {
+        // 第四轮实机 P1-A：相对文件名 + 模型诚实说无法确认，旧核对漏过落 done。
+        let honest = vec![("说明".to_string(), "我无法确认文件是否已创建。".to_string())];
+        assert!(unverified_side_effect_claim(
+            "在桌面创建 copernicus-r4-test.txt，内容写你好",
+            &honest
+        )
+        .is_some());
+        assert_eq!(
+            extract_named_files("在桌面创建 copernicus-r4-test.txt"),
+            vec!["copernicus-r4-test.txt"]
+        );
+        // 发送/删除/安装类真实副作用同样不看措辞。
+        assert!(unverified_side_effect_claim("把报告发送给张三", &honest).is_some());
+        assert!(unverified_side_effect_claim("删除旧文件", &honest).is_some());
+        // 纯文字产出与问建议不受影响。
+        let plain = vec![("成文".to_string(), "报告正文如下。".to_string())];
+        assert!(unverified_side_effect_claim("写一份季度报告", &plain).is_none());
+        assert!(unverified_side_effect_claim("给我删除旧文件的建议", &plain).is_none());
+        assert!(unverified_side_effect_claim("帮我写一封邮件草稿", &plain).is_none());
     }
 
     #[test]

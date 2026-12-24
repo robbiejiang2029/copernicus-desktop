@@ -37,7 +37,8 @@
 .v11-disk-used{background:var(--accent)}
 .v11-disk-junk{background:#a1a1aa}
 .v11-disk-free{background:#e4e4e7}
-.v11-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}
+/* 数字卡按中间栏实际宽度排，不按窗口宽度：右栏展开时中间只剩约360px，固定3列会把数字挤碎 */
+.v11-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:14px 0}
 .v11-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px}
 .v11-card b{font-size:20px;display:block}
 .v11-card span{font-size:12px;color:var(--muted)}
@@ -55,5 +56,11 @@
   #app.v11,#app.v11.right-collapsed{grid-template-columns:64px minmax(0,1fr) 44px}
   #app.v11.right-open{grid-template-columns:64px minmax(0,1fr) 260px}
   #v11-search,.v11-conv-main,.v11-group-label,#v11-left-title{display:none}
-  .v11-cards{grid-template-columns:1fr}
+  /* 左栏只剩头像时审批红点改贴角上，不跟头像并排溢出64px栏宽 */
+  .v11-conv{position:relative;justify-content:center;padding:10px 4px}
+  .v11-badge{position:absolute;top:4px;right:4px}
 }
+.v11-confirm-bar{position:fixed;top:18px;left:50%;transform:translateX(-50%);z-index:9999;display:flex;flex-wrap:wrap;gap:10px;align-items:center;max-width:calc(100vw - 32px);box-sizing:border-box;overflow-wrap:anywhere;background:var(--surface,#fff);color:var(--text,#111);border:1px solid var(--border,#ddd);border-radius:12px;padding:10px 14px;box-shadow:0 8px 30px rgba(0,0,0,.18);font-size:13px}
+.v11-confirm-bar button{border:1px solid var(--border,#ddd);background:transparent;color:inherit;border-radius:8px;padding:5px 12px;cursor:pointer}
+.v11-confirm-bar .v11-confirm-ok{background:#111;color:#fff;border-color:#111}
+.v11-core-host{min-height:0}

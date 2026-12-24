@@ -25,6 +25,9 @@ const elements = {};
   // ---------- 1) 连接器保存即自动测试 ----------
   {
     const code = slice(
+      'async function testConnectorAndReport(config)',
+      'async function loadConnectionOverview()'
+    ) + slice(
       "document.getElementById('connector-editor').onsubmit",
       'function channelProviderLabel(provider)'
     );
@@ -52,7 +55,8 @@ const elements = {};
       },
       loadConnectorConfigs: () => refreshed.push('connectors'),
       loadConnectionOverview: () => refreshed.push('overview'),
-      showToast() {}
+      showToast() {},
+      humanError: e => String(e && e.message || e)
     });
     vm.runInContext(code, context);
 
@@ -99,7 +103,8 @@ const elements = {};
       },
       loadChannelConfigs: () => refreshed.push('channels'),
       loadConnectionOverview: () => refreshed.push('overview'),
-      showToast() {}
+      showToast() {},
+      humanError: e => String(e && e.message || e)
     });
     vm.runInContext(code, context);
 
@@ -135,7 +140,8 @@ const elements = {};
       },
       confirmInPage: async () => true,
       askInPage: async () => null,
-      showToast() {}
+      showToast() {},
+      humanError: e => String(e && e.message || e)
     });
     vm.runInContext(code, context);
 

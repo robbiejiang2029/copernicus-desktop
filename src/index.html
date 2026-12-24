@@ -344,6 +344,9 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
 <script src="preferences.js?v=1.0.0"></script>
 <link rel="stylesheet" href="foolproof.css?v=1.0.0">
 <link rel="stylesheet" href="v11.css?v=1.1-dev">
+<link rel="stylesheet" href="core-cleanup.css?v=1.1-dev">
+<link rel="stylesheet" href="core-ontology.css?v=1.1-dev">
+<link rel="stylesheet" href="core-chat.css?v=1.1-dev">
 <script src="foolproof.js?v=1.0.0"></script>
 <script src="connector-presets.js?v=1.0.0"></script>
 </head>
@@ -988,6 +991,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
       <span>当前版本 v</span><span id="version-gate-current"></span><span>，最低要求 v</span><span id="version-gate-min"></span>
     </div>
     <button class="btn btn-primary" id="btn-version-gate-install" onclick="installUpdateNow()">下载并安装</button>
+    <div id="version-gate-status" aria-live="polite" style="font-size:12px;color:var(--muted,#777);margin-top:12px;"></div>
     <div style="font-size:12px;color:var(--muted,#777);margin-top:12px;">更新完成后应用会自动重启。</div>
   </div>
 </div>
@@ -1051,8 +1055,8 @@ async function boot() {
       const result = await invoke('cmd_get_task_result', { id: update.id });
       const latestSpace = workMode === 'life' ? 'life' : 'work';
       if (seq !== taskUpdateSeq || latestSpace !== update.space || !result) return;
-      appendMessage('chat-messages', 'assistant', '【任务结果】\n' + result);
-      appendMessage('fs-chat-messages', 'assistant', '【任务结果】\n' + result);
+      appendMessage('chat-messages', 'assistant', uiText('【任务结果】') + '\n' + result);
+      appendMessage('fs-chat-messages', 'assistant', uiText('【任务结果】') + '\n' + result);
     } catch (error) {
       console.warn('task result is not available in the current space', error);
     }
@@ -1061,6 +1065,13 @@ async function boot() {
   // 第三轮实机 P1-B 审批断头：task-created 在审批入箱前发出，旧前端又不听
   // approval-needed，审批箱停在空态。入箱事件必须刷新并提示用户拍板。
   listen('approval-needed', () => { loadAll(); showToast(uiText('等我拍板')); });
+  // 审批超时清扫在后台落态：前端必须听 approval-timeout 刷新并明说，
+  // 否则卡片还挂着批准按钮，用户点了才知道已超时不做。
+  listen('approval-timeout', e => {
+    loadAll();
+    const n = (e.payload && e.payload.count) || 1;
+    showToast(uiText('有 {n} 件事因为没等到你答应，已经不做了，可在审批箱重新申请。').replace('{n}', n));
+  });
   listen('chat-execution-progress', e => {
     if (!activeExecution) return;
     const progress = e.payload || {};
@@ -1078,7 +1089,7 @@ async function boot() {
       document.getElementById('pause-index').style.display = '';
       result.textContent = uiText('正在查看文件夹内容；你可以继续使用其他功能。');
     } else if (progress.stage === 'processing' && progress.total) {
-      result.textContent = `正在整理资料：已检查 ${progress.processed} / ${progress.total} 项；你可以继续使用其他功能。`;
+      result.textContent = uiText('正在整理资料：已检查 {done} / {total} 项；你可以继续使用其他功能。').replace('{done}', () => progress.processed).replace('{total}', () => progress.total);
     }
   });
   // 语义索引自动增量更新：后台跑完一批/出错时如实刷新状态，不打断用户
@@ -1177,7 +1188,7 @@ async function previewPrivacy() {
   const target = document.getElementById('privacy-preview-result');
   try {
     const result = await invoke('cmd_preview_privacy', {message:document.getElementById('privacy-preview-input').value});
-    target.textContent = result.route === 'local' ? uiText('仅本地模型处理；本地不可用时不会转云端。') : `可走云端；检测到 ${result.redacted_items} 项需要脱敏。请人工核对未识别的敏感内容。`;
+    target.textContent = result.route === 'local' ? uiText('仅本地模型处理；本地不可用时不会转云端。') : uiText('可走云端；检测到 {n} 项需要脱敏。请人工核对未识别的敏感内容。').replace('{n}', () => result.redacted_items);
   } catch (error) { target.textContent = humanError(error); }
 }
 
@@ -1357,7 +1368,7 @@ async function loadConnectorInsights() {
       const item = document.createElement('article');
       item.className = 'task-item';
       const title = document.createElement('strong');
-      title.textContent = `${insight.kind === 'calendar' ? '日历' : '邮件'} · ${insight.title}`;
+      title.textContent = `${uiText(insight.kind === 'calendar' ? '日历' : '邮件')} · ${insight.title}`;
       const detail = document.createElement('div');
       detail.textContent = insight.detail;
       const source = document.createElement('small');
@@ -1383,6 +1394,22 @@ async function loadConnectorInsights() {
 
 function connectorKindLabel(kind) {
   return kind === 'calendar_ics' ? uiText('日历 · ICS') : uiText('邮箱 · EML');
+}
+// 连接状态人话：后端状态码（ready/empty/error…）绝不原样上屏，
+// 未知/空状态如实说状态未知，不回显英文原码。
+function connectionStatusLabel(status, readyKey) {
+  return {
+    ready: uiText(readyKey || '已连接'),
+    empty: uiText('连上了，没找到内容'),
+    synced: uiText('已同步'),
+    syncing: uiText('正在同步'),
+    not_tested: uiText('还没测试'),
+    permission_limited: uiText('已连接但缺权限'),
+    permission_changed: uiText('权限变了，需重新确认'),
+    auth_failed: uiText('凭证被拒绝，需重新连接'),
+    error: uiText('连接有问题'),
+    disconnected: uiText('已断开')
+  }[status] || uiText('状态未知');
 }
 async function chooseConnectorDirectory() {
   try {
@@ -1427,6 +1454,18 @@ const CONNECTION_STATE_LABELS = {
   unsupported_platform: '当前平台不支持',
   disconnected: '已断开'
 };
+// 未知状态不回显后端英文原码，傻瓜用户看不懂；如实说状态未知。
+function connectionStateLabel(state) {
+  return uiText(CONNECTION_STATE_LABELS[state] || '状态未知');
+}
+// 后端 scan_status 是中文原串（daemon.rs），非中文界面须走字典；
+// 白名单外的新串不原样上屏，如实说状态未知。
+const SCAN_STATUS_KEYS = ['待续扫描', '部分失败', '完成（含主动跳过）', '扫描完成', '状态未知'];
+function scanStatusLabel(status, complete) {
+  if (SCAN_STATUS_KEYS.includes(status)) return uiText(status);
+  if (status) return uiText('状态未知');
+  return uiText(complete ? '扫描完成' : '可继续扫描');
+}
 const CONNECTION_PRESET_LABELS = {
   local_ics: () => uiText('日历 · ICS'),
   local_eml: () => uiText('邮箱 · EML'),
@@ -1463,7 +1502,7 @@ async function loadPermissionCapabilities() {
       const card = document.createElement('article'); card.className = 'task-item';
       const title = document.createElement('strong'); title.textContent = uiText(capability.title_key);
       const meta = document.createElement('div');
-      meta.textContent = `${uiText(capability.purpose_key)} · ${uiText(capability.scope_key)} · ${uiText(CONNECTION_STATE_LABELS[capability.state] || capability.state)}`;
+      meta.textContent = `${uiText(capability.purpose_key)} · ${uiText(capability.scope_key)} · ${connectionStateLabel(capability.state)}`;
       card.append(title, meta);
       const detailKey = PERMISSION_DETAIL_KEYS[capability.detail_key];
       if (detailKey) {
@@ -1537,7 +1576,7 @@ async function loadDevices() {
       const card = document.createElement('article'); card.className = 'task-item';
       const title = document.createElement('strong'); title.textContent = device.name;
       const meta = document.createElement('div');
-      meta.textContent = `${device.platform} · ${device.arch}${device.is_local ? ' · ' + uiText('本机') : ''} · ${uiText(CONNECTION_STATE_LABELS[device.state] || device.state)}`;
+      meta.textContent = `${device.platform} · ${device.arch}${device.is_local ? ' · ' + uiText('本机') : ''} · ${connectionStateLabel(device.state)}`;
       card.append(title, meta);
       if (device.capabilities?.length) {
         const caps = document.createElement('div');
@@ -1571,6 +1610,9 @@ async function loadDevices() {
 }
 // Agent 三档权限稳定键 → 界面文案；职责与告警为稳定键，由 uiText 本地化。
 const AGENT_TIER_LABELS = { read_only: '只读', workspace: '授权目录内协作', full_access: '完全访问' };
+function agentTierLabel(tier) {
+  return uiText(AGENT_TIER_LABELS[tier] || '访问范围未知');
+}
 const AGENT_DETAIL_KEYS = {
   detail_agent_executable_missing: '适配器程序已失效，请重新登记；重新登记后可再次检测',
   detail_agent_workspace_missing: '工作区目录已失效，请重新登记；重新登记后可再次检测',
@@ -1597,7 +1639,7 @@ async function loadAgents() {
       const card = document.createElement('article'); card.className = 'task-item';
       const title = document.createElement('strong'); title.textContent = agent.name;
       const meta = document.createElement('div');
-      meta.textContent = `${uiText(CONNECTION_STATE_LABELS[agent.state] || agent.state)} · ${uiText(AGENT_TIER_LABELS[agent.tier] || agent.tier)}${agent.work_dir ? ' · ' + agent.work_dir : ''}`;
+      meta.textContent = `${connectionStateLabel(agent.state)} · ${agentTierLabel(agent.tier)}${agent.work_dir ? ' · ' + agent.work_dir : ''}`;
       card.append(title, meta);
       const role = document.createElement('div');
       role.textContent = uiText(agent.role_key);
@@ -1628,7 +1670,7 @@ async function loadAgents() {
       }
       if (agent.latest_task) {
         const latest = document.createElement('small');
-        latest.textContent = `${uiText('最近任务：')}${agent.latest_task.title} · ${agent.latest_task.status}`;
+        latest.textContent = `${uiText('最近任务：')}${agent.latest_task.title} · ${taskLabel(agent.latest_task.status)}`;
         card.append(latest);
       }
       const detailKey = AGENT_DETAIL_KEYS[agent.health_note_key];
@@ -1772,6 +1814,22 @@ async function showDetectedAgents(target) {
     target.append(card);
   }
 }
+// 连接器测试如实播报：后端 count=0 时 status=empty 仍返回成功，
+// 不能报「已连接」；测试抛错也不能零反馈（迷惑点）。返回测试后的配置，失败返回 null。
+async function testConnectorAndReport(config) {
+  try {
+    const tested = await invoke('cmd_test_connector_config', { id: config.id });
+    if (tested && tested.status === 'empty') {
+      showToast(`${config.name} ${uiText('文件夹能打开，但没找到日历/邮件文件，先确认选对了文件夹')}`);
+    } else {
+      showToast(`${config.name} ${uiText('已连接')}${tested && tested.item_count != null ? ` · ${tested.item_count} ${uiText('项')}` : ''}`);
+    }
+    return tested || { status: 'ready', item_count: null };
+  } catch (error) {
+    showToast(uiText('连接失败：') + humanError(error));
+    return { status: 'failed', error: humanError(error) };
+  }
+}
 async function loadConnectionOverview() {
   const target = document.getElementById('connection-overview');
   if (!target) return;
@@ -1788,7 +1846,7 @@ async function loadConnectionOverview() {
       const title = document.createElement('strong'); title.textContent = object.name;
       const state = document.createElement('div');
       const label = CONNECTION_PRESET_LABELS[object.preset_id]?.() || object.preset_id;
-      state.textContent = `${label} · ${object.space === 'life' ? uiText('生活') : uiText('工作')} · ${object.enabled ? uiText('已启用') : uiText('已停用')} · ${uiText(CONNECTION_STATE_LABELS[object.state] || object.state)}`;
+      state.textContent = `${label} · ${object.space === 'life' ? uiText('生活') : uiText('工作')} · ${object.enabled ? uiText('已启用') : uiText('已停用')} · ${connectionStateLabel(object.state)}`;
       card.append(title, state);
       // detail_key 是后端稳定键名，走八语言翻译；detail 是真实错误原文，直接透传。
       if (object.detail_key) {
@@ -1805,7 +1863,7 @@ async function loadConnectionOverview() {
       const connectorConfig = isConnector ? connectors.find(c => c.id === object.id) : undefined;
       const channelConfig = !isConnector ? channels.find(c => c.id === object.id) : undefined;
       if (connectorConfig && ['authorized', 'temporarily_failed'].includes(object.state)) {
-        button(uiText('测试'), async () => { await invoke('cmd_test_connector_config', { id: connectorConfig.id }); showToast(`${connectorConfig.name} ${uiText('已连接')}`); await Promise.all([loadConnectionOverview(), loadConnectorConfigs()]); });
+        button(uiText('测试'), async () => { await testConnectorAndReport(connectorConfig); await Promise.all([loadConnectionOverview(), loadConnectorConfigs()]); });
       } else if (connectorConfig && ['connectable', 'disconnected', 'not_detected'].includes(object.state)) {
         button(uiText('编辑'), () => editConnectorConfig(connectorConfig));
       } else if (channelConfig && ['authenticated_only', 'authorized', 'temporarily_failed'].includes(object.state)) {
@@ -1841,12 +1899,12 @@ async function loadConnectorConfigs() {
         const card = document.createElement('article'); card.className = 'task-item';
         const title = document.createElement('strong'); title.textContent = config.name;
         const status = document.createElement('div');
-        status.textContent = `${connectorKindLabel(config.kind)} · ${config.space === 'life' ? uiText('生活') : uiText('工作')} · ${config.enabled ? uiText('已启用') : uiText('已停用')} · ${config.item_count} 项 · ${config.status}`;
+        status.textContent = `${connectorKindLabel(config.kind)} · ${config.space === 'life' ? uiText('生活') : uiText('工作')} · ${config.enabled ? uiText('已启用') : uiText('已停用')} · ${config.item_count} ${uiText('项')} · ${connectionStatusLabel(config.status)}`;
         const path = document.createElement('small'); path.textContent = displayPath(config.path);
         const actions = document.createElement('div'); actions.className = 'row';
         const button = (label, action) => { const el=document.createElement('button'); el.className='btn'; el.textContent=label; el.onclick=action; actions.append(el); };
         button(uiText('编辑'), () => editConnectorConfig(config));
-        button(uiText('测试'), async () => { await invoke('cmd_test_connector_config',{id:config.id}); showToast(`${config.name} ${uiText('已连接')}`); await loadConnectorConfigs(); });
+        button(uiText('测试'), async () => { await testConnectorAndReport(config); await loadConnectorConfigs(); });
         button(uiText('同步'), async () => {
           if (!config.enabled) return showToast(uiText('请先启用此连接器'));
           // B8（信任线）：整理失败/被中止时不得标记已同步——状态必须说真话。
@@ -2084,12 +2142,13 @@ document.getElementById('connector-editor').onsubmit = async event => {
     result.textContent = uiText('已保存，正在自动测试…');
     document.getElementById('connector-id').value = saved.id;
     // 保存即自动测试，不用用户自己找测试按钮；结果如实展示。
-    try {
-      await invoke('cmd_test_connector_config',{id:saved.id});
-      showToast(`${config.name} ${uiText('已连接')}`);
+    const tested = await testConnectorAndReport({ id: saved.id, name: config.name });
+    if (tested.status === 'failed') {
+      result.textContent = `${uiText('已保存，但自动测试失败：')}${tested.error}`;
+    } else if (tested.status === 'empty') {
+      result.textContent = uiText('已保存，但没找到日历/邮件文件，先确认选对了文件夹');
+    } else {
       result.textContent = uiText('已保存并自动测试通过');
-    } catch (testError) {
-      result.textContent = `${uiText('已保存，但自动测试失败：')}${testError}`;
     }
     await Promise.all([loadConnectorConfigs(), loadConnectionOverview()]);
   } catch (error) { result.textContent = humanError(error); }
@@ -2264,7 +2323,7 @@ async function loadChannelConfigs() {
         const status=document.createElement('div');
         // 诚实状态：通道本版只有认证测试，没有数据同步——"ready"如实显示为仅认证通过；
         // "auth_failed"=凭证被第三方拒绝（成熟范式 reauthorization_required），重试无效需重新填写凭证。
-        status.textContent=`${channelProviderLabel(config.provider)} · ${config.space === 'life' ? uiText('生活') : uiText('工作')} · ${config.enabled ? uiText('已启用') : uiText('已停用')} · ${config.status === 'ready' ? uiText('仅认证通过') : config.status === 'permission_limited' ? uiText('已连接但缺权限') : config.status === 'auth_failed' ? uiText('凭证被拒绝，需重新连接') : config.status}`;
+        status.textContent=`${channelProviderLabel(config.provider)} · ${config.space === 'life' ? uiText('生活') : uiText('工作')} · ${config.enabled ? uiText('已启用') : uiText('已停用')} · ${connectionStatusLabel(config.status, '仅认证通过')}`;
         const account=document.createElement('small'); account.textContent=config.account_id;
         const actions=document.createElement('div'); actions.className='row';
         const button=(label,action)=>{const el=document.createElement('button');el.className='btn';el.textContent=label;el.onclick=action;actions.append(el);};
@@ -2499,10 +2558,10 @@ function auditEventLabel(event) {
     ontology_imported: uiText('导入本体'),
     ontology_import_undone: uiText('撤销导入本体'),
     task_finished: uiText('任务结束'),
-  }[event] || event;
+  }[event] || uiText('操作记录');
 }
 function riskLabel(risk) {
-  return {L0:uiText('只查看'),L1:uiText('低风险'),L2:uiText('需要你确认'),L3:uiText('重要操作·二次确认')}[risk] || risk;
+  return {L0:uiText('只查看'),L1:uiText('低风险'),L2:uiText('需要你确认'),L3:uiText('重要操作·二次确认')}[risk] || uiText('风险未知');
 }
 function approvalDeadlineText(a) {
   if (!a || !a.expires_at) return '';
@@ -2514,6 +2573,7 @@ function approvalDeadlineText(a) {
   const when = day(t) === day(now) ? uiText('今天') + ' ' + hm
     : day(t) === day(new Date(now.getTime() + 864e5)) ? uiText('明天') + ' ' + hm
     : (t.getMonth() + 1) + '/' + t.getDate() + ' ' + hm;
+  if (t - now <= 0) return uiText('超时没答应，没做');
   const key = t - now <= 10 * 60 * 1000 ? '快到时间了：{time} 前不答应就不做了。' : '{time} 前你不答应，这件事就不做了。';
   return uiText(key).replace('{time}', when);
 }
@@ -2591,6 +2651,21 @@ function renderInto(ids, html) {
     if (el) el.innerHTML = html;
   }
 }
+// 派活悬挂看门狗（第五轮实机）：running 任务卡显示已等待时长；updated_at
+// 超过 4 分钟没刷新（单步模型调用上限 3 分钟）明说可能卡住、给出停止重派
+// 的出路，不让用户对着「正在处理」干等。暂停中不提示。
+function taskWaitNote(t) {
+  if (!t || t.status !== 'running' || t.paused) return '';
+  const created = Date.parse(t.created_at);
+  if (!Number.isFinite(created)) return '';
+  const updated = Date.parse(t.updated_at || t.created_at);
+  const waitedMin = Math.floor((Date.now() - created) / 60000);
+  const staleMin = Number.isFinite(updated) ? Math.floor((Date.now() - updated) / 60000) : waitedMin;
+  if (staleMin >= 4) return uiText('已 {minutes} 分钟没有新进展，可能卡住了；可以点停止后重新派活').replace('{minutes}', () => String(staleMin));
+  if (waitedMin >= 1) return uiText('已等待 {minutes} 分钟').replace('{minutes}', () => String(waitedMin));
+  return '';
+}
+let taskWaitTimer = null;
 async function loadTasks() {
   const seq = ontologySpaceRefreshSeq;
   const [tasks, approvals] = await Promise.all([
@@ -2601,6 +2676,7 @@ async function loadTasks() {
   const approvalByTask = new Map((approvals || []).filter(a => a.task_id).map(a => [a.task_id, a]));
   const html = tasks.length ? tasks.map(t => {
     const active = ['pending','running','wait_approval','waitapproval'].includes(t.status);
+    const waitNote = taskWaitNote(t);
     return `
     <div class="task-item" style="cursor:pointer" data-task-id="${escAttr(t.id)}" onclick="showTaskResult(this.dataset.taskId)">
       <div class="row" style="justify-content:space-between">
@@ -2608,6 +2684,7 @@ async function loadTasks() {
         <span>${t.paused ? `<span class="tag tag-idle">${esc(uiText('暂停中'))}</span>` : ''}<span class="tag tag-${taskTagClass(t.status)}">${esc(taskLabel(t.status))}</span></span>
       </div>
       ${t.goal ? `<div class="task-meta" style="margin-top:4px">${esc(uiText('目标'))}：${esc(t.goal)}</div>` : ''}
+      ${waitNote ? `<div class="task-meta" style="margin-top:4px">${esc(waitNote)}</div>` : ''}
       <div class="row" style="justify-content:space-between;margin-top:4px">
         <span class="task-meta">${esc(fmtTime(t.created_at))} · ${esc(uiText('点击查看'))}</span>
         ${t.status === 'wait_approval' && approvalByTask.has(t.id) ? `<span>
@@ -2615,7 +2692,7 @@ async function loadTasks() {
           <button class="btn btn-reject" style="padding:2px 7px;font-size:10px" onclick="event.stopPropagation();resolve('${escAttr(approvalByTask.get(t.id).id)}',false,false)">✕ ${esc(uiText('拒绝'))}</button>
         </span>` : ''}
         ${active ? `<span>
-          <button class="btn btn-ghost" style="padding:2px 7px;font-size:10px" data-paused="${t.paused ? '1' : '0'}" onclick="pauseOrResumeTask(event,this.closest('.task-item').dataset.taskId,this.dataset.paused==='1')">${t.paused ? esc(uiText('恢复')) : esc(uiText('暂停'))}</button>
+          <button class="btn btn-ghost" style="padding:2px 7px;font-size:10px" data-paused="${t.paused ? '1' : '0'}" onclick="pauseOrResumeTask(event,this.closest('.task-item').dataset.taskId,this.dataset.paused==='1')">${t.paused ? esc(uiText('继续')) : esc(uiText('暂停'))}</button>
           <button class="btn btn-ghost" style="padding:2px 7px;font-size:10px" onclick="stopTask(event,this.closest('.task-item').dataset.taskId)">${esc(uiText('停止'))}</button>
           <button class="btn btn-ghost" style="padding:2px 7px;font-size:10px" onclick="takeoverTask(event,this.closest('.task-item').dataset.taskId)">${esc(uiText('接管'))}</button>
         </span>` : ''}
@@ -2624,12 +2701,21 @@ async function loadTasks() {
     </div>`;
   }).join('') : '<div class="empty-state">' + esc(uiText('还没有任务。在对话里说一句想做的事，就会开始。')) + '</div>';
   renderInto(['fs-task-list', 'panel-task-list'], html);
+  // 有 running 任务时每 15 秒刷新一次，已等待/无进展提示才走得动；
+  // 没有就停表，不空转。
+  const anyRunning = tasks.some(t => t.status === 'running' && !t.paused);
+  if (anyRunning && !taskWaitTimer && typeof setInterval === 'function') {
+    taskWaitTimer = setInterval(() => { loadTasks(); }, 15000);
+  } else if (!anyRunning && taskWaitTimer) {
+    clearInterval(taskWaitTimer);
+    taskWaitTimer = null;
+  }
 }
 function taskTagClass(s) {
   return {pending:'idle',running:'running',waitapproval:'waiting',wait_approval:'waiting',done:'ok',failed:'error',cancelled:'idle'}[s] || 'idle';
 }
 function taskLabel(s) {
-  return {pending:uiText('待处理'),running:uiText('正在处理'),waitapproval:uiText('等你确认'),wait_approval:uiText('等你确认'),done:uiText('已完成'),failed:uiText('未完成'),cancelled:uiText('已停止')}[s] || s;
+  return {pending:uiText('待处理'),running:uiText('正在处理'),waitapproval:uiText('等你确认'),wait_approval:uiText('等你确认'),done:uiText('已完成'),completed:uiText('已完成'),failed:uiText('未完成'),cancelled:uiText('已停止'),stopped:uiText('已停止'),paused:uiText('已暂停')}[s] || uiText('状态未知');
 }
 async function pauseOrResumeTask(event, id, paused) {
   event.stopPropagation();
@@ -2730,7 +2816,9 @@ async function showTaskResult(id) {
       lines.push(`${uiText('计划')}：`);
       detail.plan_steps.forEach((step, i) => lines.push(`${i + 1}. ${step}`));
     }
-    lines.push(detail.result || uiText('（暂无结果）'));
+    // 后端终态哨兵文案（拒绝/超时）走字典翻译，其余结果原文展示
+    const RESULT_SENTINELS = ['用户拒绝审批', '你没答应，这件事没做。可以重新申请。'];
+    lines.push(detail.result ? (RESULT_SENTINELS.includes(detail.result) ? uiText(detail.result) : detail.result) : uiText('（暂无结果）'));
     // 成果产物只展示真实路径文本：当前前端没有既有的“打开文件/显示在文件夹”执行路径，
     // 不提供假打开按钮（真实能力才进入产品界面）。
     if (detail.artifact_path) {
@@ -3017,7 +3105,7 @@ async function saveLocalModelConfig() {
   const result = document.getElementById('local-model-test-result');
   try {
     await invoke('cmd_set_local_model_config', { baseUrl, model });
-    result.textContent = `已保存：${model} · ${baseUrl}`;
+    result.textContent = uiText('已保存：{model} · {url}').replace('{model}', () => model).replace('{url}', () => baseUrl);
     result.style.color = 'var(--ok)';
   } catch (error) {
     result.textContent = humanError(error);
@@ -3047,7 +3135,7 @@ async function testLocalModel() {
       model: document.getElementById('ollama-model').value.trim(),
     });
     const status = await invoke('cmd_test_local_model_chat');
-    result.textContent = `连接正常 · ${status.model} · ${status.reply} · 已安装：${status.models.join('、')}`;
+    result.textContent = uiText('连接正常 · {model} · {reply} · 已安装：{models}').replace('{model}', () => status.model).replace('{reply}', () => status.reply).replace('{models}', () => status.models.join(', '));
     result.style.color = 'var(--ok)';
   } catch (error) {
     result.textContent = humanError(error);
@@ -3188,13 +3276,13 @@ async function loadIndexedRoots() {
       if (last) {
         const detail = document.createElement('div');
         detail.style.cssText = 'font-size:11px;color:var(--muted);overflow-wrap:anywhere;margin:2px 0 8px';
-        detail.textContent = `${coverage?.scan_status || (last.complete ? uiText('扫描完成') : uiText('可继续扫描'))} · 当前正文 ${coverage?.documents ?? last.parsed} 份 · 最近扫描新增 ${last.added || 0}、修改 ${last.changed || 0}、未变 ${last.unchanged || 0}、删除 ${last.deleted || 0} 项 · ${last.parsed} 份正文 / ${last.errors} 个错误 / ${last.skipped || 0} 项跳过 · 最近扫描 ${last.scanned_at}`;
+        detail.textContent = uiText('{status} · 当前正文 {docs} 份 · 最近扫描新增 {added}、修改 {changed}、未变 {unchanged}、删除 {deleted} 项 · {parsed} 份正文 / {errors} 个错误 / {skipped} 项跳过 · 最近扫描 {at}').replace('{status}', () => scanStatusLabel(coverage?.scan_status, last.complete)).replace('{docs}', () => coverage?.documents ?? last.parsed).replace('{added}', () => last.added || 0).replace('{changed}', () => last.changed || 0).replace('{unchanged}', () => last.unchanged || 0).replace('{deleted}', () => last.deleted || 0).replace('{parsed}', () => last.parsed).replace('{errors}', () => last.errors).replace('{skipped}', () => last.skipped || 0).replace('{at}', () => last.scanned_at);
         el.append(detail);
         if (last.errors) {
           const failures = await invoke('cmd_list_index_scan_failures', { root }).catch(() => []);
           const list = document.createElement('details');
           const summary = document.createElement('summary');
-          summary.textContent = `查看失败文件（最多显示 100 条）`;
+          summary.textContent = uiText('查看失败文件（最多显示 100 条）');
           list.append(summary);
           for (const failure of failures) {
             const line = document.createElement('div');
@@ -3222,7 +3310,7 @@ async function loadIndexedRoots() {
       if (!last && coverage) {
         const detail = document.createElement('div');
         detail.style.cssText = 'font-size:11px;color:var(--muted);overflow-wrap:anywhere;margin:2px 0 8px';
-        detail.textContent = `${coverage.scan_status} · 当前正文 ${coverage.documents} 份${coverage.last_scan ? ` · 最近扫描 ${coverage.last_scan}` : ''}`;
+        detail.textContent = uiText('{status} · 当前正文 {docs} 份').replace('{status}', () => scanStatusLabel(coverage.scan_status, coverage.complete)).replace('{docs}', () => coverage.documents) + (coverage.last_scan ? uiText(' · 最近扫描 {at}').replace('{at}', () => coverage.last_scan) : '');
         el.append(detail);
       }
     }
@@ -3231,7 +3319,7 @@ async function loadIndexedRoots() {
       const row = document.createElement('div');
       row.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:6px';
       const item = document.createElement('span');
-      item.textContent = `扫描未完成（可续跑）：${root}`;
+      item.textContent = uiText('扫描未完成（可续跑）：{root}').replace('{root}', () => root);
       item.style.cssText = 'overflow-wrap:anywhere;flex:1';
       row.append(item, sourceScanButton(root, true)); el.append(row);
     }
@@ -3276,7 +3364,7 @@ async function registerCliAdapter() {
   const allowedArgs = document.getElementById('cli-adapter-args').value.trim().split(/\s+/).filter(Boolean);
   try {
     const adapter = await invoke('cmd_register_cli_adapter', { name, executable, allowedArgs, workspace });
-    status.textContent = `已登记 ${adapter.name}。允许参数：${adapter.allowed_args.join(' ') || uiText('（仅无参数调用）')}`;
+    status.textContent = uiText('已登记 {name}。允许参数：{args}').replace('{name}', () => adapter.name).replace('{args}', () => adapter.allowed_args.join(' ') || uiText('（仅无参数调用）'));
     status.style.color = 'var(--ok)';
     await loadCliAdapters();
   } catch (error) { status.textContent = uiText('登记失败：') + humanError(error); status.style.color = 'var(--danger)'; }
@@ -3319,7 +3407,7 @@ async function loadIndexStatus() {
   const el = document.getElementById('index-status');
   try {
     const s = await invoke('cmd_index_status');
-    el.textContent = `已选 ${s.roots} 个目录 · 已读取 ${s.documents} 份正文 · ${s.pending_semantic_documents} 份待语义索引`;
+    el.textContent = uiText('已选 {roots} 个目录 · 已读取 {docs} 份正文 · {pending} 份待语义索引').replace('{roots}', () => s.roots).replace('{docs}', () => s.documents).replace('{pending}', () => s.pending_semantic_documents);
   } catch (error) { el.textContent = uiText('索引状态读取失败：') + humanError(error); }
 }
 function formatBytes(bytes) {
@@ -3419,8 +3507,8 @@ async function loadConnectorAutoscan() {
           btn.disabled = true;
           try {
             const saved = await invoke('cmd_save_connector_config', { config: { id:'', name:item.name, kind:item.kind, path:item.path, space:'work', enabled:true } });
-            await invoke('cmd_test_connector_config', { id: saved.id });
-            showToast(`${item.name} ${uiText('已连接')}`);
+            const tested = await testConnectorAndReport({ id: saved.id, name: item.name });
+            if (tested.status === 'failed' || tested.status === 'empty') btn.disabled = false;
             await Promise.all([loadConnectorConfigs(), loadConnectionOverview()]);
           } catch (error) { showToast(uiText('连接失败：') + humanError(error)); btn.disabled = false; }
         };
@@ -3632,7 +3720,7 @@ async function loadUsageMetrics() {  const el = document.getElementById('usage-m
     const days = (m.daily_interactions || []).map(day => `${day.date.slice(5)} ${day.count ? '●' : '○'}`).join('  ');
     const calls = m.local_calls_30 + m.cloud_calls_30;
     const ratio = calls ? `${Math.round(m.local_calls_30 / calls * 100)}%` : uiText('暂无数据');
-    el.textContent = `近 14 天活跃 ${m.active_days_14}/14 天 · 近 7 天完成 ${m.completed_tasks_7} 项任务\n近 30 天本地处理比例 ${ratio}（本地 ${m.local_calls_30} / 云端 ${m.cloud_calls_30} 次）\n${days}`;
+    el.textContent = uiText('近 14 天活跃 {active}/14 天 · 近 7 天完成 {done} 项任务\n近 30 天本地处理比例 {ratio}（本地 {local} / 云端 {cloud} 次）\n{days}').replace('{active}', () => m.active_days_14).replace('{done}', () => m.completed_tasks_7).replace('{ratio}', () => ratio).replace('{local}', () => m.local_calls_30).replace('{cloud}', () => m.cloud_calls_30).replace('{days}', () => days);
     el.style.whiteSpace = 'pre-wrap';
   } catch (error) { el.textContent = uiText('指标读取失败：') + humanError(error); }
 }
@@ -3688,7 +3776,7 @@ async function buildSemanticIndex() {
   button.disabled = true; status.textContent = uiText('正在准备按意思搜索的资料；可以重复继续，关闭应用后也能接着处理…');
   try {
     const result = await invoke('cmd_build_semantic_index');
-    status.textContent = `本轮整理 ${result.chunks} 段内容 · 已完成 ${result.completed_documents}/${result.total_documents} 份文件 · 还有 ${result.remaining_documents} 份${result.complete ? uiText(' · 全部完成') : uiText(' · 可再次点击继续')}`;
+    status.textContent = uiText('本轮整理 {chunks} 段内容 · 已完成 {done}/{total} 份文件 · 还有 {left} 份').replace('{chunks}', () => result.chunks).replace('{done}', () => result.completed_documents).replace('{total}', () => result.total_documents).replace('{left}', () => result.remaining_documents) + (result.complete ? uiText(' · 全部完成') : uiText(' · 可再次点击继续'));
     loadIndexStatus();
   }
   catch (error) { status.textContent = uiText('整理搜索资料失败：') + humanError(error); }
@@ -3715,7 +3803,7 @@ async function filterOntology(kind) {
   ontologyFilter = kind;
   const el = document.getElementById('ontology-browser');
   if (!el) return;
-  el.innerHTML = '<p style="font-size:11px;color:var(--muted)">加载中…</p>';
+  el.innerHTML = '<p style="font-size:11px;color:var(--muted)">' + esc(uiText('加载中…')) + '</p>';
   try {
     const nodes = await invoke('cmd_list_ontology', { kind: kind || null });
     if (refreshSeq !== ontologySpaceRefreshSeq) return;
@@ -3751,7 +3839,7 @@ async function showOntologyEvidence(nodeId) {
       review.dataset.nodeId = nodeId;
       review.dataset.label = selected.label;
       document.getElementById('ontology-undo-correction').style.display = selected.props?.original_label ? '' : 'none';
-      document.getElementById('ontology-review-status').textContent = `${reviewLabel(selected.props?.review_status)} · 置信度 ${Math.round((selected.props?.confidence ?? 0.5)*100)}%`;
+      document.getElementById('ontology-review-status').textContent = `${reviewLabel(selected.props?.review_status)} · ${uiText('置信度 {pct}%').replace('{pct}', () => Math.round((selected.props?.confidence ?? 0.5)*100))}`;
       reject.dataset.nodeId = nodeId;
       reject.dataset.label = selected.label;
       reject.style.display = '';
@@ -4003,7 +4091,7 @@ async function loadOntologyEdges() {
           const source = await invoke('cmd_get_ontology_relation_evidence', { edgeId: edge.id });
           if (refreshSeq !== ontologySpaceRefreshSeq) return;
           evidence.textContent = source
-            ? `${source.path}\n${source.excerpt}\n整理时间：${source.indexed_at}`
+            ? `${source.path}\n${source.excerpt}\n${uiText('整理时间：{at}').replace('{at}', () => source.indexed_at)}`
             : uiText('没有可读取的原文；资料可能已撤销，或不属于当前空间。');
           review.hidden = !source;
         } catch (error) {
@@ -4048,7 +4136,7 @@ async function loadOntologyStats() {
   const refreshSeq = ontologySpaceRefreshSeq;
   const stats = await invoke('cmd_ontology_stats');
   if (refreshSeq !== ontologySpaceRefreshSeq) return;
-  const html = `<div class="info-row"><span class="info-label">资料条目</span><span class="info-val">${Number(stats.total) || 0}</span></div>` +
+  const html = `<div class="info-row"><span class="info-label">${esc(uiText('资料条目'))}</span><span class="info-val">${Number(stats.total) || 0}</span></div>` +
     stats.by_kind.map(k => `<div class="info-row"><span class="info-label">${esc(nodeKindLabel(k.kind))}</span><span class="info-val">${Number(k.count) || 0}</span></div>`).join('');
   renderInto(['ontology-stats', 'panel-ontology-stats', 'library-stats'], html);
 }
@@ -4257,7 +4345,7 @@ let pendingUpdateVersion = null;
 async function checkForUpdate() {
   const el = document.getElementById('update-status');
   const btn = document.getElementById('btn-check-update');
-  if (!el || btn.disabled) return;
+  if (!el || !btn || btn.disabled) return;
   btn.disabled = true;
   el.textContent = uiText('正在检查更新…');
   try {
@@ -4286,15 +4374,40 @@ async function checkForUpdate() {
     btn.disabled = false;
   }
 }
+let updateInstallInFlight = false;
 async function installUpdateNow() {
-  const el = document.getElementById('update-status');
-  if (!el || !pendingUpdateVersion) return;
-  el.textContent = uiText('正在下载更新（安装完成后应用会自动重启）…');
+  // 防连点：下载安装进行中重复点击不再重复 invoke；状态同时写设置页与版本门控层，
+  // 门控层盖住设置页时用户也能看到进度与终态，不再点了没反馈。
+  if (!pendingUpdateVersion || updateInstallInFlight) return;
+  updateInstallInFlight = true;
+  const els = ['update-status', 'version-gate-status']
+    .map(id => document.getElementById(id)).filter(Boolean);
+  const btns = ['btn-check-update', 'btn-version-gate-install']
+    .map(id => document.getElementById(id)).filter(Boolean);
+  btns.forEach(b => { b.disabled = true; });
+  const setStatus = text => els.forEach(el => { el.textContent = text; });
+  const startedAt = Date.now();
+  const base = uiText('正在下载更新（安装完成后应用会自动重启）…');
+  setStatus(base);
+  // 下载慢时显示已等待秒数，用户知道没卡死；不设硬超时杀安装（大包合法耗时），
+  // 失败/成功都有终态文案，失败保留 pendingUpdateVersion 可直接重试。
+  const tick = setInterval(() => {
+    const seconds = Math.floor((Date.now() - startedAt) / 1000);
+    if (seconds >= 5) {
+      setStatus(base + uiText('已等待 {seconds} 秒，下载较慢时请耐心等，不要重复点击')
+        .replace('{seconds}', () => String(seconds)));
+    }
+  }, 1000);
   try {
     await invoke('cmd_install_update');
-    el.textContent = uiText('更新安装完成，应用即将重启。');
+    setStatus(uiText('更新安装完成，应用即将重启。'));
+    // 成功后保持按钮禁用等重启，不再允许重复安装；inFlight 不复位。
   } catch (error) {
-    el.textContent = uiText('更新失败：') + humanError(error);
+    setStatus(uiText('更新失败：') + humanError(error));
+    btns.forEach(b => { b.disabled = false; });
+    updateInstallInFlight = false;
+  } finally {
+    clearInterval(tick);
   }
 }
 // ── 最小版本门控（成熟范式，第九章范式库） ──
@@ -4891,7 +5004,7 @@ async function refreshGroupChat() {
     const next = m.status === 'active' ? 'paused' : 'active';
     return '<button class="btn" style="font-size:10px;padding:3px 8px" onclick="setGroupMember(\'' +
       escAttr(m.agent_id) + '\',\'' + next + '\')">' +
-      (m.status === 'active' ? uiText('暂停') : uiText('恢复')) + ' · ' + esc(m.name) + '</button>' +
+      (m.status === 'active' ? uiText('暂停') : uiText('继续')) + ' · ' + esc(m.name) + '</button>' +
       '<button class="btn" style="font-size:10px;padding:3px 8px" onclick="removeGroupMember(\'' + escAttr(m.agent_id) + '\',\'' + escAttr(m.name) + '\')">' + uiText('移出') + ' · ' + esc(m.name) + '</button>';
   }).join('') +
     (chat.status === 'active'
@@ -4960,7 +5073,7 @@ async function setGroupMember(agentId, status) {
 }
 
 async function removeGroupMember(agentId, name) {
-  if (!await confirmInPage(uiText('移出成员') + '「' + name + '」？发言记录保留，之后可以重新添加。')) return;
+  if (!await confirmInPage(uiText('移出成员「{name}」？发言记录保留，之后可以重新添加。').replace('{name}', name))) return;
   try {
     await invoke('cmd_remove_group_member', { chatId: activeGroupChatId, agentId });
     await refreshGroupChat();
@@ -5110,6 +5223,9 @@ function showToast(msg) {
 </script>
 <script src="cloud.js?v=1.0.0"></script>
 <script src="today.js?v=1.0.0"></script>
+<script src="core-cleanup.js?v=1.1-dev"></script>
+<script src="core-ontology.js?v=1.1-dev"></script>
+<script src="core-chat.js?v=1.1-dev"></script>
 <script src="v11.js?v=1.1-dev"></script>
 <script>boot();</script>
 </body>

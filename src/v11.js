@@ -39,14 +39,21 @@
       { id: 'panel', avatar: '聊', name: '助手与多智能体', sub: '对话、派活、群聊协作', go: () => switchView('panel'), badge: true },
     ];
     const rows = {};
+    const rowParts = [];
+    let groupLabel = null;
     for (const e of entries) {
-      if (e.id === 'today') list.append(el('div', 'v11-group-label', T('通讯与任务')));
+      if (e.id === 'today') { groupLabel = el('div', 'v11-group-label', T('通讯与任务')); list.append(groupLabel); }
       const b = el('button', 'v11-conv'); b.dataset.view = e.id;
       const main = el('span', 'v11-conv-main');
-      const name = el('span', 'v11-conv-name', T(e.name));
-      if (e.pin) name.append(el('span', 'v11-pin', T('置顶')));
-      main.append(name, el('span', 'v11-conv-sub', T(e.sub)));
-      b.append(el('span', 'v11-avatar', T(e.avatar)), main);
+      const name = el('span', 'v11-conv-name');
+      const nameLabel = el('span', null, T(e.name)); name.append(nameLabel);
+      let pin = null;
+      if (e.pin) { pin = el('span', 'v11-pin', T('置顶')); name.append(pin); }
+      const sub = el('span', 'v11-conv-sub', T(e.sub));
+      const avatar = el('span', 'v11-avatar', T(e.avatar));
+      main.append(name, sub);
+      b.append(avatar, main);
+      rowParts.push({ e, nameLabel, sub, avatar, pin });
       if (e.badge) { const bd = el('span', 'v11-badge'); bd.id = 'v11-approval-badge'; b.append(bd); }
       b.onclick = e.go;
       rows[e.id] = b; list.append(b);
@@ -82,7 +89,8 @@
     if (sidebar) rbody.append(sidebar);
     // 旧底部 dock 的全部入口收进右栏折叠组（入口一个不少，不再悬浮堆叠）
     const more = el('details', 'v11-fold');
-    more.append(el('summary', null, T('更多功能')));
+    const moreSummary = el('summary', null, T('更多功能'));
+    more.append(moreSummary);
     const dockSlot = el('div'); dockSlot.id = 'v11-dock-slot';
     more.append(dockSlot); rbody.append(more);
     const adoptDock = () => {
@@ -104,10 +112,16 @@
       '<div class="v11-card"><span></span><b id="v11-confirm-bytes">—</b></div>' +
       '<div class="v11-card"><span></span><b id="v11-free-bytes">—</b></div></div>' +
       '<p id="v11-scan-ontology" style="font-size:12px;color:var(--muted)"></p>';
-    overview.querySelector('h1').textContent = T('磁盘清理');
-    overview.querySelector('p').textContent = T('先看清空间被谁占了，再决定清什么。扫描同时更新你的本体，不用再单独跑一次。');
+    const overviewTitle = overview.querySelector('h1');
+    const overviewIntro = overview.querySelector('p');
     const cardLabels = ['可直接清理', '需你确认', '磁盘可用'];
-    overview.querySelectorAll('.v11-card span').forEach((s, i) => s.textContent = T(cardLabels[i]));
+    const cardSpans = [...overview.querySelectorAll('.v11-card span')];
+    const paintOverviewLabels = () => {
+      overviewTitle.textContent = T('磁盘清理');
+      overviewIntro.textContent = T('先看清空间被谁占了，再决定清什么。扫描同时更新你的本体，不用再单独跑一次。');
+      cardSpans.forEach((sp, i) => sp.textContent = T(cardLabels[i]));
+    };
+    paintOverviewLabels();
     cleanerView.append(overview);
     const cleanerSection = document.getElementById('cleaner-section');
     if (cleanerSection) cleanerView.append(cleanerSection);
@@ -155,12 +169,14 @@
     };
 
     // ── 设置唯一入口：语言/主题收进设置页，顶栏只留齿轮 ──
+    let settingsLangTitle = null;
     const settingsBody = document.getElementById('settings-body');
     const lang = document.getElementById('language');
     const theme = document.getElementById('theme-flip');
     if (settingsBody && (lang || theme)) {
       const sec = el('section', 'settings-section');
-      sec.append(el('h2', null, T('语言与外观')));
+      settingsLangTitle = el('h2', null, T('语言与外观'));
+      sec.append(settingsLangTitle);
       const row = el('div', 'row');
       if (lang) row.append(lang);
       if (theme) row.append(theme);
@@ -190,6 +206,68 @@
       new MutationObserver(sync).observe(approvalList, { childList: true, subtree: true });
       sync();
     }
+
+
+    // ── 双核心+日常对话做透：清理/本体/对话新一屏挂载，旧区收进折叠不删功能 ──
+    const coreConfirm = msg => new Promise(res => {
+      const bar = el('div', 'v11-confirm-bar');
+      bar.append(el('span', null, msg));
+      const ok = el('button', 'v11-confirm-ok', T('确认'));
+      const no = el('button', null, T('取消'));
+      ok.onclick = () => { bar.remove(); res(true); };
+      no.onclick = () => { bar.remove(); res(false); };
+      bar.append(ok, no); document.body.append(bar); ok.focus();
+    });
+    const coreOpts = { invoke, toast: m => showToast(m), confirm: coreConfirm };
+    const folds = [];
+    const foldOld = (view, label) => {
+      if (!view) return null;
+      const host = el('div', 'v11-core-host'); view.prepend(host);
+      const fold = el('details', 'v11-fold');
+      const summary = el('summary', null, T(label)); fold.append(summary);
+      folds.push({ summary, label });
+      [...view.children].forEach(n => { if (n !== host) fold.append(n); });
+      view.append(fold); return host;
+    };
+    // 三屏文案在挂载时按当前语言渲染；切语言后销毁重挂，不然整屏停在旧语言。
+    const coreScreens = [
+      { mod: () => window.CopernicusCleanup, host: foldOld(cleanerView, '旧清理区（保留）'), opts: coreOpts, ctl: null },
+      { mod: () => window.CopernicusOntology, host: foldOld(document.getElementById('view-library'), '资料库（保留）'), opts: coreOpts, ctl: null },
+      { mod: () => window.CopernicusChat, host: foldOld(document.getElementById('view-panel'), '多智能体与群聊（保留）'),
+        opts: { ...coreOpts, onOpenCleaner: () => window.openCleaner(), onConnectModel: () => switchView('settings') }, ctl: null },
+    ];
+    const mountCore = () => coreScreens.forEach(s => {
+      try { if (s.mod() && s.host) s.ctl = s.mod().mount(s.host, s.opts); } catch (_) { s.ctl = null; }
+    });
+    mountCore();
+    // 外壳静态标签（左/右栏、搜索、置顶行、概览、设置标题）切语言即时换，不用重启
+    const relabelShell = () => {
+      lt.textContent = T('通讯');
+      plus.title = T('新建任务'); plus.setAttribute('aria-label', T('新建任务'));
+      search.placeholder = T('搜人、智能体、任务…');
+      if (groupLabel) groupLabel.textContent = T('通讯与任务');
+      rowParts.forEach(r => {
+        r.nameLabel.textContent = T(r.e.name);
+        r.sub.textContent = T(r.e.sub);
+        r.avatar.textContent = T(r.e.avatar);
+        if (r.pin) r.pin.textContent = T('置顶');
+      });
+      rt.textContent = T('产出物');
+      toggle.title = T('折叠产出物'); toggle.setAttribute('aria-label', T('折叠产出物'));
+      moreSummary.textContent = T('更多功能');
+      paintOverviewLabels();
+      if (settingsLangTitle) settingsLangTitle.textContent = T('语言与外观');
+      const onto = document.getElementById('v11-scan-ontology');
+      if (onto && onto.textContent) onto.textContent =
+        T('这次扫描认出的目录与文件已同步进本体，点左栏「我的本体」能看到它长了什么。');
+      refreshOverview();
+    };
+    window.addEventListener('languagechange-ui', () => {
+      relabelShell();
+      folds.forEach(f => { f.summary.textContent = T(f.label); });
+      coreScreens.forEach(s => { try { if (s.ctl && s.ctl.destroy) s.ctl.destroy(); } catch (_) {} s.ctl = null; });
+      mountCore();
+    });
 
     // 打开先落双核心第一主角：磁盘清理一屏
     window.openCleaner();

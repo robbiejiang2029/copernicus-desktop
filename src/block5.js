@@ -4,6 +4,7 @@
 (function(){
 const $=s=>document.querySelector(s);const T=s=>typeof uiText==='function'?uiText(s):s; const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const HE=e=>typeof humanError==='function'?humanError(e):String(e);
+const taskStatusLabel=s=>({pending:T('待处理'),running:T('正在处理'),waitapproval:T('等你确认'),wait_approval:T('等你确认'),done:T('已完成'),completed:T('已完成'),failed:T('未完成'),cancelled:T('已停止'),stopped:T('已停止'),paused:T('已暂停')}[s]||T('状态未知'));
 const fmt=b=>{b=+b||0;const u=['B','KB','MB','GB','TB'];let i=0;while(b>=1024&&i<4){b/=1024;i++}return b.toFixed(i?1:0)+' '+u[i]};
 const when=s=>String(s||'').slice(0,16).replace('T',' ');
 let drill=[], outcomeClass=null, outcomeBatch=null, outcomeItems=null;
@@ -70,7 +71,7 @@ function briefSection(d){
  const reviewItems=(d.fresh?d.fresh.items||[]:[]).filter(m=>reviewIds.includes(m.id));
  const nightN=d.night?+d.night.open_suggestions||0:0;
  let detail='';
- if(briefOpen==='tasks')detail=d.tasks.length?d.tasks.slice(0,20).map(t=>`<div class="b5-row"><span>${esc(t.title||t.id)}</span><span class="b5-muted">${esc(t.status||'')}</span></div>`).join(''):'<p>'+T('现在没有任务。')+'</p>';
+ if(briefOpen==='tasks')detail=d.tasks.length?d.tasks.slice(0,20).map(t=>`<div class="b5-row"><span>${esc(t.title||t.id)}</span><span class="b5-muted">${esc(taskStatusLabel(t.status))}</span></div>`).join(''):'<p>'+T('现在没有任务。')+'</p>';
  if(briefOpen==='appr')detail=d.appr.length?d.appr.map(a=>`<div class="b5-row"><span>${esc(a.action||a.title||a.summary||a.id)}</span></div>`).join(''):'<p>'+T('没有待拍板事项，少打扰。')+'</p>';
  if(briefOpen==='stale')detail=reviewItems.map(m=>`<div class="b5-row"><span>${esc(m.label)}<br><small class="b5-muted">${esc(sourceText(m.source_key))} · ${esc(ageText(m))}</small></span></div>`).join('')+
   (reviewIds.length?`<div class="b5-row"><button data-fresh-all="1">${T('都还对')}</button><span class="b5-muted">${T('一次最多确认 5 条，剩下的明天再提醒。')}</span></div>`:'');

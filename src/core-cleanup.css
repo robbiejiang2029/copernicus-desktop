@@ -1,0 +1,165 @@
+/* 哥白尼磁盘清理一屏：黑白灰、极简。配合 core-cleanup.js 的 .cc-* 类名。
+   颜色只用宿主变量（design-system.css）+ 灰阶兜底，不引入彩色。 */
+.cc {
+  --cc-bg: var(--bg, #f5f5f5);
+  --cc-surface: var(--surface, #fff);
+  --cc-surface2: var(--surface2, #f0f0f0);
+  --cc-border: var(--border, #e3e3e3);
+  --cc-border2: var(--border2, #d2d2d2);
+  --cc-text: var(--text, #111111);
+  --cc-text2: var(--text2, #3f3f3f);
+  --cc-muted: var(--muted, #6e6e6e);
+  --cc-faint: var(--faint, #a1a1a1);
+  color: var(--cc-text);
+  font-size: 14px;
+  line-height: 1.55;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 860px;
+  margin: 0 auto;
+  width: 100%;
+  box-sizing: border-box;
+}
+.cc *, .cc *::before, .cc *::after { box-sizing: border-box; }
+
+/* 头 */
+.cc-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.cc-title { font-size: 20px; font-weight: 700; margin: 0; }
+.cc-sub { color: var(--cc-muted); font-size: 12px; margin: 4px 0 0; }
+.cc-head-actions { flex: none; padding-top: 2px; }
+
+/* 按钮 */
+.cc-btn {
+  font: inherit; font-size: 13px; cursor: pointer;
+  background: var(--cc-surface); color: var(--cc-text);
+  border: 1px solid var(--cc-border2); border-radius: 8px;
+  padding: 7px 14px; min-height: 34px;
+}
+.cc-btn:hover:not(:disabled) { background: var(--cc-surface2); }
+.cc-btn:disabled { color: var(--cc-faint); cursor: not-allowed; }
+.cc-btn-primary { background: var(--cc-text); color: var(--cc-surface); border-color: var(--cc-text); font-weight: 600; }
+.cc-btn-primary:hover:not(:disabled) { background: var(--cc-text2); }
+.cc-btn:focus-visible, .cc-search:focus-visible, .cc-item input:focus-visible {
+  outline: 2px solid var(--cc-text); outline-offset: 2px;
+}
+.cc-more { width: 100%; margin-top: 8px; color: var(--cc-muted); font-size: 12px; }
+
+/* 卡片与文字 */
+.cc-card {
+  background: var(--cc-surface); border: 1px solid var(--cc-border);
+  border-radius: 12px; padding: 14px 16px;
+}
+.cc-h3 { font-size: 14px; font-weight: 700; margin: 0; }
+.cc-note { color: var(--cc-muted); font-size: 12px; margin: 6px 0; }
+.cc-error {
+  color: var(--cc-text); font-size: 13px; margin: 0;
+  background: var(--cc-surface2); border: 1px solid var(--cc-border2);
+  border-radius: 8px; padding: 10px 12px;
+}
+.cc-empty { text-align: left; }
+.cc-empty p { margin: 4px 0; }
+
+/* 进度（不确定态：后端无进度数据，不编百分比） */
+.cc-progress {
+  height: 6px; border-radius: 99px; overflow: hidden;
+  background: var(--cc-surface2); margin-bottom: 6px;
+}
+.cc-progress-bar {
+  height: 100%; width: 36%; border-radius: 99px; background: var(--cc-text);
+  animation: cc-slide 1.2s ease-in-out infinite alternate;
+}
+@keyframes cc-slide { from { transform: translateX(-60%); } to { transform: translateX(240%); } }
+@media (prefers-reduced-motion: reduce) { .cc-progress-bar { animation: none; width: 100%; background: var(--cc-faint); } }
+
+/* 页内确认条（不用原生 confirm，WebView2 会抑制） */
+.cc-confirm {
+  background: var(--cc-surface); border: 1px solid var(--cc-text);
+  border-radius: 12px; padding: 14px 16px;
+}
+.cc-confirm p { margin: 0 0 10px; font-size: 13px; }
+.cc-confirm-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* 磁盘占用条：其他已用=黑，垃圾=中灰，隔离区=浅灰斜纹感（纯灰阶区分），可用=最浅 */
+.cc-disk-bar {
+  display: flex; height: 14px; border-radius: 99px; overflow: hidden;
+  background: var(--cc-surface2); margin-bottom: 8px;
+}
+.cc-seg { height: 100%; min-width: 0; }
+.cc-seg-other { background: var(--cc-text); }
+.cc-seg-junk { background: var(--cc-faint); }
+.cc-seg-quar { background: repeating-linear-gradient(45deg, var(--cc-border2) 0 4px, var(--cc-surface2) 4px 8px); }
+.cc-seg-free { background: var(--cc-surface2); }
+.cc-disk-line { font-size: 12px; color: var(--cc-muted); margin: 0; }
+
+/* 概览数字卡 */
+/* 按中间栏实际宽度排（右栏展开时中间约360px）：固定4列会把数字挤成竖排，auto-fit 自动降2列 */
+.cc-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 12px; }
+.cc-stat {
+  background: var(--cc-surface2); border: 1px solid var(--cc-border);
+  border-radius: 10px; padding: 10px 12px; min-width: 0;
+}
+.cc-stat span { display: block; font-size: 12px; color: var(--cc-muted); }
+.cc-stat b { display: block; font-size: 18px; margin: 2px 0; overflow-wrap: anywhere; }
+.cc-stat small { font-size: 11px; color: var(--cc-faint); }
+
+/* 谁占的 */
+.cc-who-row { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-size: 12px; }
+.cc-who-name { flex: none; width: 92px; color: var(--cc-text2); }
+.cc-who-bar { flex: 1; height: 8px; border-radius: 99px; background: var(--cc-surface2); overflow: hidden; }
+.cc-who-bar i { display: block; height: 100%; background: var(--cc-text2); border-radius: 99px; }
+.cc-who-num { flex: none; color: var(--cc-muted); font-variant-numeric: tabular-nums; }
+
+/* 工具条（搜索 + 全选 + 一键清理），滚动时贴顶 */
+.cc-toolbar {
+  position: sticky; top: 0; z-index: 2;
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+  background: var(--cc-bg); padding: 8px 0;
+}
+.cc-search {
+  font: inherit; font-size: 13px; flex: 1 1 200px; min-height: 34px;
+  background: var(--cc-surface); color: var(--cc-text);
+  border: 1px solid var(--cc-border2); border-radius: 8px; padding: 7px 10px;
+}
+.cc-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.cc-selected { font-size: 12px; color: var(--cc-muted); font-variant-numeric: tabular-nums; }
+
+/* 分组与条目 */
+.cc-group-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.cc-group-num { font-size: 12px; color: var(--cc-muted); font-variant-numeric: tabular-nums; flex: none; }
+.cc-item {
+  display: flex; gap: 10px; align-items: flex-start;
+  padding: 8px 0; border-top: 1px solid var(--cc-border); cursor: pointer;
+}
+.cc-item:first-of-type { margin-top: 4px; }
+.cc-item input[type="checkbox"] { width: 16px; height: 16px; margin-top: 2px; flex: none; accent-color: var(--cc-text); }
+.cc-item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.cc-item-top { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.cc-item-top small { color: var(--cc-faint); font-size: 11px; }
+.cc-chip {
+  font-size: 11px; color: var(--cc-muted); background: var(--cc-surface2);
+  border: 1px solid var(--cc-border); border-radius: 99px; padding: 0 8px; line-height: 1.7;
+}
+.cc-path { font-size: 12px; color: var(--cc-text2); overflow-wrap: anywhere; }
+.cc-reason { font-size: 12px; color: var(--cc-muted); overflow-wrap: anywhere; }
+
+/* 结果与复扫对比 */
+.cc-result p { margin: 4px 0; }
+.cc-compare { margin-top: 10px; border-top: 1px solid var(--cc-border); padding-top: 10px; }
+.cc-compare ul, .cc-errors ul { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--cc-text2); }
+.cc-errors { margin-top: 10px; font-size: 12px; }
+.cc-errors p { margin: 0; font-weight: 600; }
+
+/* 隔离区 */
+.cc-quar-row {
+  display: flex; gap: 10px; align-items: center;
+  padding: 8px 0; border-top: 1px solid var(--cc-border);
+}
+.cc-quar-row small { color: var(--cc-faint); font-size: 11px; }
+.cc-quar-row .cc-btn { flex: none; }
+
+@media (max-width: 720px) {
+  .cc-head { flex-direction: column; }
+  .cc-who-name { width: 72px; }
+  .cc-toolbar { position: static; }
+}

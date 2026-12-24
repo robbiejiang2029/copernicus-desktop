@@ -45,6 +45,10 @@ const context = vm.createContext({
     }
   }
 });
+// loadIndexedRoots 现走 scanStatusLabel（字典白名单），把真 helper 注入切片上下文
+const scanHelper = html.match(/const SCAN_STATUS_KEYS = \[[^\]]*\];\nfunction scanStatusLabel\(status, complete\) \{[\s\S]*?\n\}/);
+assert.ok(scanHelper, 'index.html 有 scanStatusLabel');
+vm.runInContext(scanHelper[0], context);
 vm.runInContext(code, context);
 
 (async () => {

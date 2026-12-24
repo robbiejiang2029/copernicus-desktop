@@ -41,7 +41,19 @@ use tauri::{
 /// 把主窗口唤回，绝不静默消失。
 static EXPLICIT_QUIT: AtomicBool = AtomicBool::new(false);
 
-fn log_window_event(message: &str) {
+/// 更新安装是用户明确点的正常退出：Windows 上 download_and_install 会退出
+/// 本进程跑安装器、Mac 替换后要重启。若不放行，ExitRequested 拦截会把
+/// 窗口唤回、exe 被占，更新装不上（检查更新终态欠账的可能根因之一）。
+pub(crate) fn allow_explicit_quit() {
+    EXPLICIT_QUIT.store(true, Ordering::SeqCst);
+}
+
+/// 更新下载/安装失败时收回放行，恢复防静默消失拦截。
+pub(crate) fn clear_explicit_quit() {
+    EXPLICIT_QUIT.store(false, Ordering::SeqCst);
+}
+
+pub(crate) fn log_window_event(message: &str) {
     eprintln!("[window] {message}");
     let path = std::env::temp_dir().join("copernicus-window.log");
     if let Ok(mut file) = std::fs::OpenOptions::new()
@@ -81,7 +93,17 @@ pub fn run() {
             // 否则托盘/二次启动无窗口可唤。彻底退出走托盘菜单「退出」。
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                window.hide().ok();
+                // hide 失败不能谎报已收托盘：窗口还露着，用户以为关了。
+                match window.hide() {
+                    Ok(()) => log_window_event(&format!(
+                        "close requested on {}, hidden to tray",
+                        window.label()
+                    )),
+                    Err(e) => log_window_event(&format!(
+                        "close requested on {}, hide failed: {e}",
+                        window.label()
+                    )),
+                }
             }
         })
         .setup(|app| {
@@ -124,14 +146,45 @@ pub fn run() {
                 let daemon = handle.state::<daemon::Daemon>();
                 *daemon.mode.lock().unwrap() = mode.clone();
             }
-            // Always show main window on first launch
-            if let Some(w) = app.get_webview_window("main") {
-                w.show().ok();
-                w.set_focus().ok();
+            // Always show main window on first launch.
+            // 首次启动 show 失败原被 .ok() 吞掉：进程在、窗口不见，
+            // 与 P1-C 静默消失同症且 window.log 无一行可查。失败留痕，
+            // 窗口对象缺失直接走 ensure 重建，绝不静默启动成无窗口进程。
+            match app.get_webview_window("main") {
+                Some(w) => {
+                    if let Err(e) = w.show() {
+                        log_window_event(&format!("initial main window show failed: {e}"));
+                    }
+                    if let Err(e) = w.set_focus() {
+                        log_window_event(&format!("initial main window set_focus failed: {e}"));
+                    }
+                    match w.is_visible() {
+                        Ok(true) => {
+                            log_window_event("initial main window shown (visible verified)")
+                        }
+                        Ok(false) => log_window_event(
+                            "initial main window show returned but still not visible",
+                        ),
+                        Err(e) => {
+                            log_window_event(&format!("initial main window is_visible failed: {e}"))
+                        }
+                    }
+                }
+                None => {
+                    log_window_event("initial main window missing after setup, recreating");
+                    daemon::ensure_main_window(&handle);
+                }
             }
 
-            // Tray
+            // Tray：创建失败绝不静默（第五轮托盘图标时有时无、唤回未测成，
+            // 无日志无从定性）。失败写 window.log，下轮证据包可直接定位。
+            if app.tray_by_id("main").is_none() {
+                log_window_event("tray icon missing: tray_by_id(main) is None");
+            }
             if let Some(tray) = app.tray_by_id("main") {
+                if let Err(e) = tray.set_tooltip(Some("Copernicus")) {
+                    log_window_event(&format!("tray set_tooltip failed: {e}"));
+                }
                 let h = handle.clone();
                 tray.on_tray_icon_event(move |_, event| {
                     if let TrayIconEvent::Click {
@@ -143,13 +196,23 @@ pub fn run() {
                         daemon::activate_shell(&h);
                     }
                 });
-                tray.set_visible(true).ok();
-                if let (Ok(show), Ok(quit)) = (
+                if let Err(e) = tray.set_visible(true) {
+                    log_window_event(&format!("tray set_visible failed: {e}"));
+                }
+                match (
                     MenuItem::with_id(app, "show", "打开 Copernicus", true, None::<&str>),
                     MenuItem::with_id(app, "quit", "退出", true, None::<&str>),
                 ) {
-                    if let Ok(menu) = Menu::with_items(app, &[&show, &quit]) {
-                        tray.set_menu(Some(menu)).ok();
+                    (Ok(show), Ok(quit)) => match Menu::with_items(app, &[&show, &quit]) {
+                        Ok(menu) => {
+                            if let Err(e) = tray.set_menu(Some(menu)) {
+                                log_window_event(&format!("tray set_menu failed: {e}"));
+                            }
+                        }
+                        Err(e) => log_window_event(&format!("tray menu build failed: {e}")),
+                    },
+                    (Err(e), _) | (_, Err(e)) => {
+                        log_window_event(&format!("tray menu item failed: {e}"))
                     }
                 }
                 tray.on_menu_event(|app, event| match event.id.as_ref() {
@@ -169,8 +232,13 @@ pub fn run() {
                     std::thread::sleep(std::time::Duration::from_secs(5));
                     if h.get_webview_window("main").is_none() {
                         let hh = h.clone();
-                        h.run_on_main_thread(move || daemon::ensure_main_window(&hh))
-                            .ok();
+                        if let Err(e) =
+                            h.run_on_main_thread(move || daemon::ensure_main_window(&hh))
+                        {
+                            log_window_event(&format!(
+                                "window watchdog run_on_main_thread failed: {e}"
+                            ));
+                        }
                     }
                 });
             }
@@ -187,7 +255,9 @@ pub fn run() {
                         }
                     })
             {
-                eprintln!("Alt+Shift+Space 不可用，请通过托盘打开：{error}");
+                log_window_event(&format!(
+                    "global shortcut Alt+Shift+Space unavailable, use tray instead: {error}"
+                ));
             }
 
             Ok(())
