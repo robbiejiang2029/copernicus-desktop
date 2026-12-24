@@ -259,6 +259,21 @@
     }
     loadContacts();
 
+    // 搜索接任务全文：placeholder 写着「搜人、智能体、任务」，这轮把「任务」兑现——
+    // 命中标题或目标即列出真实任务行（cmd_get_tasks），点击走既有 showTaskResult
+    // 证据路径，不造新查看器（真实能力才进入产品界面，哲学⑪）。
+    const taskIndex = { tasks: [], loaded: false };
+    async function loadSearchTasks() {
+      try {
+        const ts = await invoke('cmd_get_tasks');
+        taskIndex.tasks = Array.isArray(ts) ? ts : [];
+      } catch (_) { taskIndex.tasks = []; }
+      taskIndex.loaded = true;
+      if (search.value.trim()) applyFilter();
+    }
+    search.addEventListener('focus', loadSearchTasks);
+    loadSearchTasks();
+
     // 搜索接真数据：过滤的就是上面这些真实行；没结果给空态，不再整栏变白板
     search.oninput = applyFilter;
     function applyFilter() {
@@ -270,6 +285,30 @@
         r.style.display = hit ? '' : 'none';
         if (hit) { visible++; groupHasVisible[r.dataset.group] = true; }
       });
+      // 任务全文命中行：动态渲染在列表末尾（真实任务，标题+目标全文匹配）；
+      // 没有搜索词就不渲染（不占位）；旧命中行先清掉再重建，不残留。
+      list.querySelectorAll('.v11-task-hit,.v11-task-hits-label').forEach(r => r.remove());
+      if (q) {
+        const hits = taskIndex.tasks
+          .filter(t => ((t.title || '') + ' ' + (t.goal || '')).toLowerCase().includes(q))
+          .slice(0, 8);
+        if (hits.length) {
+          const g = el('div', 'v11-group-label v11-task-hits-label', T('任务'));
+          g.dataset.group = 'taskhits';
+          list.append(g);
+          hits.forEach(t => {
+            const b = el('button', 'v11-conv v11-task-hit');
+            b.dataset.taskId = t.id;
+            const main = el('span', 'v11-conv-main');
+            main.append(el('span', 'v11-conv-name', trunc(t.title, 24)));
+            if (t.goal) main.append(el('span', 'v11-conv-sub', trunc(String(t.goal).replace(/\s+/g, ' ').trim(), 26)));
+            b.append(main);
+            b.onclick = () => { if (typeof showTaskResult === 'function') showTaskResult(t.id); };
+            list.append(b);
+            visible++; groupHasVisible.taskhits = true;
+          });
+        }
+      }
       list.querySelectorAll('.v11-group-label').forEach(g => {
         g.style.display = groupHasVisible[g.dataset.group] ? '' : 'none';
       });
