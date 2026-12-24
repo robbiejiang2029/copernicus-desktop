@@ -547,6 +547,7 @@ pub struct Daemon {
     pub brain: Mutex<Brain>,
     pub mode: Mutex<ShellMode>,
     pub work_mode: Mutex<String>,
+    pub assistant_brief_cache: TokioMutex<Option<(std::time::Instant, AssistantBrief)>>,
 }
 
 impl Daemon {
@@ -601,6 +602,7 @@ impl Daemon {
             router: TokioMutex::new(router),
             brain: Mutex::new(Brain::default()),
             mode: Mutex::new(ShellMode::default()),
+            assistant_brief_cache: TokioMutex::new(None),
             work_mode: Mutex::new(work_mode),
         }
     }
@@ -1551,6 +1553,175 @@ pub struct ConnectorConfig {
     pub item_count: i64,
     pub last_tested_at: Option<String>,
     pub last_synced_at: Option<String>,
+}
+
+// ── AI 桌面助手简报：基于本体里的真实邮件/日历，由模型给出提醒与分析（不是摆数据） ──
+// 左栏「邮箱智能」显示这里的结论。没有连接数据时如实返回 none；没连 AI 时退回
+// 本机规则检查（冲突/待办标记），generated_by 如实标注，绝不冒充 AI 分析。
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct AssistantBrief {
+    pub email_reminder: Option<String>,
+    pub email_analysis: Option<String>,
+    pub calendar_reminder: Option<String>,
+    pub calendar_analysis: Option<String>,
+    pub generated_by: String, // "ai" | "rules" | "none"
+    pub model: String,
+    pub generated_at: String,
+}
+
+fn brief_line(text: &str, prefix_full: &str) -> Option<String> {
+    let prefix_half = prefix_full.replace('：', ":");
+    text.lines().find_map(|line| {
+        let t = line.trim();
+        let v = t
+            .strip_prefix(prefix_full)
+            .or_else(|| t.strip_prefix(prefix_half.as_str()))?
+            .trim();
+        (!v.is_empty() && v != "暂无").then(|| v.to_string())
+    })
+}
+
+fn parse_assistant_brief(text: &str) -> AssistantBrief {
+    AssistantBrief {
+        email_reminder: brief_line(text, "邮箱提醒："),
+        email_analysis: brief_line(text, "邮箱分析："),
+        calendar_reminder: brief_line(text, "日历提醒："),
+        calendar_analysis: brief_line(text, "日历分析："),
+        generated_by: "ai".into(),
+        model: String::new(),
+        generated_at: chrono::Utc::now().to_rfc3339(),
+    }
+}
+
+fn assistant_brief_is_empty(brief: &AssistantBrief) -> bool {
+    brief.email_reminder.is_none()
+        && brief.email_analysis.is_none()
+        && brief.calendar_reminder.is_none()
+        && brief.calendar_analysis.is_none()
+}
+
+fn rules_fallback_brief(insights: &[ConnectorInsight]) -> AssistantBrief {
+    let pick = |kind: &str, want_warning: bool| {
+        insights
+            .iter()
+            .find(|i| i.kind == kind && want_warning == i.warning.is_some())
+    };
+    let combine = |i: Option<&ConnectorInsight>| {
+        i.map(|i| match &i.warning {
+            Some(w) => format!("{}：{}", i.title, w),
+            None => format!("{} · {}", i.title, i.detail),
+        })
+    };
+    AssistantBrief {
+        email_reminder: combine(pick("email", true)),
+        email_analysis: combine(pick("email", false)),
+        calendar_reminder: combine(pick("calendar", true)),
+        calendar_analysis: combine(pick("calendar", false)),
+        generated_by: "rules".into(),
+        model: String::new(),
+        generated_at: chrono::Utc::now().to_rfc3339(),
+    }
+}
+
+fn assistant_mail_context(insights: &[ConnectorInsight]) -> String {
+    insights
+        .iter()
+        .take(12)
+        .map(|i| {
+            let kind_label = if i.kind == "email" {
+                "邮件"
+            } else {
+                "日历"
+            };
+            match &i.warning {
+                Some(w) => format!(
+                    "[{}] 《{}》{}（需注意：{}）",
+                    kind_label, i.title, i.detail, w
+                ),
+                None => format!("[{}] 《{}》{}", kind_label, i.title, i.detail),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[tauri::command]
+pub async fn cmd_assistant_mail_brief(app: AppHandle) -> Result<AssistantBrief, String> {
+    const BRIEF_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+    let daemon = app.state::<Daemon>();
+    let cached = {
+        let guard = daemon.assistant_brief_cache.lock().await;
+        match guard.as_ref() {
+            Some((at, brief)) if at.elapsed() < BRIEF_TTL => Some(brief.clone()),
+            _ => None,
+        }
+    };
+    if let Some(brief) = cached {
+        return Ok(brief);
+    }
+    let insights = {
+        let db = daemon.db.lock().unwrap();
+        connector_insights(&db, &crate::brain::selected_ontology_space(&db))?
+    };
+    if insights.is_empty() {
+        return Ok(AssistantBrief {
+            email_reminder: None,
+            email_analysis: None,
+            calendar_reminder: None,
+            calendar_analysis: None,
+            generated_by: "none".into(),
+            model: String::new(),
+            generated_at: chrono::Utc::now().to_rfc3339(),
+        });
+    }
+    let mode = daemon.work_mode.lock().unwrap().clone();
+    let instruction = "你是用户的 AI 桌面助手。基于下面给定的真实邮件与日历数据（已入本体），\
+        输出四行：以「邮箱提醒：」「邮箱分析：」「日历提醒：」「日历分析：」开头。\
+        只依据给定数据，数据里没有的不要编；某类没有可说的就写「暂无」。每行不超过 40 字。\
+        提醒挑最需要用户注意的一件事（截止、冲突、待办），分析给一句简短结论。";
+    let history = [
+        (
+            "system".into(),
+            format!("{}", employee_system_prompt("secretary", &mode)),
+        ),
+        ("system".into(), instruction.to_string()),
+        ("user".into(), assistant_mail_context(&insights)),
+    ];
+    let (route, provider, model, result) = {
+        let router = daemon.router.lock().await;
+        let route = router.route_for(&history, "L0").to_string();
+        let (provider, model) = provider_model_for_route(&router, &route);
+        let result = router.chat_with_risk_with_usage(&history, "L0").await;
+        (route, provider, model, result)
+    };
+    let usage = result.as_ref().ok().and_then(|(_, usage)| *usage);
+    let content = result.map(|(text, _)| text);
+    {
+        let db = daemon.db.lock().unwrap();
+        record_model_call_with_usage(
+            &db,
+            "assistant_brief",
+            &route,
+            content.is_ok(),
+            Some(&provider),
+            Some(&model),
+            usage,
+        );
+    }
+    let mut brief = match content {
+        Ok(text) => {
+            let mut brief = parse_assistant_brief(&text);
+            brief.model = model;
+            brief
+        }
+        Err(_) => rules_fallback_brief(&insights),
+    };
+    if brief.generated_by == "ai" && assistant_brief_is_empty(&brief) {
+        // 模型没按格式给或没给出实质内容：退回本机规则，如实标注
+        brief = rules_fallback_brief(&insights);
+    }
+    *daemon.assistant_brief_cache.lock().await = Some((std::time::Instant::now(), brief.clone()));
+    Ok(brief)
 }
 
 fn connector_extension(kind: &str) -> Result<&'static str, String> {
@@ -14622,5 +14793,105 @@ mod notion_sync_tests {
     fn notion_missing_id_returns_none() {
         let no_id = json!({"object": "database", "title": [{"plain_text": "x"}], "url": "u", "last_edited_time": ""});
         assert!(notion_result_to_item(&no_id).is_none());
+    }
+}
+
+#[cfg(test)]
+mod assistant_brief_tests {
+    use super::*;
+
+    // 四行格式逐项解析；「暂无」与空值不算内容
+    #[test]
+    fn parse_assistant_brief_four_lines() {
+        let text = "邮箱提醒：《周报》明天 18:00 截止，还没发\n\
+                    邮箱分析：本周邮件集中在项目排期，压力在周四\n\
+                    日历提醒：暂无\n\
+                    日历分析：《项目评审》周五 14:00 · 大会议室";
+        let brief = parse_assistant_brief(text);
+        assert_eq!(
+            brief.email_reminder.as_deref(),
+            Some("《周报》明天 18:00 截止，还没发")
+        );
+        assert!(brief.email_analysis.as_deref().unwrap().contains("周四"));
+        assert_eq!(brief.calendar_reminder, None);
+        assert!(brief
+            .calendar_analysis
+            .as_deref()
+            .unwrap()
+            .contains("项目评审"));
+        assert_eq!(brief.generated_by, "ai");
+    }
+
+    // 半角冒号也能解析；完全没按格式给 → 四项全空，触发规则兜底
+    #[test]
+    fn parse_assistant_brief_halfwidth_and_empty() {
+        let brief = parse_assistant_brief("邮箱提醒: 截止今晚\n其它内容");
+        assert_eq!(brief.email_reminder.as_deref(), Some("截止今晚"));
+        assert_eq!(brief.email_analysis, None);
+        assert!(assistant_brief_is_empty(&parse_assistant_brief(
+            "模型自由发挥了一段话"
+        )));
+    }
+
+    // 规则兜底：提醒取带 warning 的最新一条并与标题合并；无 warning 的做分析
+    #[test]
+    fn rules_fallback_combines_title_and_warning() {
+        let insights = vec![
+            ConnectorInsight {
+                kind: "email".into(),
+                title: "项目排期确认".into(),
+                detail: "alice@example.com · 2026-12-24".into(),
+                source_path: "a.eml".into(),
+                warning: Some("邮件正文可能包含待办或截止要求，请核对原文".into()),
+            },
+            ConnectorInsight {
+                kind: "email".into(),
+                title: "月度简报已送达".into(),
+                detail: "digest@example.com · 2026-12-23".into(),
+                source_path: "c.eml".into(),
+                warning: None,
+            },
+            ConnectorInsight {
+                kind: "calendar".into(),
+                title: "项目评审".into(),
+                detail: "20261225T140000 · 大会议室".into(),
+                source_path: "b.ics".into(),
+                warning: None,
+            },
+        ];
+        let brief = rules_fallback_brief(&insights);
+        assert_eq!(brief.generated_by, "rules");
+        assert!(brief
+            .email_reminder
+            .as_deref()
+            .unwrap()
+            .starts_with("项目排期确认："));
+        assert!(brief
+            .email_analysis
+            .as_deref()
+            .unwrap()
+            .contains("digest@example.com"));
+        assert!(brief.calendar_reminder.is_none());
+        assert!(brief
+            .calendar_analysis
+            .as_deref()
+            .unwrap()
+            .contains("项目评审"));
+    }
+
+    // 上下文组装：邮件/日历分标记，提醒附在行内
+    #[test]
+    fn context_labels_kinds_and_warnings() {
+        let insights = vec![ConnectorInsight {
+            kind: "email".into(),
+            title: "项目排期确认".into(),
+            detail: "alice · 2026-12-24".into(),
+            source_path: "a.eml".into(),
+            warning: Some("含截止要求".into()),
+        }];
+        let context = assistant_mail_context(&insights);
+        assert!(context.contains("[邮件]"));
+        assert!(context.contains("需注意：含截止要求"));
+        assert!(assistant_mail_context(&[]).is_empty());
     }
 }

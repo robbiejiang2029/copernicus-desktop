@@ -40,7 +40,8 @@ ok(/function openSecretaryDraft\(kind\)/.test(v11), 'openSecretaryDraft 落点�
 ok(/classList\.contains\('right-collapsed'\)\) setRight\(true\)/.test(v11),
   '右栏收起时先展开（落点必须真可达）');
 ok(/fold\.open = true;/.test(v11), '打开秘书折叠组');
-ok(/kindSel\.value = kind;/.test(v11), '按 chip 选中草稿类型（email/schedule）');
+ok(/kindSel\.value = kind === 'schedule' \? 'schedule' : 'email'/.test(v11),
+  '按 chip 选中草稿类型（email/schedule）');
 ok(/getElementById\('secretary-request'\)\?\.focus/.test(v11), '光标落到需求输入框');
 ok(/kindSel\.closest\('details\.panel-fold'\)/.test(v11), '落点锚定真实秘书表单折叠组');
 
@@ -62,21 +63,37 @@ ok(/addGroupLabel\('多智能体', 'agents'\)/.test(v11), '左栏第一大块「
 ok(/addSubLabel\('协作管理', 'agents'\)/.test(v11), '协作管理小节标（智能体列表）');
 ok(/addSubLabel\('群组', 'chats'\)/.test(v11), '群组小节标（群聊列表）');
 ok(/addGroupLabel\('邮箱智能', 'mail'\)/.test(v11), '左栏第二大块「邮箱智能」组标');
-ok(/name: '帮我写邮件',\s*\n\s*go: \(\) => openSecretaryDraft\('email'\)/.test(v11),
-  '邮箱智能·帮我写邮件行落点真实');
-ok(/name: '排日程',\s*\n\s*go: \(\) => openSecretaryDraft\('schedule'\)/.test(v11),
-  '邮箱智能·排日程行落点真实');
-ok(/name: '草稿箱',/.test(v11) && /openSecretaryDraft\('drafts'\)/.test(v11),
-  '邮箱智能·草稿箱行落点真实');
-ok(/refreshMailSub/.test(v11) && /cmd_list_secretary_drafts/.test(v11) &&
-   /tpl\('\{n\} 份草稿', \{ n \}\)/.test(v11),
-  '草稿箱副文案是真实草稿数（后端命令，读不到留空）');
-ok(/kind === 'drafts'/.test(v11) && /window\.loadSecretaryDrafts/.test(v11),
-  '草稿箱落点刷新真实草稿列表');
-ok(/MutationObserver\(refreshMailSub\)/.test(v11),
-  '草稿数跟随草稿列表变化（生成/审阅即时联动）');
 ok(/v11-sub-label\{/.test(read('src/v11.css')), '小节标有降一级的视觉样式');
-['多智能体', '协作管理', '群组', '邮箱智能', '草稿箱', '{n} 份草稿'].forEach(k => {
+
+// ── 邮箱智能 = AI 助手简报（用户定版：显示最后的提醒与分析，基于本体，不是摆数据） ──
+ok(/cmd_assistant_mail_brief/.test(v11), '左栏邮箱智能走 AI 简报命令（真实模型管线）');
+ok(/brief\.generated_by === 'none'/.test(v11) &&
+   /连接邮箱或日历后，这里会显示基于本体的提醒与分析/.test(v11),
+  '无数据给可点空态直达连接设置，不画假行');
+ok(/generated_by === 'ai'/.test(v11) && /本机规则（未连 AI）/.test(v11),
+  '生成方式如实标注：AI 或本机规则兜底，不冒充 AI 分析');
+ok(/addSubLabel\('邮箱', 'mail'\)/.test(v11) && /addSubLabel\('日历', 'mail'\)/.test(v11),
+  '邮箱/日历各自成小节');
+ok(/brief\.email_reminder/.test(v11) && /brief\.email_analysis/.test(v11) &&
+   /brief\.calendar_reminder/.test(v11) && /brief\.calendar_analysis/.test(v11),
+  '提醒与分析四项都渲染（提醒在前）');
+ok(/loadMailBrief\(\)/.test(v11) && /copernicus:contacts-changed'\,\ \(\) => \{ loadContacts\(\); loadMailBrief\(\); \}/.test(v11.replace(/,\s+/g, ', ')),
+  '简报随数据变化事件刷新（后端 TTL 缓存兜底）');
+// Rust 侧：真实 AI 管线 + 如实标注 + 解析与兜底有单测
+const rs = read('src-tauri/src/daemon.rs');
+ok(/chat_with_risk_with_usage/.test(rs) && /cmd_assistant_mail_brief/.test(rs),
+  'Rust 简报命令走真实模型管线（与秘书草稿同路）');
+ok(/generated_by: "rules"/.test(rs) && /rules_fallback_brief/.test(rs) &&
+   /generated_by: "none"/.test(rs),
+  'Rust 侧三态如实标注：ai / rules / none');
+ok(/mod assistant_brief_tests/.test(rs) && /fn parse_assistant_brief_four_lines/.test(rs),
+  '解析与兜底有 Rust 单测');
+ok(/cmd_assistant_mail_brief/.test(read('src-tauri/src/lib.rs')), '命令已注册到 invoke 表');
+
+// ── i18n：新键七语言齐全 ──
+['帮我写邮件', '排日程', '多智能体', '协作管理', '群组', '邮箱智能', '邮箱', '日历',
+ '本机规则（未连 AI）', 'AI · {m}',
+ '连接邮箱或日历后，这里会显示基于本体的提醒与分析'].forEach(k => {
   const v = translations[k];
   ok(Array.isArray(v) && v.length === 7 && v.every(x => typeof x === 'string' && x.trim()),
     `languages.js 键「${k}」恰好 7 个非空译文`);

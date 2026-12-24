@@ -40,7 +40,9 @@
     const contacts = { agents: [], chats: [] };
     const toolRows = {};       // 有对应视图的行，选中态跟随 switchView
     const agentRows = [];      // 智能体/群聊行，点击后短暂高亮自身
-    let chatSubEl = null, todaySubEl = null, ontoSubEl = null, mailSubEl = null;
+    let chatSubEl = null, todaySubEl = null, ontoSubEl = null;
+    // AI 助手简报缓存（cmd_assistant_mail_brief）：基于本体的邮箱/日历提醒与分析
+    const mailInsights = { email_reminder: null, email_analysis: null, calendar_reminder: null, calendar_analysis: null, generated_by: 'none', model: '' };
 
     function addRow(opts) {
       // opts: { group, view, avatar, avatarTool, name, sub, go, subEl(out) }
@@ -107,16 +109,12 @@
             go: () => { switchView('panel'); openGroupChatById(c.id); } });
         });
       }
-      // ── 邮箱智能：秘书草稿真实能力（写/排/审），落点全在右栏秘书表单 ──
+      // ── 邮箱智能：基于本体的最新提醒与分析（cmd_connector_insights 真实数据，
+      //    JOIN ontology_nodes 按当前空间取已导入的 EML/ICS）──
+      // 每类只显示最新一条：有提醒的文件提醒文案优先；同一文件既是分析又有提醒时合并成一行，
+      // 不重复占位。没有数据给可点空态直达连接设置，不画假行。
       addGroupLabel('邮箱智能', 'mail');
-      addRow({ group: 'mail', avatar: '邮', avatarTool: true, name: '帮我写邮件',
-        go: () => openSecretaryDraft('email') });
-      addRow({ group: 'mail', avatar: '排', avatarTool: true, name: '排日程',
-        go: () => openSecretaryDraft('schedule') });
-      // 草稿箱：副文案是真实草稿数（读不到就留空，不编数字）
-      addRow({ group: 'mail', avatar: '箱', avatarTool: true, name: '草稿箱',
-        go: () => openSecretaryDraft('drafts'), subRef: n => { mailSubEl = n; } });
-      refreshMailSub();
+      renderMailInsights();
       // ── 常用：页面与工具，不再冒充联系人（不置顶；工具头像用灰底，和「人」区分开） ──
       addGroupLabel('常用', 'tools');
       addRow({ group: 'tools', view: 'today', avatar: '今', avatarTool: true, name: '今天',
@@ -145,26 +143,55 @@
     function openGroupChatById(id) {
       if (typeof window.openGroupChat === 'function') window.openGroupChat(id);
     }
-    // 邮箱智能三行的真实落点：右栏秘书草稿表单。
-    // 右栏收起先展开；写/排→选中类型并聚焦需求输入框；草稿箱→刷新并滚到草稿列表。
+    // 邮箱智能真实落点：洞察行点击进连接设置（那里能看到数据来源文件夹）；
+    // 空态可点同一路径——没有数据就带用户去连，不假装有洞察。
+    function openConnectorSettings() {
+      switchView('settings');
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        document.getElementById('settings-group-connect')?.scrollIntoView({ block: 'start' });
+      }));
+    }
+    function addInsightRow(group, avatar, title, sub) {
+      addRow({ group, avatar, avatarTool: true, name: title, sub: trunc(sub, 26), go: openConnectorSettings });
+    }
+    function renderMailInsights() {
+      const brief = mailInsights;
+      // 后端如实返回 none（没有已入本体的邮件/日历数据）→ 可点空态直达连接设置
+      if (!brief || brief.generated_by === 'none' ||
+          (!brief.email_reminder && !brief.email_analysis && !brief.calendar_reminder && !brief.calendar_analysis)) {
+        const emptyBtn = el('button', 'v11-empty', T('连接邮箱或日历后，这里会显示基于本体的提醒与分析'));
+        emptyBtn.dataset.group = 'mail';
+        emptyBtn.onclick = openConnectorSettings;
+        list.append(emptyBtn);
+        return;
+      }
+      // 生成方式如实标注：AI（模型名）或本机规则兜底，不冒充 AI 分析
+      const source = brief.generated_by === 'ai'
+        ? (brief.model ? tpl('AI · {m}', { m: brief.model }) : 'AI')
+        : T('本机规则（未连 AI）');
+      if (brief.email_reminder || brief.email_analysis) {
+        addSubLabel('邮箱', 'mail');
+        if (brief.email_reminder) addInsightRow('mail', '邮', brief.email_reminder, source);
+        if (brief.email_analysis) addInsightRow('mail', '邮', brief.email_analysis, source);
+      }
+      if (brief.calendar_reminder || brief.calendar_analysis) {
+        addSubLabel('日历', 'mail');
+        if (brief.calendar_reminder) addInsightRow('mail', '历', brief.calendar_reminder, source);
+        if (brief.calendar_analysis) addInsightRow('mail', '历', brief.calendar_analysis, source);
+      }
+    }
+
+    // 邮箱快捷动作（帮我写邮件/排日程）的真实落点：右栏秘书草稿表单。
+    // 右栏收起先展开；折叠组打开、类型选中、光标落到输入框——一键可用，不再三层翻找。
     function openSecretaryDraft(kind) {
       const kindSel = document.getElementById('secretary-kind');
       const fold = kindSel && kindSel.closest('details.panel-fold');
       if (!fold) return;
       if (app.classList.contains('right-collapsed')) setRight(true);
       fold.open = true;
-      if (kind === 'email' || kind === 'schedule') {
-        kindSel.value = kind;
-        fold.scrollIntoView({ block: 'start' });
-        document.getElementById('secretary-request')?.focus({ preventScroll: true });
-        return;
-      }
-      if (kind === 'drafts') {
-        if (typeof window.loadSecretaryDrafts === 'function') window.loadSecretaryDrafts();
-        refreshMailSub();
-        const draftsEl = document.getElementById('secretary-drafts');
-        if (draftsEl) draftsEl.scrollIntoView({ block: 'nearest' });
-      }
+      kindSel.value = kind === 'schedule' ? 'schedule' : 'email';
+      fold.scrollIntoView({ block: 'start' });
+      document.getElementById('secretary-request')?.focus({ preventScroll: true });
     }
 
     // 副文案一律真实数据：读不到就留空，不编口号
@@ -192,21 +219,25 @@
         ontoSubEl.textContent = n ? tpl('{n} 条资料', { n }) : '';
       } catch (_) { ontoSubEl.textContent = ''; }
     }
-    // 草稿箱副文案：真实草稿数（后端 limit 30，超出按 30+ 计，不虚报）
-    async function refreshMailSub() {
-      if (!mailSubEl) return;
+    // 邮箱智能数据：后端 cmd_assistant_mail_brief——AI 基于本体里的真实邮件/日历
+    // 给提醒与分析；未连 AI 退回本机规则并如实标注；TTL 缓存在后端，前端只管渲染
+    async function loadMailBrief() {
       try {
-        const drafts = await invoke('cmd_list_secretary_drafts');
-        const n = Array.isArray(drafts) ? drafts.length : 0;
-        mailSubEl.textContent = n ? tpl('{n} 份草稿', { n }) : '';
-      } catch (_) { mailSubEl.textContent = ''; }
+        const brief = await invoke('cmd_assistant_mail_brief');
+        if (brief && typeof brief === 'object') Object.assign(mailInsights, brief);
+        else mailInsights.generated_by = 'none';
+      } catch (_) {
+        mailInsights.generated_by = 'none';
+        mailInsights.email_reminder = mailInsights.email_analysis = null;
+        mailInsights.calendar_reminder = mailInsights.calendar_analysis = null;
+      }
+      renderContacts();
     }
+    loadMailBrief();
 
-    // 智能体/群聊数据变化（设置里保存/删除、群聊开新局）→ 左栏跟着长
-    document.addEventListener('copernicus:contacts-changed', loadContacts);
-    // 草稿箱数跟随草稿列表变化（生成/审阅都在 #secretary-drafts 里发生）
-    const draftsBox = document.getElementById('secretary-drafts');
-    if (draftsBox) new MutationObserver(refreshMailSub).observe(draftsBox, { childList: true });
+    // 智能体/群聊数据变化（设置里保存/删除、群聊开新局）→ 左栏跟着长；
+    // 邮箱/日历简报后端有 TTL 缓存，跟着一起刷不会打爆模型
+    document.addEventListener('copernicus:contacts-changed', () => { loadContacts(); loadMailBrief(); });
     async function loadContacts() {
       const space = (typeof agentSpace === 'function' ? agentSpace() : 'work');
       try { contacts.agents = (await invoke('cmd_list_smart_agents', { space })) || []; } catch (_) { contacts.agents = []; }

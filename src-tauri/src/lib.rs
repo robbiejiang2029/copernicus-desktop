@@ -305,6 +305,7 @@ pub fn run() {
             daemon::cmd_list_secretary_draft_reviews,
             block8::cmd_send_secretary_draft,
             daemon::cmd_connector_insights,
+            daemon::cmd_assistant_mail_brief,
             daemon::cmd_list_connector_configs,
             daemon::cmd_save_connector_config,
             daemon::cmd_test_connector_config,
