@@ -194,6 +194,19 @@
       document.getElementById('secretary-request')?.focus({ preventScroll: true });
     }
 
+    // 发起群聊快捷动作的真实落点：右栏「几个助手一起商量」的建群表单
+    // （目标 + 成员勾选，提交走真实 cmd_start_group_chat，本函数不造群）。
+    // 右栏收起先展开；折叠组打开、切到建群视图、光标进目标输入框。
+    function openGroupComposerReal() {
+      const home = document.getElementById('group-chat-home');
+      const fold = home && home.closest('details.panel-fold');
+      if (!fold) return;
+      if (app.classList.contains('right-collapsed')) setRight(true);
+      fold.open = true;
+      if (typeof window.openGroupComposer === 'function') window.openGroupComposer();
+      document.getElementById('group-goal')?.focus({ preventScroll: true });
+    }
+
     // 副文案一律真实数据：读不到就留空，不编口号
     async function refreshChatSub() {
       if (!chatSubEl) return;
@@ -488,7 +501,7 @@
       { mod: () => window.CopernicusOntology, host: foldOld(document.getElementById('view-library'), '资料库（保留）'), opts: coreOpts, ctl: null },
       { mod: () => window.CopernicusChat, host: foldOld(document.getElementById('view-panel'), '多智能体与群聊（保留）'),
         opts: { ...coreOpts, onOpenCleaner: () => window.openCleaner(), onConnectModel: () => switchView('settings'),
-                onOpenSecretary: openSecretaryDraft }, ctl: null },
+                onOpenSecretary: openSecretaryDraft, onOpenGroupComposer: openGroupComposerReal }, ctl: null },
     ];
     const mountCore = () => coreScreens.forEach(s => {
       try { if (s.mod() && s.host) s.ctl = s.mod().mount(s.host, s.opts); } catch (_) { s.ctl = null; }

@@ -17,26 +17,29 @@ const ok = (cond, msg) => { assert(cond, msg); passed++; console.log('ok -', msg
 
 // ── core-chat.js：QUICK_ACTIONS 注册与导航语义 ──
 const nav = chat.QUICK_ACTIONS.filter(q => q.nav);
-ok(nav.length === 2, 'QUICK_ACTIONS 恰好 2 个导航项');
+ok(nav.length === 3, 'QUICK_ACTIONS 恰好 3 个导航项');
 ok(nav.some(q => q.id === 'email' && q.label === '帮我写邮件'), '导航项含 帮我写邮件（id=email）');
 ok(nav.some(q => q.id === 'schedule' && q.label === '排日程'), '导航项含 排日程（id=schedule）');
+ok(nav.some(q => q.id === 'group' && q.label === '发起群聊'), '导航项含 发起群聊（id=group）');
 ok(nav.every(q => q.needsModel === false), '导航项不依赖模型（工具面本机可用，如实声明）');
 
 const cc = read('src/core-chat.js');
-ok(/q\.nav && typeof opts\.onOpenSecretary !== 'function'\) return;/.test(cc),
-  'chip 渲染守卫：宿主未传 onOpenSecretary 时不画导航入口（无假入口）');
+ok(/q\.nav && typeof opts\[q\.nav\] !== 'function'\) return;/.test(cc),
+  'chip 渲染守卫：宿主未传对应回调时不画导航入口（无假入口）');
 ok(/var qb = quickBtns\[q\.id\];/.test(cc) && /if \(!qb\) return;/.test(cc),
   'syncComposer 对未渲染 chip 守卫（不炸索引）');
-ok(/id === 'email' \|\| id === 'schedule'/.test(cc) &&
-   cc.indexOf("id === 'email' || id === 'schedule'") < cc.indexOf("id === 'remember'"),
+ok(/navQ && navQ\.nav && typeof opts\[navQ\.nav\] === 'function'/.test(cc) &&
+   cc.indexOf("navQ && navQ.nav") < cc.indexOf("id === 'remember'"),
   'runQuick 导航分支在最前，不进发送路径');
-ok(/opts\.onOpenSecretary\(id === 'email' \? 'email' : 'schedule'\)/.test(cc),
-  'runQuick 只回调 onOpenSecretary，不伪造草稿生成');
+ok(/opts\[navQ\.nav\]\(navQ\.navArg\);/.test(cc),
+  'runQuick 只回调宿主传入的导航回调，不伪造草稿/群聊生成');
 
 // ── v11.js：真实落点 ──
 const v11 = read('src/v11.js');
 ok(/onOpenSecretary: openSecretaryDraft/.test(v11), 'v11 给 core-chat 传 onOpenSecretary 回调');
+ok(/onOpenGroupComposer: openGroupComposerReal/.test(v11), 'v11 给 core-chat 传 onOpenGroupComposer 回调');
 ok(/function openSecretaryDraft\(kind\)/.test(v11), 'openSecretaryDraft 落点函数存在');
+ok(/function openGroupComposerReal\(\)/.test(v11), 'openGroupComposerReal 落点函数存在');
 ok(/classList\.contains\('right-collapsed'\)\) setRight\(true\)/.test(v11),
   '右栏收起时先展开（落点必须真可达）');
 ok(/fold\.open = true;/.test(v11), '打开秘书折叠组');
@@ -44,15 +47,24 @@ ok(/kindSel\.value = kind === 'schedule' \? 'schedule' : 'email'/.test(v11),
   '按 chip 选中草稿类型（email/schedule）');
 ok(/getElementById\('secretary-request'\)\?\.focus/.test(v11), '光标落到需求输入框');
 ok(/kindSel\.closest\('details\.panel-fold'\)/.test(v11), '落点锚定真实秘书表单折叠组');
+ok(/getElementById\('group-chat-home'\)/.test(v11) &&
+   /home\.closest\('details\.panel-fold'\)/.test(v11),
+  '群聊落点锚定真实建群折叠组（group-chat-home 所在 details）');
+ok(/typeof window\.openGroupComposer === 'function'\) window\.openGroupComposer\(\)/.test(v11),
+  '群聊落点走真实 openGroupComposer（成员选择由 cmd_list_smart_agents 真实数据渲染）');
+ok(/getElementById\('group-goal'\)\?\.focus/.test(v11), '光标落到群聊目标输入框');
 
 // ── index.html：秘书表单仍在（不删功能，只升入口） ──
 const html = read('src/index.html');
 ok(/id="secretary-kind"/.test(html) && /id="secretary-request"/.test(html) &&
    /id="secretary-create"/.test(html) && /id="secretary-drafts"/.test(html),
   '秘书草稿表单与草稿列表完整保留');
+ok(/id="group-chat-home"/.test(html) && /id="group-composer"/.test(html) &&
+   /id="group-goal"/.test(html) && /openGroupComposer\(\)/.test(html),
+  '建群表单完整保留（目标+成员勾选+开始/取消）');
 
 // ── i18n：新键七语言齐全 ──
-['帮我写邮件', '排日程'].forEach(k => {
+['帮我写邮件', '排日程', '发起群聊'].forEach(k => {
   const v = translations[k];
   ok(Array.isArray(v) && v.length === 7 && v.every(x => typeof x === 'string' && x.trim()),
     `languages.js 键「${k}」恰好 7 个非空译文`);

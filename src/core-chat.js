@@ -213,10 +213,11 @@
     { id: 'today', label: '今天怎么样', needsModel: false },
     { id: 'clean', label: '帮我清理', needsModel: false },
     { id: 'remember', label: '记住这件事', needsModel: true },
-    // 导航型：中间区一键直达真实工具面（右栏秘书草稿表单）。nav 项只在宿主
-    // 传了 onOpenSecretary 回调时才渲染——没有真实落点就不画入口（哲学⑪）。
-    { id: 'email', label: '帮我写邮件', needsModel: false, nav: true },
-    { id: 'schedule', label: '排日程', needsModel: false, nav: true },
+    // 导航型：中间区一键直达真实工具面（右栏表单）。nav 项携带宿主回调名，
+    // 只在宿主真的传了那个回调时才渲染——没有真实落点就不画入口（哲学⑪）。
+    { id: 'email', label: '帮我写邮件', needsModel: false, nav: 'onOpenSecretary', navArg: 'email' },
+    { id: 'schedule', label: '排日程', needsModel: false, nav: 'onOpenSecretary', navArg: 'schedule' },
+    { id: 'group', label: '发起群聊', needsModel: false, nav: 'onOpenGroupComposer' },
   ];
 
   // 记住这件事：输入框已有内容就直接发（后端从你的原话里记）；没有就把话头填好，
@@ -305,7 +306,7 @@
     var quick = h('div', 'cc-quick');
     var quickBtns = {};
     QUICK_ACTIONS.forEach(function (q) {
-      if (q.nav && typeof opts.onOpenSecretary !== 'function') return;
+      if (q.nav && typeof opts[q.nav] !== 'function') return;
       var b = btn('cc-chip', T(q.label), function () { runQuick(q.id); });
       quickBtns[q.id] = b;
       quick.appendChild(b);
@@ -636,10 +637,14 @@
     }
 
     function runQuick(id) {
-      // 导航型：跳到真实工具面（宿主 v11 外壳负责展开右栏秘书表单并聚焦）。
-      // 不在本模块里假装发送或生成——草稿只由秘书表单的真实后端命令创建。
-      if (id === 'email' || id === 'schedule') {
-        if (typeof opts.onOpenSecretary === 'function') opts.onOpenSecretary(id === 'email' ? 'email' : 'schedule');
+      // 导航型：跳到真实工具面（宿主 v11 外壳负责展开右栏并聚焦表单）。
+      // 不在本模块里假装发送或生成——草稿/群聊只由真实表单的后端命令创建。
+      var navQ = null;
+      for (var qi = 0; qi < QUICK_ACTIONS.length; qi++) {
+        if (QUICK_ACTIONS[qi].id === id) { navQ = QUICK_ACTIONS[qi]; break; }
+      }
+      if (navQ && navQ.nav && typeof opts[navQ.nav] === 'function') {
+        opts[navQ.nav](navQ.navArg);
         return;
       }
       if (id === 'remember') {

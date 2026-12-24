@@ -99,15 +99,16 @@ ok('cmd_get_state 判断连没连模型', () => {
 });
 
 // ── 快捷入口 ──────────────────────────────────────────────────────────
-ok('快捷入口五件齐全，导航型（邮件/日程）不依赖模型', () => {
+ok('快捷入口六件齐全，导航型（邮件/日程/群聊）不依赖模型', () => {
   assert.deepEqual(chat.QUICK_ACTIONS.map(q => q.label),
-    ['今天怎么样', '帮我清理', '记住这件事', '帮我写邮件', '排日程']);
+    ['今天怎么样', '帮我清理', '记住这件事', '帮我写邮件', '排日程', '发起群聊']);
   assert.equal(chat.QUICK_ACTIONS[0].needsModel, false);
   assert.equal(chat.QUICK_ACTIONS[1].needsModel, false);
   assert.equal(chat.QUICK_ACTIONS[2].needsModel, true);
-  assert.deepEqual(chat.QUICK_ACTIONS.filter(q => q.nav).map(q => q.id), ['email', 'schedule']);
+  assert.deepEqual(chat.QUICK_ACTIONS.filter(q => q.nav).map(q => q.id), ['email', 'schedule', 'group']);
   assert.equal(chat.QUICK_ACTIONS[3].needsModel, false);
   assert.equal(chat.QUICK_ACTIONS[4].needsModel, false);
+  assert.equal(chat.QUICK_ACTIONS[5].needsModel, false);
 });
 ok('记住这件事：空输入填话头，有内容直接发，不重复加前缀', () => {
   assert.deepEqual(chat.rememberPlan(''), { action: 'prefill', text: '记住这件事：' });
