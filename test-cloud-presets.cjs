@@ -40,7 +40,7 @@ ok(cpRs.includes('LOCALES') && cpRs.includes('"zh-TW"') && cpRs.includes('"de"')
 ok(cpRs.includes('LOCAL_EXECUTABLE_PRESETS'), '缺本机可执行预设白名单常量');
 ok(/planned".to_string\(\)|"planned"/.test(cpRs), '缺降级 planned 逻辑');
 ok(cpRs.includes('不画假入口') || cpRs.includes('不冒充可接'), '缺哲学⑪口径注明');
-for (const id of ['local_ics', 'local_eml', 'feishu', 'wecom', 'slack']) {
+for (const id of ['local_ics', 'local_eml', 'feishu', 'wecom', 'slack', 'notion', 'todoist', 'linear']) {
   ok(cpRs.includes(`"${id}"`), '本机可执行白名单缺预设：' + id);
 }
 

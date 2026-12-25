@@ -59,6 +59,8 @@ pub const LOCAL_EXECUTABLE_PRESETS: &[&str] = &[
     "wecom",
     "slack",
     "notion",
+    "todoist",
+    "linear",
 ];
 
 /// 单目录条目上限：防垃圾清单撑爆内存（超出部分整条拒绝）。
@@ -310,6 +312,8 @@ mod tests {
         "wecom",
         "slack",
         "notion",
+        "todoist",
+        "linear",
     ];
 
     fn preset_json(id: &str, status: &str, extra: &str) -> String {
@@ -447,6 +451,14 @@ mod tests {
         let v: Value = serde_json::from_str(&preset_json("notion", "available", "")).unwrap();
         let p = validate_preset_entry(&v, EXEC).unwrap();
         assert_eq!(p.status, "available");
+        // todoist/linear 已接线真实同步（官方 REST/GraphQL 只读），云端声称可接如实保留。
+        let v: Value = serde_json::from_str(&preset_json("todoist", "available", "")).unwrap();
+        let p = validate_preset_entry(&v, EXEC).unwrap();
+        assert_eq!(p.status, "available");
+        let v: Value =
+            serde_json::from_str(&preset_json("linear", "authentication_ready", "")).unwrap();
+        let p = validate_preset_entry(&v, EXEC).unwrap();
+        assert_eq!(p.status, "authentication_ready");
         // planned 保持 planned
         let v: Value = serde_json::from_str(&preset_json("wecom", "planned", "")).unwrap();
         let p = validate_preset_entry(&v, EXEC).unwrap();
