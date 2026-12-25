@@ -10,6 +10,8 @@ pub struct TaskItem {
     pub created_at: String,
     pub updated_at: String,
     pub goal: Option<String>,
+    /// 任务结果全文（含防编造看门狗的「未真正完成：…」原因），前端失败任务卡展示原因用。
+    pub result: Option<String>,
     pub paused: bool,
     pub artifact_path: Option<String>,
     pub artifact_kind: Option<String>,

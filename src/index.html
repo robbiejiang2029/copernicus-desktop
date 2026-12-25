@@ -2684,6 +2684,7 @@ async function loadTasks() {
         <span>${t.paused ? `<span class="tag tag-idle">${esc(uiText('暂停中'))}</span>` : ''}<span class="tag tag-${taskTagClass(t.status)}">${esc(taskLabel(t.status))}</span></span>
       </div>
       ${t.goal ? `<div class="task-meta" style="margin-top:4px">${esc(uiText('目标'))}：${esc(t.goal)}</div>` : ''}
+      ${t.status === 'failed' && typeof t.result === 'string' && t.result.includes('未真正完成：') ? `<div class="task-meta" style="margin-top:4px">${esc(taskUnverifiedReason(t.result))}</div>` : ''}
       ${waitNote ? `<div class="task-meta" style="margin-top:4px">${esc(waitNote)}</div>` : ''}
       <div class="row" style="justify-content:space-between;margin-top:4px">
         <span class="task-meta">${esc(fmtTime(t.created_at))} · ${esc(uiText('点击查看'))}</span>
@@ -2716,6 +2717,17 @@ function taskTagClass(s) {
 }
 function taskLabel(s) {
   return {pending:uiText('待处理'),running:uiText('正在处理'),waitapproval:uiText('等你确认'),wait_approval:uiText('等你确认'),done:uiText('已完成'),completed:uiText('已完成'),failed:uiText('未完成'),cancelled:uiText('已停止'),stopped:uiText('已停止'),paused:uiText('已暂停')}[s] || uiText('状态未知');
+}
+// 防编造看门狗（第三轮实机 P1-A）：failed 任务卡如实展示未核实原因。
+// 原因句取自后端 result 的「未真正完成：…。」首句，前缀走八语言键；取不到原因句时退回状态词，不编造。
+function taskUnverifiedReason(result) {
+  const i = result.indexOf('未真正完成：');
+  if (i < 0) return uiText('未完成');
+  const rest = result.slice(i + '未真正完成：'.length);
+  const end = rest.indexOf('。');
+  const reason = (end >= 0 ? rest.slice(0, end) : rest).trim();
+  if (!reason) return uiText('未完成');
+  return uiText('未真正完成：{reason}').replace('{reason}', () => reason);
 }
 async function pauseOrResumeTask(event, id, paused) {
   event.stopPropagation();

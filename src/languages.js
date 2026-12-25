@@ -397,6 +397,7 @@ const translations = {
   "等你确认": ["等你確認","Waiting for your confirmation","あなたの確認を待っています","귀하의 확인을 기다리고 있습니다","Warten auf Ihre Bestätigung","En attente de votre confirmation","Esperando tu confirmación"],
   "已完成": ["已完成","Completed","完了","완료됨","Abgeschlossen","Terminé","Completado"],
   "未完成": ["未完成","Not completed","未完了","완료되지 않음","Nicht abgeschlossen","Non terminé","No completado"],
+  "未真正完成：{reason}": ["未真正完成：{reason}","Not actually done: {reason}","実際には完了していません：{reason}","실제로 완료되지 않았어요: {reason}","Tatsächlich nicht abgeschlossen: {reason}","Pas réellement terminé : {reason}","No se completó de verdad: {reason}"],
   "已从任务记录中移除": ["已從任務記錄中移除","Removed from task history","タスク履歴から削除されました","작업 기록에서 삭제됨","Aus dem Aufgabenverlauf entfernt","Supprimé de l'historique des tâches","Eliminado del historial de tareas"],
   "暂时无法移除：": ["暫時無法移除：","Temporarily unable to remove:","一時的に削除できません:","일시적으로 제거할 수 없음:","Folgendes kann vorübergehend nicht entfernt werden:","Impossible de supprimer temporairement :","Temporalmente no se puede eliminar:"],
   "（暂无结果）": ["（暫無結果）","(No results yet)","(まだ結果は出ていません)","(아직 결과가 없습니다)","(Noch keine Ergebnisse)","(Aucun résultat pour l'instant)","(Aún no hay resultados)"],

@@ -7789,7 +7789,7 @@ mod delete_task_tests {
 
 fn tasks_in_space(db: &Connection, space: &str, limit: i64) -> Result<Vec<TaskItem>, String> {
     let mut stmt = db.prepare(
-        "SELECT id,title,employee,status,created_at,goal,paused,artifact_path,artifact_kind,updated_at FROM tasks WHERE space=?1 ORDER BY created_at DESC LIMIT ?2",
+        "SELECT id,title,employee,status,created_at,goal,paused,artifact_path,artifact_kind,updated_at,result FROM tasks WHERE space=?1 ORDER BY created_at DESC LIMIT ?2",
     ).map_err(|e| e.to_string())?;
     let items = stmt
         .query_map(rusqlite::params![space, limit], |r| {
@@ -7804,12 +7804,69 @@ fn tasks_in_space(db: &Connection, space: &str, limit: i64) -> Result<Vec<TaskIt
                 artifact_path: r.get(7)?,
                 artifact_kind: r.get(8)?,
                 updated_at: r.get(9)?,
+                result: r.get(10)?,
             })
         })
         .map_err(|e| e.to_string())?
         .filter_map(|r| r.ok())
         .collect();
     Ok(items)
+}
+
+#[cfg(test)]
+mod task_item_result_tests {
+    /// P1-A 实机验收遗留收口：失败任务卡要展示防编造看门狗的未核实原因，
+    /// 数据通道 = TaskItem.result。三处读取都必须带出 result 列，
+    /// NULL 结果如实落 None，前端据此渲染原因行（不编造）。
+    use super::tasks_in_space;
+    use crate::employees::{TaskItem, TaskStatus};
+    use rusqlite::Connection;
+
+    fn db_with_result_tasks() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        super::init_schema(&db);
+        db.execute(
+            "INSERT INTO tasks(id,space,title,employee,status,created_at,updated_at,result)
+             VALUES
+             ('fab','work','建文件','majordomo','failed','now','now',
+              '未真正完成：模型声称「已创建 fab.txt」，但派活没有真实执行工具核对。派活步骤只有文字产出。'),
+             ('clean','work','写报告','majordomo','done','now2','now2',NULL)",
+            [],
+        )
+        .unwrap();
+        db
+    }
+
+    #[test]
+    fn failed_task_result_round_trips_for_reason_card() {
+        let db = db_with_result_tasks();
+        let items = tasks_in_space(&db, "work", 10).unwrap();
+        let fab = items.iter().find(|t: &&TaskItem| t.id == "fab").unwrap();
+        assert!(matches!(fab.status, TaskStatus::Failed));
+        let result = fab
+            .result
+            .as_deref()
+            .expect("failed task must carry result for the reason card");
+        assert!(
+            result.starts_with("未真正完成："),
+            "watchdog prefix must survive the data channel"
+        );
+        assert!(
+            result.contains("没有真实执行工具核对"),
+            "reason sentence must survive"
+        );
+    }
+
+    #[test]
+    fn null_result_stays_none_not_fabricated() {
+        let db = db_with_result_tasks();
+        let items = tasks_in_space(&db, "work", 10).unwrap();
+        let clean = items.iter().find(|t: &&TaskItem| t.id == "clean").unwrap();
+        assert!(
+            clean.result.is_none(),
+            "missing result must stay None, not empty-string fabrication"
+        );
+    }
 }
 
 #[tauri::command]
@@ -11556,7 +11613,7 @@ pub async fn cmd_get_morning_report(app: AppHandle) -> Result<MorningReport, Str
             )
             .unwrap_or(0);
         let mut stmt = db.prepare(
-            "SELECT id,title,employee,status,created_at,goal,paused,artifact_path,artifact_kind,updated_at FROM tasks ORDER BY created_at DESC LIMIT 5",
+            "SELECT id,title,employee,status,created_at,goal,paused,artifact_path,artifact_kind,updated_at,result FROM tasks ORDER BY created_at DESC LIMIT 5",
         ).map_err(|e| e.to_string())?;
         let recent: Vec<TaskItem> = stmt
             .query_map([], |r| {
@@ -11571,6 +11628,7 @@ pub async fn cmd_get_morning_report(app: AppHandle) -> Result<MorningReport, Str
                     artifact_path: r.get(7)?,
                     artifact_kind: r.get(8)?,
                     updated_at: r.get(9)?,
+                    result: r.get(10)?,
                 })
             })
             .map_err(|e| e.to_string())?
@@ -11624,7 +11682,7 @@ pub async fn cmd_get_day_carryover(app: AppHandle) -> Result<Vec<TaskItem>, Stri
     let space = crate::brain::selected_ontology_space(&db);
     let mut stmt = db
         .prepare(
-            "SELECT id,title,employee,status,created_at,goal,paused,artifact_path,artifact_kind,COALESCE(updated_at,created_at) \
+            "SELECT id,title,employee,status,created_at,goal,paused,artifact_path,artifact_kind,COALESCE(updated_at,created_at),result \
              FROM tasks WHERE space=?1 AND status IN ('pending','running','wait_approval') \
              ORDER BY COALESCE(updated_at,created_at) DESC LIMIT 50",
         )
@@ -11643,6 +11701,7 @@ pub async fn cmd_get_day_carryover(app: AppHandle) -> Result<Vec<TaskItem>, Stri
                     artifact_path: r.get(7)?,
                     artifact_kind: r.get(8)?,
                     updated_at: r.get(9)?,
+                    result: r.get(10)?,
                 },
                 r.get(9)?,
             ))
