@@ -65,5 +65,10 @@ ok(js.includes('新建智能体'), '左栏 + 是加智能体（不再挂新建�
 // + 按钮定位收口：智能体管理藏在 settings-group-ai 折叠组内，折叠状态 scrollIntoView 静默无效
 //（2026-12-25 实机复验实锤：点 + 落设置页顶部，智能体表单不可见）——先展开折叠组再定位
 ok(js.includes("getElementById('settings-group-ai')") && js.includes('fold.open = true'), '+ 新建智能体先展开所在折叠组再滚动定位');
-ok(js.indexOf('fold.open = true') < js.indexOf("getElementById('agents-section')?.scrollIntoView"), '展开先于 scrollIntoView 顺序正确');
+ok(js.indexOf('fold.open = true') < js.indexOf('alignAgentsSection();'), '展开先于定位调用顺序正确');
+// b0b4584 实机复验残留：scrollIntoView 落点上方仍露上一节 Agent 标题 → 手动对齐最近可滚动祖先
+ok(js.includes('function alignAgentsSection()'), '落点对齐抽成 alignAgentsSection 确定性函数');
+ok(js.includes("getComputedStyle(el).overflowY") && js.includes('scroller.scrollTop +='), '手动对齐最近可滚动祖先（不再依赖 scrollIntoView 主路径）');
+ok(js.includes('setTimeout(alignAgentsSection, 350)'), '异步渲染沉降后再校一次对齐');
+ok(js.includes("sec.scrollIntoView({ block: 'start' })"), '找不到滚动容器时保留 scrollIntoView 兜底');
 console.log(`v11 three-column: ${n}/${n} passed`);

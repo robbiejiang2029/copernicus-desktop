@@ -134,12 +134,33 @@
       // 双 rAF：设置视图真正可见后再定位；同视图重复进入时 rAF 也可靠触发滚动。
       // agents-section 藏在 settings-group-ai 折叠组内，折叠状态 scrollIntoView
       // 静默无效（实机复验实锤）——先展开所在折叠组，再滚动定位。
+      // 不用 scrollIntoView 一锤定音：b0b4584 实机复验显示落点上方仍残留上一节
+      // Agent 标题——改手动对齐最近可滚动祖先，并在异步渲染沉降后再校一次。
       requestAnimationFrame(() => requestAnimationFrame(() => {
         const fold = document.getElementById('settings-group-ai');
         if (fold && !fold.open) fold.open = true;
-        document.getElementById('agents-section')?.scrollIntoView({ block: 'start' });
+        alignAgentsSection();
         document.getElementById('agent-name')?.focus({ preventScroll: true });
       }));
+      // 沉降校准：设置页异步渲染（智能体模板/列表回填）可能在首次对齐后把目标
+      // 上方内容撑高，补一次对齐保证落点稳定停在「智能体管理」顶。视图已切走时
+      // 元素 rect 全为 0，delta 为 0，不会误滚。
+      setTimeout(alignAgentsSection, 350);
+    }
+    function alignAgentsSection() {
+      const sec = document.getElementById('agents-section');
+      if (!sec) return;
+      let scroller = null;
+      for (let el = sec.parentElement; el; el = el.parentElement) {
+        const oy = getComputedStyle(el).overflowY;
+        if (oy === 'auto' || oy === 'scroll') { scroller = el; break; }
+      }
+      if (scroller) {
+        // 手动对齐：目标顶边贴齐滚动容器顶边，上一节标题不残留
+        scroller.scrollTop += sec.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      } else {
+        sec.scrollIntoView({ block: 'start' });
+      }
     }
     function focusChatInput() {
       requestAnimationFrame(() => document.getElementById('chat-input')?.focus({ preventScroll: true }));
