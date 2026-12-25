@@ -62,4 +62,8 @@ ok(js.includes('refreshTodaySub') && js.includes("invoke('cmd_get_morning_report
 ok(js.includes('refreshChatSub') && js.includes("invoke('cmd_get_messages'"), '对话行副文案来自真实最近消息');
 ok(!js.includes('它有多懂你，长到哪了'), '营销口号副文案已移除');
 ok(js.includes('新建智能体'), '左栏 + 是加智能体（不再挂新建任务羊头）');
+// + 按钮定位收口：智能体管理藏在 settings-group-ai 折叠组内，折叠状态 scrollIntoView 静默无效
+//（2026-12-25 实机复验实锤：点 + 落设置页顶部，智能体表单不可见）——先展开折叠组再定位
+ok(js.includes("getElementById('settings-group-ai')") && js.includes('fold.open = true'), '+ 新建智能体先展开所在折叠组再滚动定位');
+ok(js.indexOf('fold.open = true') < js.indexOf("getElementById('agents-section')?.scrollIntoView"), '展开先于 scrollIntoView 顺序正确');
 console.log(`v11 three-column: ${n}/${n} passed`);

@@ -131,8 +131,12 @@
 
     function openAgentEditor() {
       switchView('settings');
-      // 双 rAF：设置视图真正可见后再定位；同视图重复进入时 rAF 也可靠触发滚动
+      // 双 rAF：设置视图真正可见后再定位；同视图重复进入时 rAF 也可靠触发滚动。
+      // agents-section 藏在 settings-group-ai 折叠组内，折叠状态 scrollIntoView
+      // 静默无效（实机复验实锤）——先展开所在折叠组，再滚动定位。
       requestAnimationFrame(() => requestAnimationFrame(() => {
+        const fold = document.getElementById('settings-group-ai');
+        if (fold && !fold.open) fold.open = true;
         document.getElementById('agents-section')?.scrollIntoView({ block: 'start' });
         document.getElementById('agent-name')?.focus({ preventScroll: true });
       }));
