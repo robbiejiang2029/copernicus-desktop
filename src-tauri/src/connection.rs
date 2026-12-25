@@ -548,6 +548,26 @@ pub fn channel_failure_kind(provider: &str, body: &serde_json::Value) -> Channel
                 ChannelFailureKind::AuthRejected
             }
         }
+        // Linear GraphQL：限流错误 extensions.code=RATELIMITED（官方文档，
+        // HTTP 429）；authentication_error/forbidden 等按凭证问题处理。
+        "linear" => {
+            let code = body
+                .get("errors")
+                .and_then(|errors| errors.get(0))
+                .and_then(|first| first.get("extensions"))
+                .and_then(|extensions| extensions.get("code"))
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            if code.eq_ignore_ascii_case("ratelimited") {
+                ChannelFailureKind::Transient
+            } else {
+                ChannelFailureKind::AuthRejected
+            }
+        }
+        // Todoist REST v2 错误体不保证 JSON（401/429 常为纯文本），纯文本在
+        // 调用方按 HTTP 状态分类，不会进本函数；能解析成 JSON 的错误对象
+        // 无机器码字段可用，不冒充限流结论，按凭证问题处理。
+        "todoist" => ChannelFailureKind::AuthRejected,
         // 未知 provider 不做分类假设，按凭证问题处理（调用方在更早处已拒绝）。
         _ => ChannelFailureKind::AuthRejected,
     }
@@ -875,6 +895,35 @@ mod tests {
         // 未知 provider 不冒充分类结论之外的假设：按凭证问题处理。
         assert_eq!(
             channel_failure_kind("other", &json!({"error": "x"})),
+            K::AuthRejected
+        );
+        // Linear GraphQL：errors[0].extensions.code=RATELIMITED=transient（不分
+        // 大小写），authentication_error 等其余=auth_rejected。
+        assert_eq!(
+            channel_failure_kind(
+                "linear",
+                &json!({"errors": [{"message": "Rate limit exceeded",
+                    "extensions": {"code": "RATELIMITED"}}]})
+            ),
+            K::Transient
+        );
+        assert_eq!(
+            channel_failure_kind(
+                "linear",
+                &json!({"errors": [{"message": "Authentication required",
+                    "extensions": {"code": "authentication_error"}}]})
+            ),
+            K::AuthRejected
+        );
+        // Linear 错误体缺 extensions.code 时不下限流结论：按凭证问题处理。
+        assert_eq!(
+            channel_failure_kind("linear", &json!({"errors": [{"message": "boom"}]})),
+            K::AuthRejected
+        );
+        // Todoist REST v2 错误体无机器码字段：JSON 错误对象一律按凭证问题处理
+        // （纯文本错误体在调用方按 HTTP 状态分类，不进本函数）。
+        assert_eq!(
+            channel_failure_kind("todoist", &json!({"error": "Forbidden"})),
             K::AuthRejected
         );
         // 序列化键名稳定，前端/审计可依赖。

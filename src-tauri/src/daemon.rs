@@ -2776,17 +2776,37 @@ fn todoist_task_to_item(task: &serde_json::Value) -> Option<SourceItemInput> {
         metadata: serde_json::json!({"project_id": task.get("project_id"), "due": due}),
     })
 }
+/// Todoist REST v2 错误体不保证 JSON（官方 401/429 常为纯文本），按 HTTP
+/// 状态给诚实错误文案：401/403=凭证问题请核对令牌，429=限流稍后重试，
+/// 其余如实透出状态与原文片段（截断防刷屏）。
+fn todoist_status_error(status: u16, body_text: &str) -> String {
+    let snippet: String = body_text.trim().chars().take(120).collect();
+    match status {
+        401 | 403 => format!("Todoist 认证失败（HTTP {status}）：请核对令牌"),
+        429 => "Todoist 限流（HTTP 429），请稍后重试".to_string(),
+        _ => format!("Todoist 请求失败（HTTP {status}）：{snippet}"),
+    }
+}
+
 async fn sync_todoist_tasks(
     client: &reqwest::Client,
     token: &str,
     since_cursor: Option<&str>,
 ) -> Result<SyncOutcome, String> {
-    let body: serde_json::Value = client
+    let response = client
         .get("https://api.todoist.com/rest/v2/tasks")
         .bearer_auth(token)
         .send()
         .await
-        .map_err(|e| format!("无法连接 Todoist：{e}"))?
+        .map_err(|e| format!("无法连接 Todoist：{e}"))?;
+    // 错误体不保证 JSON（官方 401/429 常为纯文本）：先按状态诚实报错，
+    // 不把凭证问题/限流冒充成「返回无法解析」。
+    let status = response.status();
+    if !status.is_success() {
+        let text = response.text().await.unwrap_or_default();
+        return Err(todoist_status_error(status.as_u16(), &text));
+    }
+    let body: serde_json::Value = response
         .json()
         .await
         .map_err(|e| format!("Todoist 返回无法解析：{e}"))?;
@@ -2889,6 +2909,16 @@ async fn sync_linear_issues(
         .and_then(|v| v.as_array())
         .filter(|a| !a.is_empty())
     {
+        // 限流错误（官方：HTTP 429 + errors[0].extensions.code=RATELIMITED）
+        // 如实按暂时失败口径提示，不冒充凭证问题。
+        let ext_code = errors[0]
+            .get("extensions")
+            .and_then(|extensions| extensions.get("code"))
+            .and_then(|value| value.as_str())
+            .unwrap_or("");
+        if ext_code.eq_ignore_ascii_case("ratelimited") {
+            return Err("Linear 限流，请稍后重试".to_string());
+        }
         let msg = errors[0]
             .get("message")
             .and_then(|v| v.as_str())
@@ -3191,6 +3221,29 @@ pub struct ChannelTestError {
     pub message: String,
 }
 
+/// token 型通道错误体非 JSON 时的按状态分类纯函数（Todoist REST v2 的
+/// 401/429 错误体常为纯文本，官方口径不保证 JSON）。401/403=凭证问题
+/// （重试永远不会成功，恢复路径是重新填写凭证）；429/5xx=暂时失败可重试；
+/// 其余状态不下分类结论按暂时失败处理，原文片段如实透出（截断防刷屏）。
+fn channel_text_test_error(status: u16, body_text: &str) -> ChannelTestError {
+    let snippet: String = body_text.trim().chars().take(120).collect();
+    let (kind, message) = match status {
+        401 | 403 => (
+            crate::connection::ChannelFailureKind::AuthRejected,
+            format!("通道认证失败（HTTP {status}）：请核对令牌和权限"),
+        ),
+        429 | 500..=599 => (
+            crate::connection::ChannelFailureKind::Transient,
+            format!("通道暂时不可用（HTTP {status}），请稍后重试"),
+        ),
+        _ => (
+            crate::connection::ChannelFailureKind::Transient,
+            format!("通道返回无法解析（HTTP {status}）：{snippet}"),
+        ),
+    };
+    ChannelTestError { kind, message }
+}
+
 async fn test_channel(
     provider: &str,
     account_id: &str,
@@ -3261,10 +3314,16 @@ async fn test_channel(
         message: format!("无法连接通道服务：{error}"),
     })?;
     let status = response.status();
-    let body: serde_json::Value = response.json().await.map_err(|error| ChannelTestError {
+    // 错误体不保证 JSON（Todoist REST v2 的 401/429 常为纯文本）：先取原文
+    // 再尝试解析，解析失败按 HTTP 状态诚实分类，不冒充「返回无法解析」。
+    let text = response.text().await.map_err(|error| ChannelTestError {
         kind: crate::connection::ChannelFailureKind::Transient,
-        message: format!("通道返回无法解析：{error}"),
+        message: format!("通道返回读取失败：{error}"),
     })?;
+    let body: serde_json::Value = match serde_json::from_str(&text) {
+        Ok(value) => value,
+        Err(_) => return Err(channel_text_test_error(status.as_u16(), &text)),
+    };
     let success = match provider {
         "feishu" => body.get("code").and_then(|value| value.as_i64()) == Some(0),
         "wecom" => body.get("errcode").and_then(|value| value.as_i64()) == Some(0),
@@ -3285,6 +3344,12 @@ async fn test_channel(
                 .or_else(|| body.get("error"))
                 // Notion 错误体用 message 字段；error 字段是机器码（如 unauthorized）。
                 .or_else(|| body.get("message"))
+                // Linear GraphQL 错误体：errors[0].message（限流分类见 connection.rs）。
+                .or_else(|| {
+                    body.get("errors")
+                        .and_then(|errors| errors.get(0))
+                        .and_then(|first| first.get("message"))
+                })
                 .and_then(|value| value.as_str())
                 .unwrap_or("请核对应用标识、密钥和权限")
         );
@@ -14697,7 +14762,61 @@ pub async fn cmd_vacuum_database(app: AppHandle) -> Result<serde_json::Value, St
 
 #[cfg(test)]
 mod block4_connector_tests {
-    use super::{linear_issue_to_item, todoist_task_to_item};
+    use super::{
+        channel_text_test_error, linear_issue_to_item, todoist_status_error, todoist_task_to_item,
+    };
+    use crate::connection::ChannelFailureKind;
+
+    #[test]
+    fn todoist_text_status_error_classifies_by_http_status() {
+        // 401/403：凭证问题，恢复路径是重新填写令牌（重试无意义）。
+        let err = todoist_status_error(401, "Unauthorized");
+        assert!(err.contains("认证失败") && err.contains("401"), "{err}");
+        assert!(err.contains("请核对令牌"), "{err}");
+        // 429：限流=暂时失败，可稍后重试。
+        let err = todoist_status_error(429, "");
+        assert!(err.contains("限流") && err.contains("稍后重试"), "{err}");
+        // 其余状态：如实透出状态与原文片段，不下分类结论。
+        let err = todoist_status_error(502, "bad gateway upstream");
+        assert!(err.contains("502") && err.contains("bad gateway"), "{err}");
+    }
+
+    #[test]
+    fn todoist_text_status_error_truncates_long_body() {
+        let long = "x".repeat(500);
+        let err = todoist_status_error(500, &long);
+        assert!(err.chars().count() < 200, "片段应截断防刷屏");
+    }
+
+    #[test]
+    fn channel_text_test_error_separates_auth_from_transient() {
+        // 401/403：凭证问题。
+        let err = channel_text_test_error(403, "forbidden");
+        assert_eq!(err.kind, ChannelFailureKind::AuthRejected);
+        assert!(
+            err.message.contains("403") && err.message.contains("请核对"),
+            "{}",
+            err.message
+        );
+        // 429/5xx：暂时失败。
+        assert_eq!(
+            channel_text_test_error(429, "slow down").kind,
+            ChannelFailureKind::Transient
+        );
+        assert_eq!(
+            channel_text_test_error(500, "internal").kind,
+            ChannelFailureKind::Transient
+        );
+        // 未知状态（如 404 纯文本）：不下凭证结论，按暂时失败并把片段如实透出。
+        let err = channel_text_test_error(404, "no such endpoint");
+        assert_eq!(err.kind, ChannelFailureKind::Transient);
+        assert!(
+            err.message.contains("404") && err.message.contains("no such endpoint"),
+            "{}",
+            err.message
+        );
+    }
+
     #[test]
     fn todoist_task_parses_due_and_url() {
         let item = todoist_task_to_item(&serde_json::json!({
